@@ -1,0 +1,37 @@
+{
+  "odoo-19": {
+    "repo": "odoo/odoo",
+    "commit": "cf007e941583afe66c07b11733ab2f18f2938746",
+    "archive": "https://codeload.github.com/odoo/odoo/tar.gz/cf007e941583afe66c07b11733ab2f18f2938746",
+    "sha256": "f5334f670b3f8bab3c304172061f94fcc54dfef57853d179c2d3d9740d6e2d80"
+  },
+  "stock-logistics-workflow": {
+    "repo": "OCA/stock-logistics-workflow",
+    "commit": "e3cab0003d9338e4318f4e8d61936b293d0099b7",
+    "archive": "https://codeload.github.com/OCA/stock-logistics-workflow/tar.gz/e3cab0003d9338e4318f4e8d61936b293d0099b7",
+    "sha256": "0c1b9ae0256cd0605480a0715ee15b43715948859bc8d2e5258a7de6c28cc1e9"
+  },
+  "server-tools": {
+    "repo": "OCA/server-tools",
+    "commit": "a55c1274e9f8bbf8c8b00efb688b1850c02fe1e6",
+    "archive": "https://codeload.github.com/OCA/server-tools/tar.gz/a55c1274e9f8bbf8c8b00efb688b1850c02fe1e6",
+    "sha256": "bbe9f72207fdab99590c36a8534e3d4245403b30e2d31d47715e7523ac77f2dd"
+  },
+  "reporting-engine": {
+    "repo": "OCA/reporting-engine",
+    "commit": "8f62a3d52835a88cdb0256660dcd916a7662fe99",
+    "archive": "https://codeload.github.com/OCA/reporting-engine/tar.gz/8f62a3d52835a88cdb0256660dcd916a7662fe99",
+    "sha256": "9919035921814935df442b384fc0dbbce35a724ef1400a3b711ec3aa35ed5a36"
+  },
+  "queue": {
+    "repo": "OCA/queue",
+    "commit": "6d4d61c1824ce718c64d8f5cb4ebcb06888904e4",
+    "archive": "https://codeload.github.com/OCA/queue/tar.gz/6d4d61c1824ce718c64d8f5cb4ebcb06888904e4",
+    "sha256": "5bd661d7847e7f5f00f93fdc053b73151e2e8149f1705377873b54eafec48024"
+  },
+  "PostgreSQL": {
+    "release": "18.7",
+    "archive": "https://ftp.postgresql.org/pub/source/v18.7/postgresql-18.7.tar.bz2",
+    "sha256": "441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd"
+  }
+}

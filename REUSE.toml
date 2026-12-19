@@ -1,0 +1,19 @@
+version = 1
+
+[[annotations]]
+path = ["addons/**", "apps/agent_worker/**", "apps/control/**", "reference/**", "tests/**", "tools/**", "examples/**", "Makefile", ".gitattributes", ".gitignore"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 ERP 2 contributors"
+SPDX-License-Identifier = "AGPL-3.0-only"
+
+[[annotations]]
+path = ["apps/mobile/**", "apps/desktop/**", "docs/static/openapi/**"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 ERP 2 contributors"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = ["README.md", "AGENTS.md", "LICENSE.md", "CONTRIBUTING.md", "NOTICE.md", "docs/content/**", "docs/assets/**", "docs/data/**", "docs/static/images/**", "docs/static/favicon.svg", "docs/hugo.yml", "docs/go.mod", "docs/go.sum"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 ERP 2 contributors"
+SPDX-License-Identifier = "CC-BY-4.0"

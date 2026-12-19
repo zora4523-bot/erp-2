@@ -1,0 +1,32 @@
+[
+  {
+    "tenants": 10,
+    "tenant_sessions": 160,
+    "one_group_sessions": 224,
+    "one_survivor_gib": 33.0,
+    "minimum_groups": 1,
+    "peak_tenants_per_group": 10,
+    "peak_sessions_per_group": 224,
+    "survivor_gib_per_group": 33.0
+  },
+  {
+    "tenants": 50,
+    "tenant_sessions": 800,
+    "one_group_sessions": 864,
+    "one_survivor_gib": 133.0,
+    "minimum_groups": 4,
+    "peak_tenants_per_group": 13,
+    "peak_sessions_per_group": 272,
+    "survivor_gib_per_group": 40.5
+  },
+  {
+    "tenants": 100,
+    "tenant_sessions": 1600,
+    "one_group_sessions": 1664,
+    "one_survivor_gib": 258.0,
+    "minimum_groups": 7,
+    "peak_tenants_per_group": 15,
+    "peak_sessions_per_group": 304,
+    "survivor_gib_per_group": 45.5
+  }
+]

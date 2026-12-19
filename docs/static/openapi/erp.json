@@ -1,0 +1,3149 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "ERP 2 · 交易、识图与设备",
+    "version": "0.3.0",
+    "description": "开发契约，尚无在线实现。只接受固定企业与当前人员上下文。以命令回执核对断线结果。所有金额使用人民币十进制字符串。 同一请求只允许一种身份通道，混合凭据即拒绝。Cookie 会话限同源，所有非 GET 操作同时核对 CSRF 头和来源。业务接口和身份接口分开部署。",
+    "license": {
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
+    }
+  },
+  "servers": [
+    {
+      "url": "/api/v1",
+      "description": "同源入口，由授权服务固定租户。"
+    }
+  ],
+  "security": [
+    {
+      "employee": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "查询"
+    },
+    {
+      "name": "候选"
+    },
+    {
+      "name": "人工复核"
+    },
+    {
+      "name": "文件"
+    },
+    {
+      "name": "命令"
+    },
+    {
+      "name": "设备"
+    },
+    {
+      "name": "委托"
+    }
+  ],
+  "paths": {
+    "/inventory": {
+      "get": {
+        "operationId": "readInventory",
+        "summary": "读取指定仓库现存和可用量",
+        "tags": [
+          "查询"
+        ],
+        "description": "强制绑定可信选择器已选定的单仓及 SKU。无权和不存在统一 404，条码多义返回 409 BARCODE_AMBIGUOUS，不返回其他候选信息。",
+        "security": [
+          {
+            "employee": []
+          },
+          {
+            "delegated": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SKU"
+          },
+          {
+            "$ref": "#/components/parameters/Warehouse"
+          }
+        ],
+        "x-agent-visible": true,
+        "x-authorized-action": "stock.read",
+        "responses": {
+          "200": {
+            "description": "读取指定仓库现存和可用量",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockView"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                },
+                "description": "全部响应都须禁止缓存。"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "401": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "403": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "404": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "409": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "412": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "413": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "415": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "422": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "429": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "503": {
+            "$ref": "#/components/responses/Rejected"
+          }
+        }
+      }
+    },
+    "/sales/{saleRef}": {
+      "get": {
+        "operationId": "readSale",
+        "summary": "读取销售单三维状态",
+        "tags": [
+          "查询"
+        ],
+        "description": "委托只限任务选定的一张单，不接受自由搜索、模型名称或字段列表。",
+        "security": [
+          {
+            "employee": []
+          },
+          {
+            "delegated": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Sale"
+          }
+        ],
+        "x-agent-visible": true,
+        "x-authorized-action": "sales.read",
+        "responses": {
+          "200": {
+            "description": "读取销售单三维状态",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaleView"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                },
+                "description": "全部响应都须禁止缓存。"
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string",
+                  "pattern": "^(?:\"[1-9][0-9]{0,9}\")(?![\\s\\S])",
+                  "minLength": 3,
+                  "maxLength": 12
+                },
+                "description": "返回对象的当前版本。"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "401": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "403": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "404": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "409": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "412": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "413": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "415": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "422": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "429": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "503": {
+            "$ref": "#/components/responses/Rejected"
+          }
+        }
+      }
+    },
+    "/assets": {
+      "post": {
+        "operationId": "uploadAsset",
+        "summary": "上传单张订货图片",
+        "tags": [
+          "文件"
+        ],
+        "description": "只收 8 MiB 内 JPEG 或 PNG 字节。验证格式及解码后尺寸不超过 8192×8192 且总像素不超过 2400 万，忽略自报名称。先持久化不可变内容，再提交归属记录。 指纹按声明类型、原始字节数和原始字节摘要生成。持久版本的 contentDigest 对应纠正方向、移除元数据后实际保存的内容，原始字节不另外留存。",
+        "security": [
+          {
+            "employee": []
+          },
+          {
+            "sessionCookie": [],
+            "webCsrf": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Epoch"
+          },
+          {
+            "$ref": "#/components/parameters/Idem"
+          }
+        ],
+        "x-agent-visible": false,
+        "x-authorized-action": "assets.upload",
+        "responses": {
+          "201": {
+            "description": "上传单张订货图片",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetView"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                },
+                "description": "全部响应都须禁止缓存。"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "401": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "403": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "404": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "409": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "412": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "413": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "415": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "422": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "429": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "503": {
+            "$ref": "#/components/responses/Rejected"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "image/jpeg": {
+              "schema": {
+                "type": "string",
+                "format": "binary",
+                "maxLength": 8388608
+              }
+            },
+            "image/png": {
+              "schema": {
+                "type": "string",
+                "format": "binary",
+                "maxLength": 8388608
+              }
+            }
+          }
+        }
+      }
+    },
+    "/captures": {
+      "post": {
+        "operationId": "registerCapture",
+        "summary": "选择图片、仓库及客户",
+        "tags": [
+          "文件"
+        ],
+        "description": "同人、同企业、同纪元的有效附件，确认业务资源范围。一个附件只绑定一次，重复命令查原结果。",
+        "security": [
+          {
+            "employee": []
+          },
+          {
+            "sessionCookie": [],
+            "webCsrf": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Epoch"
+          },
+          {
+            "$ref": "#/components/parameters/Idem"
+          }
+        ],
+        "x-agent-visible": false,
+        "x-authorized-action": "capture.bind",
+        "responses": {
+          "201": {
+            "description": "选择图片、仓库及客户",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureView"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                },
+                "description": "全部响应都须禁止缓存。"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "401": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "403": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "404": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "409": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "412": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "413": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "415": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "422": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "429": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "503": {
+            "$ref": "#/components/responses/Rejected"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaptureRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/proposals": {
+      "post": {
+        "operationId": "proposeFromImage",
+        "summary": "按已授权采集记录提出识别请求",
+        "tags": [
+          "候选"
+        ],
+        "description": "一份采集记录只对应一个提案。重复提交同名动作返回同一提案，不重复计费。换人或跨租户一律不可见。新请求只派发 OCR，与销售建单分离。",
+        "security": [
+          {
+            "employee": []
+          },
+          {
+            "delegated": []
+          },
+          {
+            "sessionCookie": [],
+            "webCsrf": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Epoch"
+          },
+          {
+            "$ref": "#/components/parameters/Idem"
+          }
+        ],
+        "x-agent-visible": true,
+        "x-authorized-action": "proposal.propose",
+        "responses": {
+          "202": {
+            "description": "按已授权采集记录提出识别请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalProgress"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                },
+                "description": "全部响应都须禁止缓存。"
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string",
+                  "pattern": "^(?:\"[1-9][0-9]{0,9}\")(?![\\s\\S])",
+                  "minLength": 3,
+                  "maxLength": 12
+                },
+                "description": "返回对象的当前版本。"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "401": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "403": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "404": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "409": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "412": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "413": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "415": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "422": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "429": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "503": {
+            "$ref": "#/components/responses/Rejected"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExtractRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agent/proposals/{proposalRef}": {
+      "get": {
+        "operationId": "readProposalProgress",
+        "summary": "只读提案处理进度",
+        "tags": [
+          "委托"
+        ],
+        "description": "专属委托读模型，绑定原始会话和采集任务。无文本、原图、价格和人工凭证。",
+        "security": [
+          {
+            "delegated": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Proposal"
+          }
+        ],
+        "x-agent-visible": true,
+        "x-authorized-action": "proposal.progress",
+        "responses": {
+          "200": {
+            "description": "只读提案处理进度",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalProgress"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                },
+                "description": "全部响应都须禁止缓存。"
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string",
+                  "pattern": "^(?:\"[1-9][0-9]{0,9}\")(?![\\s\\S])",
+                  "minLength": 3,
+                  "maxLength": 12
+                },
+                "description": "返回对象的当前版本。"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "401": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "403": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "404": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "409": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "412": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "413": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "415": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "422": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "429": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "503": {
+            "$ref": "#/components/responses/Rejected"
+          }
+        }
+      }
+    },
+    "/proposals/{proposalRef}": {
+      "get": {
+        "operationId": "readProposal",
+        "summary": "读取员工复核页或已执行回执",
+        "tags": [
+          "人工复核"
+        ],
+        "description": "需要当前员工及字段授权。就绪态只对可核价的员工可见，无权时拒绝，不向推理服务转发。已执行状态必须含原回执。",
+        "security": [
+          {
+            "employee": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Proposal"
+          }
+        ],
+        "x-agent-visible": false,
+        "x-authorized-action": "proposal.inspect",
+        "responses": {
+          "200": {
+            "description": "读取员工复核页或已执行回执",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalView"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                },
+                "description": "全部响应都须禁止缓存。"
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string",
+                  "pattern": "^(?:\"[1-9][0-9]{0,9}\")(?![\\s\\S])",
+                  "minLength": 3,
+                  "maxLength": 12
+                },
+                "description": "返回对象的当前版本。"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "401": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "403": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "404": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "409": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "412": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "413": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "415": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "422": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "429": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "503": {
+            "$ref": "#/components/responses/Rejected"
+          }
+        }
+      }
+    },
+    "/proposals/{proposalRef}/lines": {
+      "put": {
+        "operationId": "reviewLines",
+        "summary": "人工逐行校对并重新报价",
+        "tags": [
+          "人工复核"
+        ],
+        "description": "只接受 needs_review 或 ready。校对后取新版本。来源集合必须完全相等且行号唯一。人工不能提交金额或企业。",
+        "security": [
+          {
+            "employee": []
+          },
+          {
+            "sessionCookie": [],
+            "webCsrf": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Proposal"
+          },
+          {
+            "$ref": "#/components/parameters/Epoch"
+          },
+          {
+            "$ref": "#/components/parameters/Idem"
+          },
+          {
+            "$ref": "#/components/parameters/Version"
+          }
+        ],
+        "x-agent-visible": false,
+        "x-authorized-action": "proposal.edit",
+        "responses": {
+          "200": {
+            "description": "人工逐行校对并重新报价",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalView"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                },
+                "description": "全部响应都须禁止缓存。"
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string",
+                  "pattern": "^(?:\"[1-9][0-9]{0,9}\")(?![\\s\\S])",
+                  "minLength": 3,
+                  "maxLength": 12
+                },
+                "description": "返回对象的当前版本。"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "401": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "403": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "404": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "409": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "412": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "413": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "415": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "422": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "429": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "503": {
+            "$ref": "#/components/responses/Rejected"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/proposals/{proposalRef}/presence": {
+      "post": {
+        "operationId": "issuePresence",
+        "summary": "核对在场证明并绑定确认请求",
+        "tags": [
+          "人工复核"
+        ],
+        "description": "员工交互认证后 60 秒内换一次在场证明。必须绑定具体提案与版本。自行授予、模型凭据、外部 API 密钥和设备会话均无效。重复请求不能再签或延寿。",
+        "security": [
+          {
+            "employee": []
+          },
+          {
+            "sessionCookie": [],
+            "webCsrf": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Proposal"
+          },
+          {
+            "$ref": "#/components/parameters/Epoch"
+          },
+          {
+            "$ref": "#/components/parameters/Idem"
+          },
+          {
+            "$ref": "#/components/parameters/Version"
+          }
+        ],
+        "x-agent-visible": false,
+        "x-authorized-action": "proposal.prove",
+        "responses": {
+          "200": {
+            "description": "核对在场证明并绑定确认请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProofView"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                },
+                "description": "全部响应都须禁止缓存。"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "401": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "403": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "404": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "409": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "412": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "413": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "415": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "422": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "429": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "503": {
+            "$ref": "#/components/responses/Rejected"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProofRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/proposals/{proposalRef}/confirm": {
+      "post": {
+        "operationId": "confirmSalesDraft",
+        "summary": "确认并只创建一张销售草稿",
+        "tags": [
+          "人工复核"
+        ],
+        "description": "先校验当前主体、权限与纪元，再查命令指纹和回执，后核对 If-Match 与在场证明。成功重放同一回执。键冲突 409，首次确认的旧版本 412。单提案唯一约束与草稿、审计、事件、去重结果同事务。 验证每行折扣不超过折前金额、像素框在图内、商品版本未过期、按行舍入后与 Odoo 金额一致。",
+        "security": [
+          {
+            "employee": []
+          },
+          {
+            "sessionCookie": [],
+            "webCsrf": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Proposal"
+          },
+          {
+            "$ref": "#/components/parameters/Epoch"
+          },
+          {
+            "$ref": "#/components/parameters/Idem"
+          },
+          {
+            "$ref": "#/components/parameters/Version"
+          }
+        ],
+        "x-agent-visible": false,
+        "x-authorized-action": "proposal.confirm",
+        "responses": {
+          "200": {
+            "description": "确认并只创建一张销售草稿",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftReceipt"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                },
+                "description": "全部响应都须禁止缓存。"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "401": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "403": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "404": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "409": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "412": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "413": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "415": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "422": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "429": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "503": {
+            "$ref": "#/components/responses/Rejected"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Confirmation"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/proposals/{proposalRef}/reject": {
+      "post": {
+        "operationId": "rejectProposal",
+        "summary": "取消未执行的提案",
+        "tags": [
+          "人工复核"
+        ],
+        "description": "未执行且未过期时取消。与确认串行，失去竞争时返回 409。取消后不再派发异步识别。",
+        "security": [
+          {
+            "employee": []
+          },
+          {
+            "sessionCookie": [],
+            "webCsrf": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Proposal"
+          },
+          {
+            "$ref": "#/components/parameters/Epoch"
+          },
+          {
+            "$ref": "#/components/parameters/Idem"
+          },
+          {
+            "$ref": "#/components/parameters/Version"
+          }
+        ],
+        "x-agent-visible": false,
+        "x-authorized-action": "proposal.reject",
+        "responses": {
+          "200": {
+            "description": "取消未执行的提案",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalIdle"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                },
+                "description": "全部响应都须禁止缓存。"
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string",
+                  "pattern": "^(?:\"[1-9][0-9]{0,9}\")(?![\\s\\S])",
+                  "minLength": 3,
+                  "maxLength": 12
+                },
+                "description": "返回对象的当前版本。"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "401": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "403": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "404": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "409": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "412": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "413": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "415": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "422": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "429": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "503": {
+            "$ref": "#/components/responses/Rejected"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/commands/lookup": {
+      "post": {
+        "operationId": "lookupCommand",
+        "summary": "查询未知提交的原始结果",
+        "tags": [
+          "命令"
+        ],
+        "description": "只读操作。查询参数置于正文，仅同主体且当前有权时放行。恢复期间或纪元不符返回 reconciliation_required。查不到返回 unknown，不据此自动创建新请求。 会话更换后重新登录并复核本人权限，只读查询原操作。原命令按新会话重放发生冲突时停止，禁止静默换键。",
+        "security": [
+          {
+            "employee": []
+          },
+          {
+            "sessionCookie": [],
+            "webCsrf": []
+          }
+        ],
+        "parameters": [],
+        "x-agent-visible": false,
+        "x-authorized-action": "commands.read",
+        "responses": {
+          "200": {
+            "description": "查询未知提交的原始结果",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandView"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                },
+                "description": "全部响应都须禁止缓存。"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "401": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "403": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "404": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "409": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "412": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "413": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "415": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "422": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "429": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "503": {
+            "$ref": "#/components/responses/Rejected"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LookupRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/devices/print-jobs/claim": {
+      "post": {
+        "operationId": "claimPrintJob",
+        "summary": "设备领任务",
+        "tags": [
+          "设备"
+        ],
+        "description": "设备仅主动出站。独占短租约 30 秒，受限文档，不存放可执行指令。重复取件不重置有效期。",
+        "security": [
+          {
+            "device": [],
+            "boundDevice": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Epoch"
+          },
+          {
+            "$ref": "#/components/parameters/Idem"
+          }
+        ],
+        "x-agent-visible": false,
+        "x-authorized-action": "print.claim",
+        "responses": {
+          "200": {
+            "description": "设备领任务",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrintJob"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                },
+                "description": "全部响应都须禁止缓存。"
+              }
+            }
+          },
+          "204": {
+            "description": "当前无可领取的任务。",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                },
+                "description": "全部响应都须禁止缓存。"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "401": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "403": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "404": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "409": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "412": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "413": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "415": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "422": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "429": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "503": {
+            "$ref": "#/components/responses/Rejected"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrintClaim"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/devices/print-jobs/{jobRef}/release": {
+      "post": {
+        "operationId": "authorizeDriver",
+        "summary": "送驱动前再核权",
+        "tags": [
+          "设备"
+        ],
+        "description": "验证绑定设备、当前发起人、源单、授权版本、纪元、摘要和租约。发放后视为已可能打印，不自动二次发放。",
+        "security": [
+          {
+            "device": [],
+            "boundDevice": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Job"
+          },
+          {
+            "$ref": "#/components/parameters/Epoch"
+          },
+          {
+            "$ref": "#/components/parameters/Idem"
+          }
+        ],
+        "x-agent-visible": false,
+        "x-authorized-action": "print.release",
+        "responses": {
+          "200": {
+            "description": "送驱动前再核权",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrintGrant"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                },
+                "description": "全部响应都须禁止缓存。"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "401": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "403": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "404": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "409": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "412": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "413": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "415": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "422": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "429": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "503": {
+            "$ref": "#/components/responses/Rejected"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrintRelease"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/devices/print-jobs/{jobRef}/ack": {
+      "post": {
+        "operationId": "ackPrint",
+        "summary": "设备回传执行状态",
+        "tags": [
+          "设备"
+        ],
+        "description": "只有硬件确认才标记 printed_verified。进入驱动后中断为 unknown，需人工复核。补打建立新的关联任务。 30 秒租约只限制申请派发。超时后仍可提交原设备原许可回执，重新校验主体和当前授权，明确出纸终态不可降级。迟到回执不授予新的驱动许可。",
+        "security": [
+          {
+            "device": [],
+            "boundDevice": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Job"
+          },
+          {
+            "$ref": "#/components/parameters/Epoch"
+          },
+          {
+            "$ref": "#/components/parameters/Idem"
+          }
+        ],
+        "x-agent-visible": false,
+        "x-authorized-action": "print.ack",
+        "responses": {
+          "200": {
+            "description": "设备回传执行状态",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrintStatus"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                },
+                "description": "全部响应都须禁止缓存。"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "401": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "403": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "404": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "409": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "412": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "413": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "415": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "422": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "429": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "503": {
+            "$ref": "#/components/responses/Rejected"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrintAck"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/assets/{assetRef}": {
+      "get": {
+        "operationId": "viewAsset",
+        "summary": "员工在复核时查看授权图片",
+        "tags": [
+          "文件"
+        ],
+        "x-agent-visible": false,
+        "description": "再次核对当前企业、所有人、原会话、授权版本、纪元、来源记录和有效期。仅返回纠正方向后的持久版本，无重定向、下载地址或原始元数据。错误归属或过期返回 404。",
+        "security": [
+          {
+            "employee": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Asset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "不可缓存的复核图片",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              },
+              "X-Content-Type-Options": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "nosniff"
+                }
+              }
+            },
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "401": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "403": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "404": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "429": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "503": {
+            "$ref": "#/components/responses/Rejected"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "employee": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "交互登录发起的员工会话。按员工专用签发方、密钥、类型、受众、租户、授权版本及会话校验。确认另需一次性在场证明。"
+      },
+      "delegated": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "独立签发的任务凭据，向业务端限时授权。限定员工、企业、会话、工具、对象集合、权限版本、预算。无提交业务单或确认权限。"
+      },
+      "device": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "设备专属身份，必须同时校验设备证书、租户、绑定版本、任务和当前授权。"
+      },
+      "boundDevice": {
+        "type": "mutualTLS",
+        "description": "仅限已绑定且未撤销的打印终端。"
+      },
+      "sessionCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-erp",
+        "description": "网页同源会话。Secure、HttpOnly、Path=/、SameSite=Lax。不得与 Bearer 混用。"
+      },
+      "webCsrf": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-CSRF-Token",
+        "description": "仅配合同一会话 Cookie 使用。服务端检查来源、当前会话和随机校验值。"
+      }
+    },
+    "schemas": {
+      "StockView": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "sku": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_./-]{0,63})(?![\\s\\S])",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "warehouseRef": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{7,79}(?![\\s\\S])",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "unit": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9_-]{1,24})(?![\\s\\S])",
+            "minLength": 1,
+            "maxLength": 24
+          },
+          "onHand": {
+            "type": "string",
+            "pattern": "^-?(0|[1-9][0-9]{0,11})(\\.[0-9]{1,6})?(?![\\s\\S])",
+            "minLength": 1,
+            "maxLength": 20
+          },
+          "available": {
+            "type": "string",
+            "pattern": "^-?(0|[1-9][0-9]{0,11})(\\.[0-9]{1,6})?(?![\\s\\S])",
+            "minLength": 1,
+            "maxLength": 20
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sourceRef": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{7,79}(?![\\s\\S])",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "sku",
+          "warehouseRef",
+          "unit",
+          "onHand",
+          "available",
+          "asOf",
+          "sourceRef"
+        ],
+        "description": "只返回授权单仓。单位为目录代码，禁止携带用户自定义自由文本。"
+      },
+      "SaleView": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "saleRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "number": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_./-]{0,63})(?![\\s\\S])",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "orderState": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "confirmed",
+              "partially_closed",
+              "closed",
+              "cancelled"
+            ]
+          },
+          "fulfillmentState": {
+            "type": "string",
+            "enum": [
+              "none",
+              "waiting",
+              "reserved",
+              "partial",
+              "delivered",
+              "partial_return",
+              "returned"
+            ],
+            "description": "履约摘要。存在退回时摘要优先显示退回，实际交货进度与退货进度另见 deliveryProgress、returnProgress。"
+          },
+          "settlementState": {
+            "type": "string",
+            "enum": [
+              "unbilled",
+              "open",
+              "partial",
+              "paid",
+              "credited",
+              "refund_pending",
+              "refunded"
+            ]
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lineCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "sourceRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "deliveryProgress": {
+            "type": "string",
+            "enum": [
+              "none",
+              "waiting",
+              "reserved",
+              "partial",
+              "delivered"
+            ]
+          },
+          "returnProgress": {
+            "type": "string",
+            "enum": [
+              "none",
+              "partial",
+              "all_delivered_returned"
+            ]
+          }
+        },
+        "required": [
+          "saleRef",
+          "number",
+          "orderState",
+          "fulfillmentState",
+          "settlementState",
+          "revision",
+          "asOf",
+          "lineCount",
+          "sourceRef",
+          "deliveryProgress",
+          "returnProgress"
+        ],
+        "description": "三个维度分别授权。交货比例按曾交付量与承诺量，退货进度按已退量与曾交付量。部分交付且有退货时两者均显示，不把未交余额算作退回。"
+      },
+      "CaptureRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "assetRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "customerRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "warehouseRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "assetRef",
+          "customerRef",
+          "warehouseRef"
+        ],
+        "description": "必须核对当前归属、客户与仓库权限。不可使用任意网址或他人图片。"
+      },
+      "CaptureView": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "captureRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "captureRef",
+          "expiresAt"
+        ]
+      },
+      "ExtractRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "captureRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "captureRef"
+        ],
+        "description": "绑定创建人和本次任务。每个 captureRef 仅能生成一个提案，跨主体视为不存在。"
+      },
+      "ManualLine": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "sourceLine": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "sku": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_./-]{0,63})(?![\\s\\S])",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "quantity": {
+            "type": "string",
+            "pattern": "^(?:(?:[1-9][0-9]{0,9}(?:\\.[0-9]{1,6})?|0\\.(?=[0-9]{1,6}(?![\\s\\S]))[0-9]*[1-9][0-9]*))(?![\\s\\S])",
+            "minLength": 1,
+            "maxLength": 17
+          },
+          "unitRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "sourceLine",
+          "sku",
+          "quantity",
+          "unitRef"
+        ],
+        "description": "覆盖原图全部行且每行恰好一次。若原图行提取错误，放弃后重新采集或手工录入。"
+      },
+      "EditRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "lines": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 80,
+            "items": {
+              "$ref": "#/components/schemas/ManualLine"
+            },
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "lines"
+        ]
+      },
+      "ProposalLine": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "sourceLine": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "sku": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_./-]{0,63})(?![\\s\\S])",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "quantity": {
+            "type": "string",
+            "pattern": "^(?!0\\.000000)(?:0|[1-9][0-9]{0,9})\\.[0-9]{6}(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 17,
+            "description": "核价后为大于零的固定六位小数。"
+          },
+          "unitRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "productRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 140
+          },
+          "box": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 8192
+            },
+            "description": "归一方向后的原图像素坐标，原点在左上。左、上、右、下，左上含边界，右下不含，必须有面积并位于原图内。"
+          },
+          "review": {
+            "type": "string",
+            "enum": [
+              "matched"
+            ]
+          },
+          "conversionNumerator": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "conversionDenominator": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "unitPrice": {
+            "type": "string",
+            "pattern": "^(?:0|[1-9][0-9]{0,11})\\.[0-9]{6}(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 19,
+            "description": "每个所选单位的金额，固定六位小数。"
+          },
+          "priceBasis": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "taxMode": {
+            "type": "string",
+            "enum": [
+              "inclusive",
+              "exclusive"
+            ]
+          },
+          "taxRate": {
+            "type": "string",
+            "pattern": "^(?:(?:0\\.[0-9]{6}|1\\.000000))(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 8
+          },
+          "discount": {
+            "type": "string",
+            "pattern": "^(?:(?:0|[1-9][0-9]{0,11})\\.[0-9]{2})(?![\\s\\S])",
+            "minLength": 4,
+            "maxLength": 15
+          },
+          "untaxed": {
+            "type": "string",
+            "pattern": "^(?:(?:0|[1-9][0-9]{0,11})\\.[0-9]{2})(?![\\s\\S])",
+            "minLength": 4,
+            "maxLength": 15
+          },
+          "tax": {
+            "type": "string",
+            "pattern": "^(?:(?:0|[1-9][0-9]{0,11})\\.[0-9]{2})(?![\\s\\S])",
+            "minLength": 4,
+            "maxLength": 15
+          },
+          "rounding": {
+            "type": "string",
+            "const": "0.00",
+            "description": "首版按行使用单一比例税，不允许未解释的尾差。原生引擎与快照不符时只能返回待复核。"
+          },
+          "total": {
+            "type": "string",
+            "pattern": "^(?:(?:0|[1-9][0-9]{0,11})\\.[0-9]{2})(?![\\s\\S])",
+            "minLength": 4,
+            "maxLength": 15
+          }
+        },
+        "required": [
+          "sourceLine",
+          "sku",
+          "quantity",
+          "unitRef",
+          "productRef",
+          "label",
+          "box",
+          "review",
+          "conversionNumerator",
+          "conversionDenominator",
+          "unitPrice",
+          "priceBasis",
+          "taxMode",
+          "taxRate",
+          "discount",
+          "untaxed",
+          "tax",
+          "rounding",
+          "total"
+        ],
+        "description": "行折扣必须小于等于折前金额。只允许一种比例税。业务服务验证原图范围、来源行、折扣和核价金额。"
+      },
+      "ProposalView": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ProposalReady"
+          },
+          {
+            "$ref": "#/components/schemas/ProposalReview"
+          },
+          {
+            "$ref": "#/components/schemas/ProposalExecuted"
+          },
+          {
+            "$ref": "#/components/schemas/ProposalIdle"
+          }
+        ],
+        "description": "员工复核专用。物料变化、撤权与过期均不能以旧快照确认。"
+      },
+      "Confirmation": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "digest": {
+            "type": "string",
+            "pattern": "^(?:[a-f0-9]{64})(?![\\s\\S])",
+            "minLength": 64,
+            "maxLength": 64
+          },
+          "intent": {
+            "type": "string",
+            "enum": [
+              "create_sales_draft"
+            ]
+          },
+          "presenceProof": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 512,
+            "description": "服务端不透明句柄。一次使用，拒绝超期、错人或上下文不符。不部署自包含 JWT。禁止写入日志、URL 和模型输入。"
+          }
+        },
+        "required": [
+          "digest",
+          "intent",
+          "presenceProof"
+        ],
+        "description": "在场证明由员工认证服务签发，绑定用户、会话、提案、摘要、版本、操作、幂等键和恢复纪元。不得委托给模型。"
+      },
+      "RejectRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "wrong_customer",
+              "wrong_lines",
+              "duplicate",
+              "cancelled"
+            ]
+          }
+        },
+        "required": [
+          "reason"
+        ]
+      },
+      "DraftReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "proposalRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "saleRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "draft"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "eventRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "commandRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "epoch": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "proposalRef",
+          "saleRef",
+          "state",
+          "createdAt",
+          "eventRef",
+          "commandRef",
+          "epoch"
+        ],
+        "description": "对成功创建草稿的不可变回执。state 是本次创建的结果，当前状态另查销售单。"
+      },
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "INVALID_INPUT",
+              "SIGN_IN",
+              "NOT_ALLOWED",
+              "NOT_FOUND",
+              "REVISION_CHANGED",
+              "AMOUNT_CHANGED",
+              "REPLAY_MISMATCH",
+              "PENDING_REVIEW",
+              "EXPIRED",
+              "RETRY_LATER",
+              "LIMITED",
+              "BARCODE_AMBIGUOUS",
+              "CAPTURE_ALREADY_USED",
+              "PROOF_REQUIRED",
+              "EPOCH_CHANGED",
+              "TASK_EXCEEDED",
+              "DELIVERY_UNKNOWN",
+              "RECOVERY_HOLD",
+              "INVALID_SUBJECT",
+              "ATTACHMENT_INVALID",
+              "LINES_MISMATCH"
+            ]
+          },
+          "requestRef": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{7,79}(?![\\s\\S])",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "userMessage": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240
+          }
+        },
+        "required": [
+          "code",
+          "requestRef"
+        ]
+      },
+      "AssetView": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "assetRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "contentDigest": {
+            "type": "string",
+            "pattern": "^(?:[a-f0-9]{64})(?![\\s\\S])",
+            "minLength": 64,
+            "maxLength": 64
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8192
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8192
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "assetRef",
+          "contentDigest",
+          "width",
+          "height",
+          "expiresAt"
+        ],
+        "description": "员工上传后返回。验证解码，纠正方向并去元信息。服务端记录同企业、同人、同纪元及对象版本。"
+      },
+      "ReviewLine": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "sourceLine": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "box": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 8192
+            },
+            "description": "归一方向后的原图像素坐标，原点在左上。左、上、右、下，左上含边界，右下不含，必须有面积并位于原图内。"
+          },
+          "review": {
+            "type": "string",
+            "enum": [
+              "matched",
+              "ambiguous",
+              "unknown",
+              "invalid_unit",
+              "low_confidence"
+            ]
+          }
+        },
+        "required": [
+          "sourceLine",
+          "label",
+          "box",
+          "review"
+        ],
+        "description": "仅员工可见。OCR 字段按纯文本显示，禁作指令、网址和查询条件。"
+      },
+      "ProposalProgress": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "proposalRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "processing",
+              "needs_review",
+              "ready",
+              "rejected",
+              "expired",
+              "executed",
+              "failed"
+            ]
+          },
+          "lineCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 80
+          }
+        },
+        "required": [
+          "proposalRef",
+          "revision",
+          "expiresAt",
+          "status",
+          "lineCount"
+        ],
+        "description": "仅状态、行数和不透明引用。工具拿不到原始图文、客户、价格、摘要、回执或批准证明。"
+      },
+      "ProposalReady": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "proposalRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sourceRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80,
+            "description": "业务来源行集合引用。看图使用另行授权的 assetRef。"
+          },
+          "customerRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "warehouseRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "imageWidth": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8192
+          },
+          "imageHeight": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8192
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready"
+            ]
+          },
+          "lines": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 80,
+            "items": {
+              "$ref": "#/components/schemas/ProposalLine"
+            },
+            "uniqueItems": true
+          },
+          "currency": {
+            "type": "string",
+            "const": "CNY"
+          },
+          "priceRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "ruleRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "assetDigest": {
+            "type": "string",
+            "pattern": "^(?:[a-f0-9]{64})(?![\\s\\S])",
+            "minLength": 64,
+            "maxLength": 64
+          },
+          "discount": {
+            "type": "string",
+            "pattern": "^(?:(?:0|[1-9][0-9]{0,11})\\.[0-9]{2})(?![\\s\\S])",
+            "minLength": 4,
+            "maxLength": 15
+          },
+          "untaxed": {
+            "type": "string",
+            "pattern": "^(?:(?:0|[1-9][0-9]{0,11})\\.[0-9]{2})(?![\\s\\S])",
+            "minLength": 4,
+            "maxLength": 15
+          },
+          "tax": {
+            "type": "string",
+            "pattern": "^(?:(?:0|[1-9][0-9]{0,11})\\.[0-9]{2})(?![\\s\\S])",
+            "minLength": 4,
+            "maxLength": 15
+          },
+          "rounding": {
+            "type": "string",
+            "const": "0.00",
+            "description": "首版按行使用单一比例税，不允许未解释的尾差。原生引擎与快照不符时只能返回待复核。"
+          },
+          "total": {
+            "type": "string",
+            "pattern": "^(?:(?:0|[1-9][0-9]{0,11})\\.[0-9]{2})(?![\\s\\S])",
+            "minLength": 4,
+            "maxLength": 15
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^(?:[a-f0-9]{64})(?![\\s\\S])",
+            "minLength": 64,
+            "maxLength": 64
+          },
+          "assetRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "proposalRef",
+          "revision",
+          "expiresAt",
+          "sourceRef",
+          "customerRef",
+          "warehouseRef",
+          "imageWidth",
+          "imageHeight",
+          "status",
+          "lines",
+          "currency",
+          "priceRevision",
+          "ruleRevision",
+          "assetDigest",
+          "discount",
+          "untaxed",
+          "tax",
+          "rounding",
+          "total",
+          "digest",
+          "assetRef"
+        ],
+        "description": "整单 1 至 80 行。按来源行号排序，UTF-8 NFC，无浮点数，ensure_ascii=False，紧凑 JSON。固定小数位，逐行按 Odoo round_per_line 核对。"
+      },
+      "ProposalReview": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "proposalRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sourceRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80,
+            "description": "业务来源行集合引用。看图使用另行授权的 assetRef。"
+          },
+          "customerRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "warehouseRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "imageWidth": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8192
+          },
+          "imageHeight": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8192
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "needs_review"
+            ]
+          },
+          "lines": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 80,
+            "items": {
+              "$ref": "#/components/schemas/ReviewLine"
+            },
+            "uniqueItems": true
+          },
+          "assetRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "reviewReasons": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "unmatched",
+                "ambiguous",
+                "low_confidence",
+                "price_changed",
+                "tax_mismatch",
+                "unit_changed",
+                "manual_correction"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 7,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "proposalRef",
+          "revision",
+          "expiresAt",
+          "sourceRef",
+          "customerRef",
+          "warehouseRef",
+          "imageWidth",
+          "imageHeight",
+          "status",
+          "lines",
+          "assetRef",
+          "reviewReasons"
+        ]
+      },
+      "ProposalExecuted": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "proposalRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "executed"
+            ]
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/DraftReceipt"
+          }
+        },
+        "required": [
+          "proposalRef",
+          "revision",
+          "expiresAt",
+          "status",
+          "receipt"
+        ]
+      },
+      "ProposalIdle": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "proposalRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "processing",
+              "rejected",
+              "expired",
+              "failed"
+            ]
+          }
+        },
+        "required": [
+          "proposalRef",
+          "revision",
+          "expiresAt",
+          "status"
+        ]
+      },
+      "LookupRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "originalEpoch": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "originalKey": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "uploadAsset",
+              "registerCapture",
+              "proposeFromImage",
+              "reviewLines",
+              "confirmSalesDraft",
+              "rejectProposal"
+            ]
+          }
+        },
+        "required": [
+          "originalEpoch",
+          "originalKey",
+          "operation"
+        ]
+      },
+      "CommandView": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "draft_created"
+                ]
+              },
+              "receipt": {
+                "$ref": "#/components/schemas/DraftReceipt"
+              }
+            },
+            "required": [
+              "state",
+              "receipt"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "accepted"
+                ]
+              },
+              "objectRef": {
+                "type": "string",
+                "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+                "minLength": 8,
+                "maxLength": 80
+              },
+              "operation": {
+                "type": "string",
+                "enum": [
+                  "uploadAsset",
+                  "registerCapture",
+                  "proposeFromImage",
+                  "reviewLines",
+                  "rejectProposal"
+                ]
+              }
+            },
+            "required": [
+              "state",
+              "objectRef",
+              "operation"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "unknown",
+                  "reconciliation_required"
+                ]
+              }
+            },
+            "required": [
+              "state"
+            ]
+          }
+        ],
+        "description": "只查本人。查不到或跨纪元不等于执行失败，严禁因此自动重新建单。"
+      },
+      "PrintClaim": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "bindingRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "nonce": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "bindingRevision",
+          "nonce"
+        ]
+      },
+      "PrintJob": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "jobRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "leaseRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "bindingRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "copies": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3
+          },
+          "media": {
+            "type": "string",
+            "enum": [
+              "58mm",
+              "80mm",
+              "A4"
+            ]
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "raster"
+            ],
+            "description": "仅允许服务端转换的受限 PNG 栅格。验证内容类型、大小与解码边界，禁止任意脚本、URL、PDF 或驱动指令。"
+          },
+          "contentDigest": {
+            "type": "string",
+            "pattern": "^(?:[a-f0-9]{64})(?![\\s\\S])",
+            "minLength": 64,
+            "maxLength": 64
+          },
+          "payload": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "minLength": 4,
+            "maxLength": 5592408
+          }
+        },
+        "required": [
+          "jobRef",
+          "leaseRef",
+          "bindingRevision",
+          "expiresAt",
+          "copies",
+          "media",
+          "format",
+          "contentDigest",
+          "payload"
+        ],
+        "description": "只允许受限栅格或 PDF，最大 4 MiB，单任务单设备。设备不执行远程命令、脚本或任意路径。"
+      },
+      "PrintAck": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "leaseRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "driver_accepted",
+              "printed_verified",
+              "failed_before_send",
+              "unknown"
+            ]
+          },
+          "contentDigest": {
+            "type": "string",
+            "pattern": "^(?:[a-f0-9]{64})(?![\\s\\S])",
+            "minLength": 64,
+            "maxLength": 64
+          },
+          "grantRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80,
+            "description": "已发放驱动许可时必须提供，失败于领取许可前的任务不能伪造许可。"
+          }
+        },
+        "required": [
+          "leaseRef",
+          "result",
+          "contentDigest"
+        ]
+      },
+      "PrintStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "jobRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "driver_accepted",
+              "printed_verified",
+              "failed_before_send",
+              "unknown"
+            ]
+          }
+        },
+        "required": [
+          "jobRef",
+          "result"
+        ]
+      },
+      "PrintRelease": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "leaseRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "contentDigest": {
+            "type": "string",
+            "pattern": "^(?:[a-f0-9]{64})(?![\\s\\S])",
+            "minLength": 64,
+            "maxLength": 64
+          },
+          "bindingRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          }
+        },
+        "required": [
+          "leaseRef",
+          "contentDigest",
+          "bindingRevision"
+        ],
+        "description": "驱动接收前最后一次查验当前操作者、源单、设备和任务状态，只有首次许可可发。"
+      },
+      "PrintGrant": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "jobRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "grantRef": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "jobRef",
+          "expiresAt",
+          "grantRef"
+        ],
+        "description": "一次性派发许可，设备持久化已派发标记后方可进入驱动。回执未知时禁止自动重发。"
+      },
+      "ProofRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "digest": {
+            "type": "string",
+            "pattern": "^(?:[a-f0-9]{64})(?![\\s\\S])",
+            "minLength": 64,
+            "maxLength": 64
+          },
+          "confirmationKey": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+            "minLength": 8,
+            "maxLength": 80
+          },
+          "stepUpTicket": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 512,
+            "description": "服务端不透明句柄。一次使用，拒绝超期、错人或上下文不符。不部署自包含 JWT。禁止写入日志、URL 和模型输入。"
+          }
+        },
+        "required": [
+          "digest",
+          "confirmationKey",
+          "stepUpTicket"
+        ],
+        "description": "员工交互复核后，携带独立身份服务的一次性再认证票据和将要确认的幂等键。"
+      },
+      "ProofView": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "presenceProof": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 512,
+            "description": "服务端不透明句柄。一次使用，拒绝超期、错人或上下文不符。不部署自包含 JWT。禁止写入日志、URL 和模型输入。"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "presenceProof",
+          "expiresAt"
+        ]
+      }
+    },
+    "parameters": {
+      "Idem": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+          "minLength": 8,
+          "maxLength": 80
+        },
+        "description": "在同一企业与纪元内唯一。已鉴权且正文、原版本、主体、动作及目标相同则回放，不因已执行后版本变化而拒绝。"
+      },
+      "Version": {
+        "name": "If-Match",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^(?:\"[1-9][0-9]{0,9}\")(?![\\s\\S])",
+          "minLength": 3,
+          "maxLength": 12
+        },
+        "description": "当前服务器返回的带双引号版本。例如版本 3 使用双引号包围的 3。"
+      },
+      "Proposal": {
+        "name": "proposalRef",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+          "minLength": 8,
+          "maxLength": 80
+        },
+        "description": "当前用户的提案引用。"
+      },
+      "Sale": {
+        "name": "saleRef",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+          "minLength": 8,
+          "maxLength": 80
+        },
+        "description": "从本人可访问的销售列表取得的单据引用。"
+      },
+      "SKU": {
+        "name": "sku",
+        "in": "query",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_./-]{0,63})(?![\\s\\S])",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "description": "限定单个商品编码，由业务目录查找。"
+      },
+      "Warehouse": {
+        "name": "warehouseRef",
+        "in": "query",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+          "minLength": 8,
+          "maxLength": 80
+        },
+        "description": "所选且有权访问的单一仓库。"
+      },
+      "Epoch": {
+        "name": "X-Command-Epoch",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+          "minLength": 8,
+          "maxLength": 80
+        },
+        "description": "受信会话告知的当前恢复纪元。服务端独立比对，旧纪元只准本人查询历史，不提交命令。"
+      },
+      "Job": {
+        "name": "jobRef",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+          "minLength": 8,
+          "maxLength": 80
+        },
+        "description": "当前设备持有的任务。"
+      },
+      "Asset": {
+        "name": "assetRef",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![\\s\\S])",
+          "minLength": 8,
+          "maxLength": 80
+        }
+      }
+    },
+    "responses": {
+      "Rejected": {
+        "description": "拒绝或暂不可用，不返回无权对象的存在性、内部异常、SQL 或原始图片。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "headers": {
+          "Cache-Control": {
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            }
+          }
+        }
+      }
+    }
+  }
+}

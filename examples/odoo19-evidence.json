@@ -1,0 +1,143 @@
+{
+  "http": false,
+  "lab_a": {
+    "denied": [
+      "postgres",
+      "template1",
+      "lab_b"
+    ],
+    "dispatcher_called": true,
+    "local_channels": [
+      "cron_trigger",
+      "imbus"
+    ],
+    "mismatched_configuration_denied": true,
+    "other_database_notifications": 0,
+    "single_db": true,
+    "stored_event": true
+  },
+  "lab_b": {
+    "denied": [
+      "postgres",
+      "template1",
+      "lab_a"
+    ],
+    "dispatcher_called": true,
+    "local_channels": [
+      "cron_trigger",
+      "imbus"
+    ],
+    "mismatched_configuration_denied": true,
+    "other_database_notifications": 0,
+    "single_db": true,
+    "stored_event": true
+  },
+  "postgres": "postgres (PostgreSQL) 18.7",
+  "temporary": true,
+  "value": {
+    "anglo_saxon": false,
+    "chart": "cn",
+    "closing": {
+      "balanced": true,
+      "credit": 207.0,
+      "debit": 207.0,
+      "state": "posted"
+    },
+    "currency": "CNY",
+    "delivery_value": 21.0,
+    "inventory_steps": [
+      {
+        "average": 5.0,
+        "inventory_value": 50.0,
+        "on_hand": 10.0,
+        "step": "receive_10_at_5"
+      },
+      {
+        "average": 7.0,
+        "inventory_value": 140.0,
+        "on_hand": 20.0,
+        "step": "receive_10_at_9"
+      },
+      {
+        "average": 7.0,
+        "inventory_value": 119.0,
+        "on_hand": 17.0,
+        "step": "deliver_3"
+      },
+      {
+        "average": 10.0,
+        "inventory_value": 200.0,
+        "on_hand": 20.0,
+        "step": "receive_3_at_27"
+      },
+      {
+        "average": 9.857143,
+        "inventory_value": 207.0,
+        "on_hand": 21.0,
+        "step": "return_1"
+      }
+    ],
+    "mode": "periodic",
+    "net_sales": 24.0,
+    "period": "manual",
+    "posted_balances_by_type": {
+      "asset_current": 207.0,
+      "asset_receivable": 24.0,
+      "expense": -207.0,
+      "expense_direct_cost": 221.0,
+      "income": -24.0,
+      "liability_payable": -221.0
+    },
+    "realized_margin": 10.0,
+    "receipts": 221,
+    "return_value": 7.0,
+    "store_directory": {
+      "east": {
+        "create_forbidden": true,
+        "delete_forbidden": true,
+        "member_list_forbidden": true,
+        "other_forbidden": true,
+        "visible": [
+          "east"
+        ],
+        "write_forbidden": true
+      },
+      "west": {
+        "create_forbidden": true,
+        "delete_forbidden": true,
+        "member_list_forbidden": true,
+        "other_forbidden": true,
+        "visible": [
+          "west"
+        ],
+        "write_forbidden": true
+      }
+    },
+    "tax_preview": {
+      "excluded": {
+        "input_unit_price": 12.0,
+        "quantity": 3,
+        "stored_unit_price": 12.0,
+        "tax": 4.68,
+        "total": 40.68,
+        "untaxed": 36.0
+      },
+      "included": {
+        "input_unit_price": 12.0,
+        "quantity": 3,
+        "stored_unit_price": 12.0,
+        "tax": 4.14,
+        "total": 36.0,
+        "untaxed": 31.86
+      },
+      "tail": {
+        "input_unit_price": 0.014,
+        "quantity": 1,
+        "stored_unit_price": 0.014,
+        "tax": 0.0,
+        "total": 0.01,
+        "untaxed": 0.01
+      }
+    }
+  }
+}

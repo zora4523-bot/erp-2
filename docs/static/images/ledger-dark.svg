@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 372" font-family="-apple-system,BlinkMacSystemFont,PingFang SC,Microsoft YaHei,sans-serif">
+<title>公司存货估值的五次变化</title>
+<defs>
+<linearGradient id="volume" x1="0%" y1="0%" x2="0%" y2="100%">
+<stop stop-color="#2e7465" offset="0"/>
+<stop stop-color="#2e7465" offset="1" stop-opacity="0.09"/>
+</linearGradient>
+<pattern id="grid" width="15" height="15" patternUnits="userSpaceOnUse">
+<circle cx="1.5" cy="1.5" r="1" fill="#a6c1bc" opacity="0.24"/>
+</pattern>
+</defs>
+<rect x="3" y="3" width="494" height="366" rx="22" fill="#123932"/>
+<rect x="3" y="3" width="494" height="366" rx="22" fill="url(#grid)"/>
+<rect x="38" y="30" width="434" height="322" rx="13" fill="#68dfbe" opacity=".08"/>
+<rect x="29" y="21" width="442" height="326" rx="13" fill="#162e2e" stroke="#345955"/>
+<rect x="49" y="44" width="5" height="20" rx="2.5" fill="#68dfbe"/>
+<text x="64" y="61" font-size="20" fill="#ecf8f3" font-weight="700" text-anchor="start" >存货估值</text>
+<text x="447" y="60" font-size="14" fill="#a6c1bc" font-weight="550" text-anchor="end" >无税样单   /   元</text>
+<path d="M55 81H445 M55 252H445" stroke="#345955"/>
+<path d="M55 126H445 M55 166H445 M55 206H445" stroke="#345955" stroke-dasharray="3 4"/>
+<path d="M78 196 164 153 250 163 336 124 422 121V206H78Z" fill="url(#volume)"/>
+<path d="M78 196 164 153 250 163 336 124 422 121" stroke="#68dfbe" stroke-width="3" stroke-linejoin="round" fill="none"/>
+<circle cx="78" cy="196" r="5" fill="#68dfbe" stroke="#162e2e" stroke-width="2.4"/>
+<text x="78" y="230" font-size="14" fill="#a6c1bc" font-weight="500" text-anchor="middle" >收货</text>
+<text x="78" y="183" font-size="16" fill="#ecf8f3" font-weight="650" text-anchor="middle" >50</text>
+<circle cx="164" cy="153" r="5" fill="#68dfbe" stroke="#162e2e" stroke-width="2.4"/>
+<text x="164" y="230" font-size="14" fill="#a6c1bc" font-weight="500" text-anchor="middle" >收货</text>
+<text x="164" y="140" font-size="16" fill="#ecf8f3" font-weight="650" text-anchor="middle" >140</text>
+<circle cx="250" cy="163" r="5" fill="#f9b267" stroke="#162e2e" stroke-width="2.4"/>
+<text x="250" y="230" font-size="14" fill="#a6c1bc" font-weight="500" text-anchor="middle" >出库</text>
+<text x="250" y="150" font-size="16" fill="#ecf8f3" font-weight="650" text-anchor="middle" >119</text>
+<circle cx="336" cy="124" r="5" fill="#68dfbe" stroke="#162e2e" stroke-width="2.4"/>
+<text x="336" y="230" font-size="14" fill="#a6c1bc" font-weight="500" text-anchor="middle" >补货</text>
+<text x="336" y="111" font-size="16" fill="#ecf8f3" font-weight="650" text-anchor="middle" >200</text>
+<circle cx="422" cy="121" r="5" fill="#68dfbe" stroke="#162e2e" stroke-width="2.4"/>
+<text x="422" y="230" font-size="14" fill="#a6c1bc" font-weight="500" text-anchor="middle" >销退</text>
+<text x="422" y="108" font-size="16" fill="#ecf8f3" font-weight="650" text-anchor="middle" >207</text>
+<rect x="326" y="262" width="120" height="71" rx="8" fill="#20443e"/>
+<text x="59" y="283" font-size="15" fill="#a6c1bc" font-weight="500" text-anchor="start" >净销售额</text>
+<text x="59" y="316" font-size="23" fill="#ecf8f3" font-weight="650" text-anchor="start" >¥ 24.00</text>
+<text x="200" y="283" font-size="15" fill="#a6c1bc" font-weight="500" text-anchor="start" >净销售成本</text>
+<text x="200" y="316" font-size="23" fill="#ecf8f3" font-weight="650" text-anchor="start" >¥ 14.00</text>
+<text x="341" y="283" font-size="15" fill="#68dfbe" font-weight="500" text-anchor="start" >实绩毛利</text>
+<text x="341" y="316" font-size="23" fill="#68dfbe" font-weight="720" text-anchor="start" >¥ 10.00</text>
+</svg>

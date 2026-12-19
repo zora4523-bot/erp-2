@@ -1,0 +1,67 @@
+/* Local brand accents. Layout, search, diagrams and page actions are provided by OINK. */
+:root,
+[data-td-preset="paper"][data-bs-theme="light"] {
+  --erp-accent: #086c60;
+  --erp-on-accent: #fff;
+  --erp-muted: #e3f0ea;
+  --bs-link-color: #075f55;
+  --bs-link-color-rgb: 7, 95, 85;
+  --bs-link-hover-color: #02433c;
+  --bs-link-hover-color-rgb: 2, 67, 60;
+}
+[data-bs-theme="dark"],
+[data-td-preset="paper"][data-bs-theme="dark"] {
+  --erp-accent: #77debf;
+  --erp-on-accent: #0b302b;
+  --erp-muted: #15352f;
+  --bs-link-color: #83e7c9;
+  --bs-link-color-rgb: 131, 231, 201;
+  --bs-link-hover-color: #abf5dd;
+  --bs-link-hover-color-rgb: 171, 245, 221;
+}
+.td-landing-hero .td-landing-button--primary,
+.td-landing-hero .td-landing-button--primary:is(:hover, :focus) {
+  background: var(--erp-accent);
+  color: var(--erp-on-accent);
+  border-color: var(--erp-accent);
+}
+.td-landing-hero .td-landing-button--primary:hover {
+  filter: brightness(1.08);
+}
+.td-landing-card .td-landing-card__media {
+  color: var(--erp-accent);
+  background: var(--erp-muted);
+}
+.td-landing-hero .td-landing-hero__lead {
+  max-width: 27em;
+  text-wrap: pretty;
+}
+.td-landing-hero .td-landing-hero__eyebrow {
+  text-transform: none;
+  letter-spacing: .085em;
+  color: var(--erp-accent);
+}
+.td-content table {
+  font-variant-numeric: tabular-nums;
+}
+@media (min-width: 1024px) {
+  .td-landing-hero.td-landing-hero--with-media {
+    padding-block: clamp(2.4rem, 4.1vw, 4rem);
+  }
+  .td-landing-hero .td-landing-hero__media {
+    max-width: min(100%, 490px);
+    justify-self: center;
+  }
+  .td-landing-section.td-landing-cards-section {
+    padding-block: 3.2rem;
+  }
+}
+@media (max-width: 640px) {
+  .td-landing-hero .td-landing-hero__lead {
+    width: 100%;
+    text-wrap: balance;
+  }
+  .td-landing-hero .td-landing-hero__actions {
+    margin-top: 1.4rem;
+  }
+}
