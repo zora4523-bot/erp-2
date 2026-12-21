@@ -477,6 +477,33 @@ class Bundles(unittest.TestCase):
             self.assertEqual(first.result(), 200)                                       # 已经读到的照旧答完
         self.assertEqual(api(), 426)
 
+    def test_withdraw_does_not_wait_for_its_unpack(self):
+        """刚发布、包还没解完就撤回：撤回后的请求马上回 426，不等这个用不着的包解完。"""
+        v = fresh()
+        self.upload(self.build(v)[1])
+        gate, real = threading.Event(), bundles._unpack
+
+        async def slow(version):
+            while not gate.is_set():
+                await asyncio.sleep(0.02)
+            await real(version)
+
+        api = lambda: httpx.get(f"{URL}/api/open", headers={"X-ERP-Version": v}, timeout=30).status_code
+        with patch.object(bundles, "_unpack", slow), ThreadPoolExecutor(2) as pool:
+            try:
+                self.ship(v, "live")
+                first = pool.submit(api)                                                # 看库的这个请求等包解完
+                for _ in range(200):
+                    if v in bundles._jobs:
+                        break
+                    time.sleep(0.02)
+                self.assertIn(v, bundles._jobs)
+                self.ship(v, "withdrawn")
+                self.assertEqual(pool.submit(api).result(timeout=5), 426)               # 包还卡着，撤回照样马上拦
+            finally:
+                gate.set()
+            self.assertEqual(first.result(timeout=10), 426)                             # 等包的那个也答完了，答的时候已经撤回
+
     def test_files_after_another_host_publishes(self):
         """别的主机撤回后又发布，这台还没到 10 秒不会自己去看：要文件时找不到就提前看一次库，不用等 10 秒。"""
         v, data = self.build()
@@ -544,9 +571,10 @@ class Bundles(unittest.TestCase):
         r = page(a)
         self.assertEqual((r.status_code, r.text, r.headers["cache-control"], "Cookie" in r.headers["vary"], r.headers["etag"]), (200, f"page {pilot}", "private, no-cache", True, f'"{pilot}"'))
         self.assertEqual((page(b).text, page().text, page(a, "doc/12").text), (f"page {live}", f"page {live}", f"page {pilot}"))
-        for who, v in ((a, pilot), (b, live), (None, live)):                            # /index.html 和 / 一样按企业给，不给服务器自带的那份
-            r = page(who, "index.html")
-            self.assertEqual((r.text, r.headers["cache-control"], "Cookie" in r.headers["vary"], r.headers["etag"]), (f"page {v}", "private, no-cache", True, f'"{v}"'))
+        for who, v in ((a, pilot), (b, live), (None, live)):                            # /index.html 和 / 一样按企业给，不给服务器自带的那份；换个写法也一样
+            for path in ("index.html", "Index.html", "INDEX.HTML", "%2e/index.html"):
+                r = page(who, path)
+                self.assertEqual((r.text, r.headers["cache-control"], "Cookie" in r.headers["vary"], r.headers["etag"]), (f"page {v}", "private, no-cache", True, f'"{v}"'), path)
         r = page(path=f"assets/index-{pilot}.js")                                       # 试点版的文件谁都拿得到，首页才分企业
         self.assertEqual((r.status_code, r.text, r.headers["cache-control"]), (200, f"js {pilot}", "public, max-age=31536000, immutable"))
         self.assertEqual(page(path="assets/dist-a.js").text, "dist js")

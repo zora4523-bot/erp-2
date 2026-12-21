@@ -243,8 +243,13 @@ async def refresh(force: bool = False):
         for r in _rows.values():
             if r.state in SERVED and r.version not in _ready and r.version not in _bad and r.version not in _jobs:
                 _jobs[r.version] = asyncio.create_task(_prepare(r.version))
-        jobs = list(_jobs.values())
+        jobs = _serving()
     await _wait(jobs)
+
+
+def _serving() -> list[asyncio.Task]:
+    """正在解、而且还要发的版本。解到一半被撤回的不用等，撤回的 426 马上回。"""
+    return [j for v, j in _jobs.items() if (r := _rows.get(v)) and r.state in SERVED]
 
 
 async def _prepare(version: str):
@@ -374,6 +379,8 @@ async def file(version: str, path: str) -> Path | None:
 def _asset(path: str) -> Path | None:
     root = config.WEB_DIR.resolve()
     f = (root / path).resolve()
+    if f.parent == root and f.name.lower() == "index.html":        # 首页按企业给，换个写法（./index.html、Index.html）也不能拿到自带的那份
+        return None
     if f.is_file() and f.is_relative_to(root):
         return f
     if allowed(path):
@@ -387,7 +394,7 @@ async def asset(path: str) -> Path | None:
     """网页的文件：先找服务器自带的，再找下发的各版。assets 下找不到时提前看一次库、等正在解的包解完，别的地址多半是页面路由，不用看。"""
     if (f := _asset(path)) is None and path.startswith("assets/"):
         await refresh(force=True)
-        await _wait(list(_jobs.values()))
+        await _wait(_serving())
         f = _asset(path)
     return f
 
