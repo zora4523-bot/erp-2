@@ -38,7 +38,9 @@ export const MOVES: [string, string][] = [['purchase', '进货'], ['sale', '销�
 
 export function Moves() {
   const { today, cost } = useMe(), [f, set, page] = useFilters({ product: '', name: '', warehouse: '', kind: '', since: '', until: '' }), { name, ...params } = f
-  const data = useGet('/stock/moves', { ...params, page, size: 30 }), homes = useGet('/warehouses'), d = data.data
+  const data = useGet('/stock/moves', { ...params, page, size: 30 }, { keep: false }), homes = useGet('/warehouses'), d = data.data
+  const hasCost = (r: Row) => cost && r.cost !== undefined && r.cost !== null && r.cost !== ''
+  const showCost = cost && (!d?.rows?.length || d.rows.some(hasCost))
   return (
     <Page back="/stock" title="出入流水">
       <div className="card">
@@ -50,8 +52,23 @@ export function Moves() {
         <List data={data} to={(r) => (r.doc ? `/doc/${r.doc}` : null)} onPage={(n) => set({ page: String(n) })} empty="没有出入记录"
           columns={[
             { title: '时间', show: (r) => <>{time(r.at)}<span className="sub">单据日期 {r.date}</span></> }, { title: '业务', show: (r) => <>{r.name}<span className="sub">{r.no}</span></> }, { title: '商品', show: (r) => <>{r.product_name}<span className="sub">{r.spec}</span></> }, { title: '仓库', show: (r) => r.warehouse_name }, { title: '往来单位', show: (r) => r.party_name },
-            { title: '数量', num: true, show: (r) => <span className={`strong ${big(r.qty).lt(0) ? 'bad-text' : 'ok-text'}`}>{big(r.qty).gt(0) && '+'}{qty(r.qty)} {r.unit}</span> }, { title: '之后剩', num: true, show: (r) => qty(r.after) }, { title: '成本', num: true, hide: !cost, show: (r) => money(r.cost) }]}
-          card={(r) => <><div className="line"><b className="ell">{r.product_name}</b><span className={`n strong ${big(r.qty).lt(0) ? 'bad-text' : 'ok-text'}`}>{big(r.qty).gt(0) && '+'}{qty(r.qty)} {r.unit}</span></div><div className="line soft"><small>{r.name} {r.party_name ?? ''}</small><small>剩 {qty(r.after)}</small></div><div className="line mute"><small>{r.no}</small><small>{r.warehouse_name} {time(r.at)}</small></div></>} />
+            { title: '数量', num: true, show: (r) => <span className={`strong ${big(r.qty).lt(0) ? 'bad-text' : 'ok-text'}`}>{big(r.qty).gt(0) && '+'}{qty(r.qty)} {r.unit}</span> }, { title: '结存', num: true, show: (r) => `${qty(r.after)} ${r.unit}` }, { title: '成本', num: true, hide: !showCost, show: (r) => (hasCost(r) ? money(r.cost) : '') }]}
+          card={(r) => (
+            <>
+              <div className="line">
+                <b className="ell">{r.product_name}{r.spec ? ` ${r.spec}` : ''}</b>
+                <span className={`n strong ${big(r.qty).lt(0) ? 'bad-text' : 'ok-text'}`}>{big(r.qty).gt(0) && '+'}{qty(r.qty)} {r.unit}</span>
+              </div>
+              <div className="line soft">
+                <small className="ell">{[r.name, r.party_name].filter(Boolean).join(' · ')}</small>
+                <small className="n">结存 {qty(r.after)} {r.unit}</small>
+              </div>
+              <div className="line mute">
+                <small className="ell">{[r.no, r.warehouse_name].filter(Boolean).join(' · ')}</small>
+                <small className="n">{hasCost(r) ? <>成本 <span className="soft">{money(r.cost)}</span> · </> : null}{time(r.at)}</small>
+              </div>
+            </>
+          )} />
       </div>
     </Page>
   )
