@@ -101,6 +101,7 @@ export default function SalesAnalysis({
             <div className="stat">
               <span>成本</span>
               <b>{money(totals.cost)}</b>
+              {totals.expense !== undefined && <small>其中单据支出 {money(totals.expense)}</small>}
             </div>
             <div className="stat">
               <span>毛利</span>
@@ -224,6 +225,7 @@ function SalesTrendCard({
     day.date,
     `净销售额 ${money(day.amount)}`,
     ...(big(day.returned).gt(0) ? [`其中退货 ${money(day.returned)}`] : []),
+    ...(hasCost && day.expense !== undefined ? [`其中单据支出 ${money(day.expense)}`] : []),
     ...(hasCost ? [`成本 ${money(day.cost)}`, `毛利 ${money(day.profit)}`] : []),
   ].join('，')), [days, hasCost])
 
@@ -437,6 +439,9 @@ function SalesTrendCard({
                     <span>成本</span>
                     <b>{money(hoveredDay.cost)}</b>
                   </div>
+                  {hoveredDay.expense !== undefined && (
+                    <div className="sa-tip-row"><span>其中单据支出</span><b>{money(hoveredDay.expense)}</b></div>
+                  )}
                   <div className="sa-tip-row">
                     <span>毛利</span>
                     <b className={big(hoveredDay.profit).lt(0) ? 'bad-text' : 'ok-text'}>
@@ -521,6 +526,7 @@ function SalesTrendCard({
               <div className="sa-metric">
                 <span>成本</span>
                 <b>{money(activeDay.cost)}</b>
+                {activeDay.expense !== undefined && <small>其中单据支出 {money(activeDay.expense)}</small>}
               </div>
               <div className="sa-metric">
                 <span>毛利</span>

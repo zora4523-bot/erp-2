@@ -21,6 +21,7 @@ def _neg(x: Decimal) -> Decimal:
 def build_rows(r: dict) -> list[list]:
     income_items = [["其他收入明细", i["name"], i["amount"], "明细"] for i in r["items"] if i["type"] == "income"]
     expense_items = [["费用支出明细", i["name"], _neg(i["amount"]), "明细"] for i in r["items"] if i["type"] == "expense"]
+    difference = [["其他损益", "进货退货差额", _neg(r["purchase_difference"]), "退货成本与退款之差，损失为负"]] if "purchase_difference" in r else []
     return [
         ["销售", "销售额", r["sale"], f"销售单 {r['orders']} 张"],
         ["销售", "销售退货", _neg(r["sale_return"]), "减项"],
@@ -31,6 +32,7 @@ def build_rows(r: dict) -> list[list]:
         *income_items,
         ["费用支出", "费用支出", _neg(r["expense"]), "减项"],
         *expense_items,
+        *difference,
         ["其他损益", "收款时少收的优惠", _neg(r["receive_discount"]), "减项"],
         ["其他损益", "付款时供应商给的优惠", r["pay_discount"], "加项"],
         ["其他损益", "盘点盈亏", r["counted"], "盘盈为正，盘亏为负"],

@@ -544,3 +544,23 @@ test('小额交易坐标刻度保持精确，分和角不会被舍为同一个�
   assert.equal(new Set(layout.ticks.map(v=>v.toFixed(2))).size,layout.ticks.length)
   assert.ok(layout.ticks.includes(0.01))
 })
+
+test('有分摊费用的企业显示原值，冲回为负，缺失或无权时不补零', async () => {
+  const values = { amount: '30', qty: '2', returned: '0', cost: '20', profit: '10', expense: '1.05' }
+  const day = { ...values, docs: 1, name: '2026-12-01' }
+  const back = { name: '2026-12-02', docs: 0, amount: '-15', qty: '-1', returned: '15', cost: '-10', profit: '-5', expense: '-0.53' }
+  const loader = async (page, size) => ({ page, size, count: 2, qty: '1', amount: '15', returned: '15', cost: '10', profit: '5',
+    expense: '0.52', rows: [page === 1 ? back : day] })
+  const result = await fetchAllSalesDays(loader, true, { pageSize: 1 })
+  assert.equal(result.totals.expense, '0.52')
+  assert.equal(result.days[1].expense, '-0.53')
+  const blind = await fetchAllSalesDays(loader, false, { pageSize: 1 })
+  assert(!('expense' in blind.totals))
+  assert(!('expense' in blind.days[0]))
+  back.expense = '-0.52'
+  await assert.rejects(fetchAllSalesDays(loader, true, { pageSize: 1 }), /变化/)
+  delete back.expense
+  const incomplete = await fetchAllSalesDays(loader, true, { pageSize: 1 })
+  assert(!('expense' in incomplete.totals))
+  assert(incomplete.days.every(d => !('expense' in d)))
+})

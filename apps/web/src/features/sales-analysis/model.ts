@@ -15,6 +15,7 @@ type Values = {
   amount: Numeric
   returned: Numeric
   cost?: Numeric
+  expense?: Numeric
   profit?: Numeric
 }
 
@@ -36,6 +37,7 @@ type Totals = {
   amount: string
   returned: string
   cost?: string
+  expense?: string
   profit?: string
   margin?: string | null
 }
@@ -127,7 +129,7 @@ function amounts(raw: Values, showCost: boolean) {
   const values = { qty: String(raw.qty), amount: String(raw.amount), returned: String(raw.returned) }
   if (!showCost || !hasBoth(raw)) return values
   const cost = String(raw.cost), profit = String(raw.profit)
-  return { ...values, cost, profit, margin: calcMarginPercent(values.amount, profit) }
+  return { ...values, cost, profit, ...(hasValue(raw.expense) ? { expense: String(raw.expense) } : {}), margin: calcMarginPercent(values.amount, profit) }
 }
 
 export function normalizeSalesDay(raw: SalesDayRaw, canSeeCost: boolean): SalesDayPoint {
@@ -159,10 +161,13 @@ export async function fetchAllSalesDays(
   const pagesFetched = Math.max(1, Math.ceil(count / size))
   const rows = [...first.rows]
   let hasCost = canSeeCost && hasBoth(first)
+  let hasExpense = hasCost && hasValue(first.expense)
   for (let page = 2; page <= pagesFetched; page++) {
     const next = await read(page, size)
     if (next.count !== count || next.size !== size || !next.rows.length) throw changed()
     hasCost = hasCost && hasBoth(next)
+    hasExpense = hasExpense && hasCost && hasValue(next.expense)
+    if (hasExpense && !toBig(next.expense).eq(toBig(first.expense))) throw changed()
     for (const field of ['qty', 'amount', 'returned', 'cost', 'profit'] as const) {
       if ((field === 'cost' || field === 'profit') && !hasCost) continue
       if (!toBig(next[field]).eq(toBig(first[field]))) throw changed()
@@ -171,17 +176,21 @@ export async function fetchAllSalesDays(
   }
 
   hasCost = hasCost && rows.every(hasBoth)
+  hasExpense = hasExpense && hasCost && rows.every(row => hasValue(row.expense))
   const byDate = new Map<string, SalesDayPoint>()
   for (const row of rows) {
     const point = normalizeSalesDay(row, hasCost)
+    if (!hasExpense) delete point.expense
     if (!point.date || !hasValue(row.amount) || !hasValue(row.qty) || !hasValue(row.returned)) throw changed()
     byDate.set(point.date, point)
   }
   if (byDate.size !== count) throw changed()
   const days = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date))
   const totals: Totals = { count, ...amounts(first, hasCost) }
+  if (!hasExpense) delete totals.expense
   if (days.length) {
     const sum = sumDailyPoints(days, hasCost)
+    if (hasExpense && !toBig(sum.expense).eq(toBig(totals.expense))) throw changed()
     for (const field of ['qty', 'amount', 'returned', 'cost', 'profit'] as const) {
       if (sum[field] !== undefined && !toBig(sum[field]).eq(toBig(totals[field]))) throw changed()
     }
@@ -195,6 +204,7 @@ export function sumDailyPoints(days: SalesDayPoint[], hasCost: boolean) {
     qty: sum('qty').toString(),
     amount: sum('amount').toFixed(2),
     returned: sum('returned').toFixed(2),
+    ...(hasCost && days.length && days.every(d => hasValue(d.expense)) ? { expense: sum('expense').toFixed(2) } : {}),
     ...(hasCost && days.length && days.every(hasBoth)
       ? { cost: sum('cost').toFixed(2), profit: sum('profit').toFixed(2) }
       : {}),

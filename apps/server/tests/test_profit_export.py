@@ -88,6 +88,8 @@ class ProfitExport(unittest.TestCase):
             ("其他损益", "成本尾差"): D(report["fix"]),
             ("汇总", "利润"): D(report["net"]),
         }
+        if "purchase_difference" in report:
+            want_summary[("其他损益", "进货退货差额")] = -D(report["purchase_difference"])
         self.assertEqual(set(summary), set(want_summary))
         for k, want in want_summary.items():
             self.assertEqual(summary[k][0], want, f"{k} 不一致：导出 {summary[k][0]}，报表 {want}")
@@ -99,6 +101,7 @@ class ProfitExport(unittest.TestCase):
         self.assertEqual(sum((v for _, v, _ in expenses), D(0)), summary[("费用支出", "费用支出")][0])
         rebuilt_net = (
             summary[("汇总", "毛利")][0]
+            + summary.get(("其他损益", "进货退货差额"), (D(0),))[0]
             + summary[("其他收入", "其他收入")][0]
             + summary[("费用支出", "费用支出")][0]
             + summary[("其他损益", "收款时少收的优惠")][0]
@@ -115,6 +118,17 @@ class ProfitExport(unittest.TestCase):
         self.assertEqual([(n, v) for n, v, _ in incomes], want_incomes)
         self.assertEqual([(n, v) for n, v, _ in expenses], want_expenses)
         return report, ws, summary, incomes, expenses
+
+    def test_purchase_return_difference_if_present(self):
+        from erp.profit_export import build_rows
+        shop = Shop()
+        report = shop.get("/reports/profit", since=shop.today, until=shop.today)
+        report = {k: D(v) if isinstance(v, str) else v for k, v in report.items()}
+        for difference in (D("1.23"), D("-1.23"), D("0")):
+            data = build_rows(report | {"purchase_difference": difference})
+            self.assertEqual([v[2] for v in data if v[1] == "进货退货差额"], [-difference])
+        report.pop("purchase_difference", None)
+        self.assertFalse(any(v[1] == "进货退货差额" for v in build_rows(report)))
 
     def test_download_contract(self):
         """网页和客户端能根据接口声明把成功响应识别为 Excel 文件。"""

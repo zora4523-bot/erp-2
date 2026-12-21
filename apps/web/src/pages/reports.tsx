@@ -27,7 +27,8 @@ export function Trade({ side }: { side: 'sales' | 'purchases' }) {
   const columns: Column[] = [
     { title: what === '天' ? '日期' : what === '月' ? '月份' : what, show: (r) => <>{r.name}{r.spec && <span className="sub">{r.spec}</span>}</> }, { title: '单数', num: true, show: (r) => r.docs }, { title: '数量', num: true, show: (r) => `${qty(r.qty)}${r.unit}` },
     { title: sale ? '销售额' : '进货额', num: true, show: (r) => <span className="strong">{money(r.amount)}</span> }, { title: '其中退货', num: true, show: (r) => (big(r.returned).gt(0) ? money(r.returned) : '') },
-    { title: '成本', num: true, hide: !profit, show: (r) => money(r.cost) }, { title: '毛利', num: true, hide: !profit, show: (r) => <span className={big(r.profit).lt(0) ? 'bad-text' : ''}>{money(r.profit)}</span> }, { title: '毛利率', num: true, hide: !profit, show: (r) => <Rate r={r} /> }]
+    { title: '成本', num: true, hide: !profit, show: (r) => money(r.cost) },
+    { title: '其中单据支出', num: true, hide: !profit || d?.expense == null, show: (r) => r.expense == null ? '—' : money(r.expense) }, { title: '毛利', num: true, hide: !profit, show: (r) => <span className={big(r.profit).lt(0) ? 'bad-text' : ''}>{money(r.profit)}</span> }, { title: '毛利率', num: true, hide: !profit, show: (r) => <Rate r={r} /> }]
   return (
     <Page title={sale ? '销售统计' : '进货统计'} actions={sale && <>
       <SalesViewSwitch view={chart ? 'chart' : 'table'} onChange={switchView} />
@@ -50,11 +51,13 @@ export function Trade({ side }: { side: 'sales' | 'purchases' }) {
         <>
           {d && d.count > 0 && <div className="stats" style={{ marginBottom: 16 }}>
             <div className="stat"><span>{sale ? '销售额' : '进货额'}</span><b>{money(d.amount)}</b>{big(d.returned).gt(0) && <small>已减去退货 {money(d.returned)}</small>}</div><div className="stat"><span>数量</span><b>{qty(d.qty)}</b></div>
-            {profit && <><div className="stat"><span>成本</span><b>{money(d.cost)}</b></div><div className="stat"><span>毛利</span><b className={big(d.profit).lt(0) ? 'bad-text' : ''}>{money(d.profit)}</b><small>毛利率 <Rate r={d} /></small></div></>}</div>}
+            {profit && <><div className="stat"><span>成本</span><b>{money(d.cost)}</b>{d.expense != null && <small>其中单据支出 {money(d.expense)}</small>}</div><div className="stat"><span>毛利</span><b className={big(d.profit).lt(0) ? 'bad-text' : ''}>{money(d.profit)}</b><small>毛利率 <Rate r={d} /></small></div></>}</div>}
           <div className="card">
             {!['day', 'month'].includes(f.group) && d?.count > 1 && <div className="filters"><div className="chips">{[['amount', sale ? '按销售额排' : '按进货额排'], ['qty', '按数量排'], ...(profit ? [['profit', '按毛利排']] : [])].map(([v, t]) => <button key={v} className={`chip ${f.sort === v ? 'on' : ''}`} onClick={() => set({ sort: v })}>{t}</button>)}</div></div>}
             <List data={data} columns={columns} dense onPage={(n) => set({ page: String(n) })} empty="这段时间没有数据"
-              card={(r) => <><div className="line"><b className="ell">{r.name}</b><span className="amount">{money(r.amount)}</span></div><div className="line soft"><small>{item ? r.spec : `${r.docs} 张单`}　{qty(r.qty)}{r.unit}</small>{profit && <small>毛利 {money(r.profit)}</small>}</div></>} />
+              card={(r) => <><div className="line"><b className="ell">{r.name}</b><span className="amount">{money(r.amount)}</span></div><div className="line soft"><small>{item ? r.spec : `${r.docs} 张单`}　{qty(r.qty)}{r.unit}</small>{profit && <small>毛利 {money(r.profit)}</small>}</div>
+                {sale && <div className="line soft"><small>退货 {money(r.returned)}</small>{profit && <small>成本 {money(r.cost)}　毛利率 <Rate r={r} /></small>}</div>}
+                {profit && r.expense != null && <small className="sub">其中单据支出 {money(r.expense)}</small>}</>} />
           </div>
         </>
       )}
@@ -79,6 +82,7 @@ export function Profit() {
         <div className="sum-line total"><span>毛利</span><span className="n">{money(d.gross)}</span></div>
         {line('其他收入', d.income)}{d.items.filter((i: Row) => i.type === 'income').map((i: Row) => line(i.name, i.amount, '', true))}
         {line('费用支出', d.expense, '-')}{d.items.filter((i: Row) => i.type === 'expense').map((i: Row) => line(i.name, i.amount, '-', true))}
+        {d.purchase_difference != null && line('进货退货差额', d.purchase_difference, '-', true)}
         {line('收款时少收的优惠', d.receive_discount, '-', true)}{line('付款时供应商给的优惠', d.pay_discount, '', true)}{line('盘点盈亏', d.counted, '', true)}{line('报损、赠送、自用等出库', d.stock_out, '-', true)}{line('其他入库', d.stock_in, '', true)}{line('成本尾差', d.fix, '', true)}
         <div className="sum-line total"><span>利润</span><b className={`n ${big(d.net).lt(0) ? 'bad-text' : ''}`} style={{ fontSize: 22 }}>{money(d.net)}</b></div>
         <p className="mute" style={{ marginTop: 12 }}>按单据日期算，货款收没收到都算进来。{!all && <button className="link" onClick={() => setAll(true)}>显示金额为 0 的项目</button>}</p>
