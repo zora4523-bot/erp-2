@@ -109,10 +109,15 @@ NAMES = {
     "PUT /api/customer-prices/tiers/{tier}/items": "设置客户等级的商品价格",
     "DELETE /api/customer-prices/tiers/{tier}/items/{product}": "清除指定商品的等级价",
     "GET /api/customer-prices/applicable": "查询当前客户和商品单位适用的开单价格",
+    "GET /api/commission/plans": "查询提成方案及生效日期",
+    "POST /api/commission/plans": "保存新的提成方案版本",
+    "POST /api/commission/plans/{ref}/disable": "停用指定的提成方案版本",
+    "GET /api/reports/commission": "按员工或业务员核对提成及来源明细",
 }
 GROUPS = [  # 按路径开头分组，先写的先匹配
     ("/api/retail", "零售和积分"),
     ("/api/customer-prices", "客户和供应商"),
+    ("/api/commission", "库存和报表"),
     ("/api/vendor", "厂商后台"), ("/api/export", "Excel"), ("/api/products/import", "Excel"), ("/api/parties/import", "Excel"),
     ("/api/products/template", "Excel"), ("/api/parties/template", "Excel"), ("/api/products", "商品"), ("/api/categories", "商品"),
     ("/api/files", "商品"), ("/api/parties", "客户和供应商"), ("/api/warehouses", "仓库"), ("/api/docs", "货单"),
