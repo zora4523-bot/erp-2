@@ -164,10 +164,13 @@ NAMES = {
     "POST /api/app/report": "App 换上新页面没能打开、退回原来的页面时报一声",
     "GET /api/reports/sales-activity": "按天统计销售、退货、优惠与可见的期间经营概览",
     "GET /api/export/sales-activity": "按当前筛选导出销售经营按天明细",
+    "GET /api/return-import/template": "下载指定原小票可退行的 Excel 模板",
+    "POST /api/return-import/preview": "按原小票逐行核对本次退货数量，不退款或记账",
 }
 GROUPS = [  # 按路径开头分组，先写的先匹配
     ("/api/transfers", "收付款和收支"),
     ("/api/line-import", "开单导入"),
+    ("/api/return-import", "开单导入"),
     ("/api/retail", "零售和积分"),
     ("/api/customer-prices", "客户和供应商"),
     ("/api/commission", "库存和报表"),
