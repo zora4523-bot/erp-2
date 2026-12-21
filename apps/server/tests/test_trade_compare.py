@@ -280,17 +280,17 @@ class TradeCompare(unittest.TestCase):
         self.assertEqual(D(all_res["totals"]["gross_profit"]), D("368"))
         self.assertEqual(D(all_res["totals"]["gross_margin"]), D("0.5679"))
 
-        # 空期间与倒挂日期
-        for params in ({"since": "2020-01-01", "until": "2020-01-31"}, {"since": s.today, "until": "2020-01-01"}):
-            empty = s.get("/reports/compare", **params)
-            self.assertEqual((empty["rows"], empty["count"]), ([], 0))
-            t = empty["totals"]
-            self.assertEqual((D(t["buy_net_amount"]), D(t["sale_net_amount"]), D(t["gross_profit"])), (D("0"), D("0"), D("0")))
-            self.assertIsNone(t["buy_return_rate"])
-            self.assertIsNone(t["buy_avg_price"])
-            self.assertIsNone(t["sale_return_rate"])
-            self.assertIsNone(t["sale_avg_price"])
-            self.assertIsNone(t["gross_margin"])
+        # 无交易期间正常返回空表，日期填反单独提示。
+        self.refused(422, "开始日期不能晚于结束日期", s.get, "/reports/compare", since=s.today, until="2020-01-01")
+        empty = s.get("/reports/compare", since="2020-01-01", until="2020-01-31")
+        self.assertEqual((empty["rows"], empty["count"]), ([], 0))
+        t = empty["totals"]
+        self.assertEqual((D(t["buy_net_amount"]), D(t["sale_net_amount"]), D(t["gross_profit"])), (D("0"), D("0"), D("0")))
+        self.assertIsNone(t["buy_return_rate"])
+        self.assertIsNone(t["buy_avg_price"])
+        self.assertIsNone(t["sale_return_rate"])
+        self.assertIsNone(t["sale_avg_price"])
+        self.assertIsNone(t["gross_margin"])
 
         # 参数校验与特殊字符安全
         self.refused(422, "没有填", s.get, "/reports/compare", since=s.today)

@@ -8,7 +8,8 @@ from fastapi import APIRouter
 from .auth import route
 from .catalog import Page, Size, words
 from .db import Args, Work
-from .rules import ZERO
+from .report_scope import LINE_WAREHOUSE
+from .rules import ZERO, Stop
 
 router = APIRouter(prefix="/api")
 
@@ -89,18 +90,20 @@ async def compare(
     w.need("sale.view", "buy.view")
     w.need_cost()
 
+    if since > until:
+        raise Stop(422, "开始日期不能晚于结束日期")
     key, name, code, spec, unit = GROUPS[group]
     a = Args(list(TYPES), since, until)
     where = ["d.status = 'done'", "d.type = ANY($1::text[])", "d.date BETWEEN $2 AND $3"]
     if warehouse is not None:
-        where.append(f"d.warehouse = {a(warehouse)}")
+        where.append(f"{LINE_WAREHOUSE} = {a(warehouse)}")
     if category is not None:
         where.append(f"p.category = {a(category)}")
     where += words(a, q, "p.name", "p.code", "p.spec", "p.barcode", "p.pinyin", "p.brand")
     if w.own:
         where.append(f"{a(w.account)} IN (d.maker, d.salesman)")
     if w.warehouses is not None:
-        where.append(f"d.warehouse = ANY({a(w.warehouses)}::bigint[])")
+        where.append(f"{LINE_WAREHOUSE} = ANY({a(w.warehouses)}::bigint[])")
     cond = " AND ".join(where)
 
     aggs = """count(DISTINCT d.id) FILTER (WHERE d.type = 'purchase') AS buy_docs,

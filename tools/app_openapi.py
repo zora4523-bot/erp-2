@@ -98,6 +98,7 @@ NAMES = {
     "POST /api/vendor/password": "厂商后台：替客户重设密码",
     "GET /api/reports/compare": "按商品和日期对比进销数量、退货、成交金额与毛利",
     "GET /api/reports/inventory": "核对商品收发明细、来源汇总和期初期末存货",
+    "GET /api/reports/orders": "按商品、往来单位或明细查看销售和进货订单履约与在库数量",
 }
 GROUPS = [  # 按路径开头分组，先写的先匹配
     ("/api/retail", "零售和积分"),

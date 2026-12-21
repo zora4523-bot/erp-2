@@ -1,4 +1,4 @@
-import { ChartNoAxesCombined, Warehouse, type LucideIcon } from 'lucide-react'
+import { ChartNoAxesCombined, ClipboardList, Warehouse, type LucideIcon } from 'lucide-react'
 import { lazy, Suspense, type ComponentType } from 'react'
 import { useMe } from '../session'
 import { Empty, Loading } from '../ui'
@@ -14,6 +14,11 @@ type BusinessPage = {
 
 /** 电脑菜单、手机“更多”和直接访问页面使用同一份权限条件。 */
 export const businessPages: BusinessPage[] = [
+  {
+    section: '报表', name: '订单履约', to: '/reports/orders', icon: ClipboardList,
+    allowed: m => m.can('report.view') && (m.can('sale.view') || (m.can('buy.view') && m.cost)),
+    Screen: lazy(() => import('../pages/order-report')),
+  },
   {
     section: '报表', name: '进销对比', to: '/reports/compare', icon: ChartNoAxesCombined,
     allowed: m => m.can('report.view') && m.can('sale.view') && m.can('buy.view') && m.cost,
