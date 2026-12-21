@@ -1,5 +1,5 @@
-import { Download } from 'lucide-react'
-import { useState } from 'react'
+import { ChevronRight, Download } from 'lucide-react'
+import { lazy, Suspense, useState } from 'react'
 import { download, useGet, type Row } from '../api'
 import { SalesAnalysis, SalesViewSwitch } from '../features/sales-analysis'
 import SalesActivity from '../features/sales-activity'
@@ -67,28 +67,73 @@ export function Trade({ side }: { side: 'sales' | 'purchases' }) {
   )
 }
 
+const ProfitSources = lazy(() => import('../features/profit-sources'))
+
+const SOURCE_PERMISSIONS = {
+  sale: ['sale.view'], sale_return: ['sale.view'], cost: ['sale.view'],
+  income: ['cash.view'], expense: ['cash.view'], receive_discount: ['cash.view'], pay_discount: ['cash.view'],
+  purchase_difference: ['buy.view'], counted: ['stock.view'], stock_out: ['stock.view'], stock_in: ['stock.view'],
+  fix: ['stock.view', 'sale.view', 'buy.view'],
+}
+type SourcePart = keyof typeof SOURCE_PERMISSIONS
+type SelectedSource = { part: SourcePart; title: string; amount: string; item?: string; since: string; until: string; company: number }
+
 /** 经营利润：一步一步算给老板看 */
 export function Profit() {
-  const { today } = useMe(), small = useNarrow(), [f, set] = useFilters({ since: today.slice(0, 8) + '01', until: today })
+  const { today, company, cost, own, can } = useMe(), small = useNarrow(), [f, set] = useFilters({ since: today.slice(0, 8) + '01', until: today })
   const ask = { since: f.since || '2000-01-01', until: f.until || today }
   const { data: d, error } = useGet<Row>('/reports/profit', ask, { keep: false })
   const [save, busy] = useSubmit(() => download('/export/profit', ask))
   const [all, setAll] = useState(false)
+  const [source, select] = useState<SelectedSource | null>(null)
+  const allowed = (part: SourcePart) =>
+    cost && !own && company.warehouses === null && can('report.view') && SOURCE_PERMISSIONS[part].every(can)
   if (error) return <Empty text={error.message} />
-  const line = (name: string, x: string, sign = '', sub = false) => (sub && big(x).eq(0) && !all ? null : <div className={`sum-line ${sub ? 'sub-line' : ''}`} key={name}><span>{name}</span><span className="n">{money(sign === '-' ? big(x).times(-1).toString() : x)}</span></div>)
+  const current = source && d
+    ? source.item
+      ? d.items.find((i: Row) => i.type === source.part && i.name === source.item)?.amount ?? '0'
+      : d[source.part]
+    : undefined
+  const line = (part: SourcePart, title: string, amount: string, subtract = false, sub = false, item?: string) => {
+    if (sub && big(amount).eq(0) && !all) return null
+    const value = money(subtract ? big(amount).times(-1).toString() : amount)
+    return <div className={sub ? 'sum-line sub-line' : 'sum-line'} key={part + ':' + (item ?? '')}>
+      {allowed(part)
+        ? <button type="button" className="link profit-source-link" aria-label={'查看' + title + '来源'}
+            onClick={() => select({ part, title, amount, item, ...ask, company: company.id })}>
+            {title}<ChevronRight aria-hidden="true" size={14} />
+          </button>
+        : <span>{title}</span>}
+      <span className="n">{value}</span>
+    </div>
+  }
   return (
     <Page title="经营利润" actions={<button className="btn" aria-label="导出" disabled={busy || !d} onClick={() => save()}><Download size={16} />{!small && '导出'}</button>}>
       <div className="filters card report-period" style={{ marginBottom: 16 }}><Range since={f.since} until={f.until} today={today} onChange={(since, until) => set({ since, until })} /></div>
       {!d ? <Loading /> : <div className="card pl">
-        {line('销售额', d.sale)}{line('销售退货', d.sale_return, '-')}{line('卖出商品的成本', d.cost, '-')}
+        {line('sale', '销售额', d.sale)}
+        {line('sale_return', '销售退货', d.sale_return, true)}
+        {line('cost', '卖出商品的成本', d.cost, true)}
         <div className="sum-line total"><span>毛利</span><span className="n">{money(d.gross)}</span></div>
-        {line('其他收入', d.income)}{d.items.filter((i: Row) => i.type === 'income').map((i: Row) => line(i.name, i.amount, '', true))}
-        {line('费用支出', d.expense, '-')}{d.items.filter((i: Row) => i.type === 'expense').map((i: Row) => line(i.name, i.amount, '-', true))}
-        {d.purchase_difference != null && line('进货退货差额', d.purchase_difference, '-', true)}
-        {line('收款时少收的优惠', d.receive_discount, '-', true)}{line('付款时供应商给的优惠', d.pay_discount, '', true)}{line('盘点盈亏', d.counted, '', true)}{line('报损、赠送、自用等出库', d.stock_out, '-', true)}{line('其他入库', d.stock_in, '', true)}{line('成本尾差', d.fix, '', true)}
+        {line('income', '其他收入', d.income)}
+        {d.items.filter((i: Row) => i.type === 'income').map((i: Row) => line('income', i.name, i.amount, false, true, i.name))}
+        {line('expense', '费用支出', d.expense, true)}
+        {d.items.filter((i: Row) => i.type === 'expense').map((i: Row) => line('expense', i.name, i.amount, true, true, i.name))}
+        {d.purchase_difference != null && line('purchase_difference', '进货退货差额', d.purchase_difference, true, true)}
+        {line('receive_discount', '收款时少收的优惠', d.receive_discount, true, true)}
+        {line('pay_discount', '付款时供应商给的优惠', d.pay_discount, false, true)}
+        {line('counted', '盘点盈亏', d.counted, false, true)}
+        {line('stock_out', '报损、赠送、自用等出库', d.stock_out, true, true)}
+        {line('stock_in', '其他入库', d.stock_in, false, true)}
+        {line('fix', '成本尾差', d.fix, false, true)}
         <div className="sum-line total"><span>利润</span><b className={`n ${big(d.net).lt(0) ? 'bad-text' : ''}`} style={{ fontSize: 22 }}>{money(d.net)}</b></div>
         <p className="mute" style={{ marginTop: 12 }}>按单据日期算，货款收没收到都算进来。{!all && <button className="link" onClick={() => setAll(true)}>显示金额为 0 的项目</button>}</p>
       </div>}
+      {source && source.company === company.id && allowed(source.part) && source.since === ask.since && source.until === ask.until && (
+        <Suspense fallback={<Loading />}>
+          <ProfitSources {...source} amount={current ?? source.amount} onClose={() => select(null)} />
+        </Suspense>
+      )}
     </Page>
   )
 }

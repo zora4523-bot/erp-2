@@ -166,6 +166,7 @@ NAMES = {
     "GET /api/export/sales-activity": "按当前筛选导出销售经营按天明细",
     "GET /api/return-import/template": "下载指定原小票可退行的 Excel 模板",
     "POST /api/return-import/preview": "按原小票逐行核对本次退货数量，不退款或记账",
+    "GET /api/reports/profit/sources": "按经营利润项目分页核对单据或流水、项目金额和对利润的影响",
 }
 GROUPS = [  # 按路径开头分组，先写的先匹配
     ("/api/transfers", "收付款和收支"),

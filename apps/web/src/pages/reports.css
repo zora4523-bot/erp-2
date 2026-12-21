@@ -16,3 +16,16 @@
 @media (max-width: 360px) {
   .report-period .range.own .input { font-size: 14px; }
 }
+
+.pl .profit-source-link {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  gap: 3px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 7px 0;
+}
+.pl .profit-source-link svg { flex: none; }
+.pl .sum-line .n { overflow-wrap: anywhere; text-align: right; }
