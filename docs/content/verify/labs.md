@@ -56,6 +56,7 @@ cd apps/server && ../../.venv-app/bin/python -m unittest tests.test_flow.Flow.te
 | `line_import` | 开单模板、商品和单位匹配、单价与权限、异常工作簿、逐行错误及只读预览 |
 | `sales_activity` | 销售及退货按天统计、单据优惠和费用分摊、企业概览范围与导出 |
 | `return_import` | 原小票退货模板、已退数量、错单与重复行、试算、并发及预览不写账 |
+| `report_snapshot` | 查完合计再由另一位员工入账，核对当次经营利润、费用分项、小票笔数及明细，刷新后再核对新增记录 |
 
 ## 网页和迁移检查
 

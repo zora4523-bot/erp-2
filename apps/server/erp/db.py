@@ -107,7 +107,7 @@ class Work:
 async def work(company: int, account: int, at=None, *, snapshot=False):
     """at 是平台库里这家企业的登记，核对登录时已经一起查出来了，没有就现查。"""
     at = at or await home(company)
-    # 导出中的各页及汇总必须来自同一时刻。开单等写操作继续使用默认隔离级别。
+    # 一次查询的合计与明细、一次导出的所有页都取自同一时刻。写操作继续使用默认隔离级别。
     level = "repeatable_read" if snapshot else None
     async with books(at["db"]).acquire() as db, db.transaction(isolation=level):
         me = await db.fetchrow("SELECT * FROM enter($1, $2)", company, account)
