@@ -97,6 +97,18 @@ async def _moves_after_cost(w: Work, products: list[int], ids: list[int]) -> dic
     return {r["id"]: r["after_cost"] for r in rows}
 
 
+def _move_like(token: str) -> str:
+    return "%" + token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def _move_words(a: Args, text: str, *cols: str) -> list[str]:
+    out = []
+    for token in text.split()[:5]:
+        p = a(_move_like(token))
+        out.append("(" + " OR ".join(f"{c} ILIKE {p} ESCAPE '\\'" for c in cols) + ")")
+    return out
+
+
 @route(router, "GET", "/stock/moves", "stock.view")
 async def moves(
     w: Work,
@@ -105,6 +117,8 @@ async def moves(
     kind: str = "",
     source: str = "",
     product_q: str = "",
+    product_note: str = "",
+    doc_note: str = "",
     category: int | None = None,
     party: int | None = None,
     account: int | None = None,
@@ -127,12 +141,13 @@ async def moves(
         where.append(f"m.kind = ANY({a(kind.split(','))}::text[])")
     if source:
         where.append(f"({FLOW_SOURCE}) = {a(source)}")
-    where += words(a, product_q, "p.name", "p.code", "p.spec", "p.barcode", "p.pinyin", "p.brand")
+    where += _move_words(a, product_q, "p.name", "p.code", "p.spec", "p.barcode", "p.pinyin", "p.brand")
+    where += _move_words(a, product_note, "p.note")
     if since:
         where.append(f"m.date >= {a(since)}")
     if until:
         where.append(f"m.date <= {a(until)}")
-    if party is not None or account is not None or q.strip():
+    if party is not None or account is not None or q.strip() or doc_note.strip():
         # 单号、备注、制单人与往来单位的筛选严格受限于当前账号对原单的可见权限，防止借隐藏条件反推受限单据
         doc_kinds = [k for k, v in DOCS.items() if w.can(v.module + ".view")]
         vis_parts = ["d.no IS NOT NULL", f"m.kind = ANY({a(doc_kinds)}::text[])"]
@@ -144,12 +159,15 @@ async def moves(
             where.append(f"({party_vis} AND coalesce(d.party, rt.party) = {a(party)})")
         if account is not None:
             where.append(f"({doc_vis} AND {DOC_MAKER} = {a(account)})")
+        for token in doc_note.split()[:5]:
+            p = a(_move_like(token))
+            where.append(f"({doc_vis} AND d.note ILIKE {p} ESCAPE '\\')")
         for token in q.split()[:5]:
-            p = a(f"%{token}%")
+            p = a(_move_like(token))
             where.append(
-                f"(p.brand ILIKE {p}"
-                f" OR ({doc_vis} AND (d.no ILIKE {p} OR d.note ILIKE {p} OR coalesce(mk.name, '') ILIKE {p}))"
-                f" OR ({party_vis} AND (coalesce(t.name, '') ILIKE {p} OR coalesce(t.pinyin, '') ILIKE {p})))"
+                f"(p.brand ILIKE {p} ESCAPE '\\'"
+                f" OR ({doc_vis} AND (d.no ILIKE {p} ESCAPE '\\' OR d.note ILIKE {p} ESCAPE '\\' OR coalesce(mk.name, '') ILIKE {p} ESCAPE '\\'))"
+                f" OR ({party_vis} AND (coalesce(t.name, '') ILIKE {p} ESCAPE '\\' OR coalesce(t.pinyin, '') ILIKE {p} ESCAPE '\\')))"
             )
     cond = " AND ".join(where)
     # 反审核的两头都不算进来，合计才是真正进出了多少
@@ -166,7 +184,7 @@ async def moves(
         f"""SELECT m.id, m.at, m.date, m.kind, {FLOW_SOURCE} AS source, m.undo, m.product, m.warehouse,
             m.qty, m.cost, m.after, m.doc,
             d.no, d.note, {DOC_HANDLERS},
-            p.code, p.name AS product_name, p.spec, p.brand, p.barcode, p.unit,
+            p.code, p.name AS product_name, p.spec, p.brand, p.barcode, p.unit, p.image, p.note AS product_note,
             c.name AS category_name,
             h.name AS warehouse_name,
             t.name AS party_name,
@@ -236,7 +254,7 @@ def _move_export_note(w: Work, since: dt.date | None, until: dt.date | None, cou
         span = f"截至 {until}"
     else:
         span = "全部日期"
-    parts = ["商品收发明细", title, span, f"共 {count} 条"]
+    parts = ["商品收发明细", title, span, f"共 {count} 条", "商品档案备注为当前资料备注，非历史单据行备注"]
     if w.cost and cost_note:
         parts.append(cost_note)
     return "　".join(parts)
@@ -257,6 +275,8 @@ async def export_stock_moves(
     kind: str = "",
     source: str = "",
     product_q: str = "",
+    product_note: str = "",
+    doc_note: str = "",
     category: int | None = None,
     party: int | None = None,
     account: int | None = None,
@@ -278,6 +298,8 @@ async def export_stock_moves(
             kind=kind,
             source=source,
             product_q=product_q,
+            product_note=product_note,
+            doc_note=doc_note,
             category=category,
             party=party,
             account=account,
@@ -297,7 +319,7 @@ async def export_stock_moves(
         "商品编号", "商品名称", "规格", "品牌", "类别", "条码", "单位",
         "往来单位", "制单人", "变动数量", "结存数量",
         *(["单位成本", "金额", "结存成本"] if w.cost else []),
-        "备注",
+        "单据备注", "商品档案备注",
     ]
     body = [
         [
@@ -319,6 +341,7 @@ async def export_stock_moves(
             x["after"],
             *([x["unit_cost"], x["cost"], x["after_cost"]] if w.cost else []),
             x["note"] or "",
+            x["product_note"] or "",
         ]
         for x in rows
     ]

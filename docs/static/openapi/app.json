@@ -7631,6 +7631,26 @@
      },
      {
       "in": "query",
+      "name": "product_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Product Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "doc_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Doc Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
       "name": "category",
       "required": false,
       "schema": {
@@ -13882,6 +13902,26 @@
       "schema": {
        "default": "",
        "title": "Product Q",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "product_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Product Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "doc_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Doc Note",
        "type": "string"
       }
      },

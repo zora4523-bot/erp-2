@@ -56,7 +56,7 @@ export function Moves() {
   const [save, saving] = useSubmit(() => download('/export/stock-moves', params))
   const showCost = cost && (!d?.rows?.length || d.rows.some((r: Row) => hasVal(r.cost)))
   return (
-    <Page back="/stock" title="出入流水" actions={<button type="button" className="btn" aria-label="导出" disabled={saving || data.isPending || data.isFetching || !d?.count} onClick={() => save()}><Download size={16} />{!small && (saving ? '导出中…' : '导出')}</button>}>
+    <Page back="/stock" title="出入流水" actions={<button type="button" className="btn" aria-label={saving ? '导出中' : '导出'} disabled={saving || data.isPending || data.isFetching || !!data.error || !d?.count} onClick={() => save()}><Download size={16} />{!small && (saving ? '导出中…' : '导出')}</button>}>
       <div className="card">
         <MoveFilterBar f={f} set={set} today={today} moves={MOVES} warehouses={homes.data?.rows ?? []} can={can} />
         {d && <MoveSums d={d} hasProduct={!!f.product} showCost={showCost} />}

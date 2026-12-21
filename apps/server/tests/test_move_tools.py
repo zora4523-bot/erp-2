@@ -416,7 +416,7 @@ class MoveTools(unittest.TestCase):
             "时间", "单据日期", "业务类型", "业务单号", "仓库",
             "商品编号", "商品名称", "规格", "品牌", "类别", "条码", "单位",
             "往来单位", "制单人", "变动数量", "结存数量",
-            "单位成本", "金额", "结存成本", "备注",
+            "单位成本", "金额", "结存成本", "单据备注", "商品档案备注",
         ]
         self.assertEqual(head, expected_head)
 
@@ -446,7 +446,8 @@ class MoveTools(unittest.TestCase):
             self.assertEqual(er[idx["类别"]] or "", ar["category_name"] or "")
             self.assertEqual(er[idx["往来单位"]] or "", ar["party_name"] or "")
             self.assertEqual(er[idx["制单人"]] or "", ar["maker_name"] or "")
-            self.assertEqual(er[idx["备注"]] or "", ar["note"] or "")
+            self.assertEqual(er[idx["单据备注"]] or "", ar["note"] or "")
+            self.assertEqual(er[idx["商品档案备注"]] or "", ar["product_note"] or "")
             self.assertEqual(num_cell(er[idx["变动数量"]]), D(ar["qty"]))
             self.assertEqual(num_cell(er[idx["结存数量"]]), D(ar["after"]))
             self.assertEqual(num_cell(er[idx["单位成本"]]), D(ar["unit_cost"]))
@@ -466,7 +467,7 @@ class MoveTools(unittest.TestCase):
         filt_api = s.get("/stock/moves", product=p1, q="客户退货")["rows"]
         _, _, filt_book = read_book(self.export_raw(s, product=p1, q="客户退货").content)
         self.assertEqual(len(filt_book) - 2, len(filt_api))
-        self.assertEqual(filt_book[2][idx["备注"]], "客户退货")
+        self.assertEqual(filt_book[2][idx["单据备注"]], "客户退货")
         self.assertEqual(num_cell(filt_book[2][idx["结存成本"]]), D(filt_api[0]["after_cost"]))
         self.assertNotIn("多仓", filt_book[0][0])
 
