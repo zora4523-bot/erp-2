@@ -1,6 +1,6 @@
-import { RotateCcw } from 'lucide-react'
-import { useCallback, useState } from 'react'
-import { download, useGet, type Row } from '../../api'
+import { Package, RotateCcw } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { download, useFile, useGet, type Row } from '../../api'
 import { big, day, money, price, qty } from '../../format'
 import { STATUS } from '../../kinds'
 import { useMe } from '../../session'
@@ -14,6 +14,28 @@ type Props = {
   kind: 'sale' | 'sale_return'
   onReturn?: (docId: number) => void
   pickMode?: boolean
+}
+
+function TicketThumbImage({ id, alt }: { id: number; alt: string }) {
+  const src = useFile(id)
+  const [broken, setBroken] = useState(false)
+
+  useEffect(() => {
+    setBroken(false)
+  }, [src])
+
+  if (src && !broken) {
+    return <img className="thumb" src={src} alt={alt} loading="lazy" onError={() => setBroken(true)} />
+  }
+  return <span className="thumb" aria-hidden="true"><Package size={18} /></span>
+}
+
+function TicketThumb({ id, alt = '' }: { id: unknown; alt?: string }) {
+  const validId = typeof id === 'number' && Number.isInteger(id) && id > 0 ? id : null
+  if (validId === null) {
+    return <span className="thumb" aria-hidden="true"><Package size={18} /></span>
+  }
+  return <TicketThumbImage id={validId} alt={alt} />
 }
 
 export function TicketList({ kind, onReturn, pickMode }: Props) {
@@ -39,6 +61,9 @@ export function TicketList({ kind, onReturn, pickMode }: Props) {
     category: filters.category || undefined,
     brand: filters.brand || undefined,
     note: filters.note || undefined,
+    doc_note: filters.doc_note || undefined,
+    line_note: filters.line_note || undefined,
+    product_note: filters.product_note || undefined,
     since: filters.since || undefined,
     until: filters.until || undefined,
     status: pickMode ? undefined : filters.status || undefined,
@@ -79,7 +104,8 @@ export function TicketList({ kind, onReturn, pickMode }: Props) {
   const hasFilter = Boolean(
     filters.q || filters.since || filters.until || filters.status
     || filters.warehouse || filters.party || filters.maker || filters.fund
-    || filters.category || filters.brand || filters.note,
+    || filters.category || filters.brand || filters.note
+    || filters.doc_note || filters.line_note || filters.product_note,
   )
 
   const ticketCols: Column[] = [
@@ -143,17 +169,33 @@ export function TicketList({ kind, onReturn, pickMode }: Props) {
     },
     {
       title: '商品',
-      show: (r) => (
-        <>
-          {r.name}{r.gift && <> <Badge tone="main">赠</Badge></>}
-          <span className="sub">{[r.spec, r.code, r.category_name, r.brand].filter(Boolean).join(' · ')}</span>
-          {(r.note || r.doc_note) && (
-            <span className="sub ticket-note-line" title={[r.note, r.doc_note ? `单据：${r.doc_note}` : ''].filter(Boolean).join(' / ')}>
-              {[r.note, r.doc_note ? `单据：${r.doc_note}` : ''].filter(Boolean).join(' · ')}
-            </span>
-          )}
-        </>
-      ),
+      show: (r) => {
+        const lineNotes = [
+          r.note ? `行：${r.note}` : '',
+          r.doc_note ? `单据：${r.doc_note}` : '',
+        ].filter(Boolean)
+        return (
+          <div className="with-thumb" style={{ alignItems: 'flex-start' }}>
+            <TicketThumb id={r.image} alt={String(r.name ?? '')} />
+            <div style={{ minWidth: 0 }}>
+              <div>{r.name}{r.gift && <> <Badge tone="main">赠</Badge></>}</div>
+              {(r.spec || r.code || r.category_name || r.brand) && (
+                <span className="sub">{[r.spec, r.code, r.category_name, r.brand].filter(Boolean).join(' · ')}</span>
+              )}
+              {lineNotes.length > 0 && (
+                <span className="sub ticket-note-line" title={lineNotes.join(' / ')}>
+                  {lineNotes.join(' · ')}
+                </span>
+              )}
+              {r.product_note && (
+                <span className="sub ticket-note-line" title={`商品档案备注：${r.product_note}`}>
+                  档案：{r.product_note}
+                </span>
+              )}
+            </div>
+          </div>
+        )
+      },
     },
     {
       title: '客户 / 仓库',
@@ -251,35 +293,48 @@ export function TicketList({ kind, onReturn, pickMode }: Props) {
         onPage={setPage}
         empty={hasFilter ? '没有符合条件的零售记录' : isSale ? '还没有零售小票' : '还没有零售退货记录'}
         card={(r) => showDetail ? (
-          <>
-            <div className="line">
-              <b className="ell">{r.name}{r.gift && <> <Badge tone="main">赠</Badge></>}</b>
-              <span className="amount">{r.status === 'done' ? `¥${money(r.net)}` : '已作废'}</span>
-            </div>
-            <div className="line soft">
-              <span>
-                {qty(r.qty)} {r.unit} × {r.gift ? '0.00' : price(r.price)}
-                {r.status === 'done' && !big(r.discount_share).eq(0) && ` · 惠 ${money(r.discount_share)}`}
-              </span>
-              <span className={ptsClass(r.points)}>积分 {ptsText(r.points)}</span>
-            </div>
-            {showCost && r.status === 'done' && r.cost !== undefined && (
-              <div className="line soft">
-                <small>{isSale ? '成本' : '冲回成本'} ¥{money(r.cost)}</small>
-                <small className={signedClass(r.profit)}>{isSale ? '毛利' : '毛利影响'} ¥{money(r.profit)}</small>
+          <div className="with-thumb" style={{ alignItems: 'flex-start' }}>
+            <TicketThumb id={r.image} alt={String(r.name ?? '')} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div className="line">
+                <b className="ell">{r.name}{r.gift && <> <Badge tone="main">赠</Badge></>}</b>
+                <span className="amount">{r.status === 'done' ? `¥${money(r.net)}` : '已作废'}</span>
               </div>
-            )}
-            {(r.note || r.doc_note) && (
-              <div className="line mute"><small className="ell">{[r.note, r.doc_note ? `单据：${r.doc_note}` : ''].filter(Boolean).join(' · ')}</small></div>
-            )}
-            <div className="line mute">
-              <small>{r.no} · {r.party_name ?? '散客'} · {r.maker_name}</small>
-              <span className="row">
-                <small>{day(r.date)}</small>
-                {canRet && r.refundable && <button type="button" className="btn tiny" onClick={(e) => (e.stopPropagation(), onReturn!(r.doc))}>退货</button>}
-              </span>
+              {(r.spec || r.code || r.category_name || r.brand) && (
+                <div className="sub ell" style={{ marginTop: 2 }}>{[r.spec, r.code, r.category_name, r.brand].filter(Boolean).join(' · ')}</div>
+              )}
+              <div className="line soft">
+                <span>
+                  {qty(r.qty)} {r.unit} × {r.gift ? '0.00' : price(r.price)}
+                  {r.status === 'done' && !big(r.discount_share).eq(0) && ` · 惠 ${money(r.discount_share)}`}
+                </span>
+                <span className={ptsClass(r.points)}>积分 {ptsText(r.points)}</span>
+              </div>
+              {showCost && r.status === 'done' && r.cost !== undefined && (
+                <div className="line soft">
+                  <small>{isSale ? '成本' : '冲回成本'} ¥{money(r.cost)}</small>
+                  <small className={signedClass(r.profit)}>{isSale ? '毛利' : '毛利影响'} ¥{money(r.profit)}</small>
+                </div>
+              )}
+              {(r.note || r.doc_note) && (
+                <div className="sub" style={{ marginTop: 3, overflowWrap: 'anywhere' }}>
+                  {[r.note ? `行：${r.note}` : '', r.doc_note ? `单据：${r.doc_note}` : ''].filter(Boolean).join(' · ')}
+                </div>
+              )}
+              {r.product_note && (
+                <div className="sub" style={{ marginTop: 2, overflowWrap: 'anywhere' }}>
+                  档案：{r.product_note}
+                </div>
+              )}
+              <div className="line mute" style={{ marginTop: 3 }}>
+                <small className="ell">{r.no} · {r.party_name ?? '散客'} · {r.maker_name}</small>
+                <span className="row">
+                  <small>{day(r.date)}</small>
+                  {canRet && r.refundable && <button type="button" className="btn tiny" onClick={(e) => (e.stopPropagation(), onReturn!(r.doc))}>退货</button>}
+                </span>
+              </div>
             </div>
-          </>
+          </div>
         ) : (
           <>
             <div className="line"><b className="ell">{r.party_name ?? '散客'}</b><span className="amount">¥{money(r.paid)}</span></div>

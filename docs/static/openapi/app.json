@@ -12344,6 +12344,36 @@
      },
      {
       "in": "query",
+      "name": "doc_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Doc Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "line_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Line Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "product_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Product Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
       "name": "since",
       "required": false,
       "schema": {
@@ -12804,6 +12834,36 @@
       "schema": {
        "default": "",
        "title": "Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "doc_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Doc Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "line_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Line Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "product_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Product Note",
        "type": "string"
       }
      },
