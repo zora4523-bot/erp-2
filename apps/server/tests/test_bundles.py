@@ -1,4 +1,5 @@
 """远程下发页面：打包、上传时的检查、签名、试点和全部发布、该发哪一版、撤回以后退回去。"""
+import asyncio
 import hashlib
 import http.client
 import importlib.util
@@ -6,11 +7,18 @@ import io
 import itertools
 import json
 import re
+import shutil
+import struct
 import subprocess
 import tempfile
+import threading
+import time
+import tracemalloc
 import unittest
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import patch
 
 import httpx
 
@@ -126,6 +134,37 @@ class Bundles(unittest.TestCase):
     def failures(self, version) -> int:
         return plat("SELECT failures FROM bundle WHERE version = $1", version)[0]["failures"]
 
+    def slow_db(self, seconds=0.3, read: threading.Event | None = None):
+        """这台主机看库、取包变慢（读到以后再等一会儿），好让几个请求同时赶上同一次刷新；读到了就通知 read。
+        服务在同一个进程里，换掉 bundles 用的连接池就行。"""
+        real = bundles.platform
+
+        class Slow:
+            def __init__(self):
+                self.pool = real()
+
+            def __getattr__(self, name):
+                return getattr(self.pool, name)
+
+            async def fetch(self, *a, **k):
+                rows = await self.pool.fetch(*a, **k)
+                if read:
+                    read.set()
+                await asyncio.sleep(seconds)
+                return rows
+
+            async def fetchrow(self, *a, **k):
+                row = await self.pool.fetchrow(*a, **k)
+                await asyncio.sleep(seconds)
+                return row
+
+        return patch.object(bundles, "platform", Slow)
+
+    def together(self, *calls):
+        """同时发出去，按顺序拿回结果。"""
+        with ThreadPoolExecutor(len(calls)) as pool:
+            return list(pool.map(lambda f: f(), calls))
+
     # ---------- 打包和上传 ----------
 
     def test_pack_and_upload(self):
@@ -151,9 +190,11 @@ class Bundles(unittest.TestCase):
         self.assertEqual((bytes(stored["manifest"]), bytes(stored["zip"]), stored["created_by"]), (raw, data, self.boss.account))
         self.refused(409, "已经上传过", self.upload, data)
         src = Path(self.box.name) / f"src-{v}"
-        (src / ".DS_Store").write_bytes(b"x")                                           # 打包时就拦住不能发的文件
-        with self.assertRaises(SystemExit):
-            tool.pack(src, src.parent / "bad.zip", version=fresh(), min_native=1, api=API)
+        for name in (".DS_Store", "Bundle.json", "js"):                                 # 打包时就拦住不能发的文件：隐藏文件、和清单只差大小写、没有扩展名
+            (src / name).write_bytes(b"x")
+            with self.subTest(name), self.assertRaises(SystemExit):
+                tool.pack(src, src.parent / "bad.zip", version=fresh(), min_native=1, api=API)
+            (src / name).unlink()
 
     def test_bad_packages_are_refused(self):
         page = {"index.html": b"<p>hi</p>"}
@@ -164,6 +205,10 @@ class Bundles(unittest.TestCase):
             (422, "不能发", self.craft(page | {".env.js": b"x"})),                                          # 隐藏文件
             (422, "不能发", self.craft(page | {"/abs.js": b"x"})),
             (422, "不能发", self.craft(page, page | {"bundle.json": b"{}"})),
+            (422, "不能发", self.craft(page | {"Bundle.json": b"{}"})),                                    # 手机上会把清单盖掉
+            (422, "不能发", self.craft(page | {"BUNDLE.SIG": b"x"})),
+            (422, "不能发", self.craft(page | {"js": b"x"})),                                              # 没有扩展名，只是名字像
+            (422, "不能发", self.craft(page | {"html": b"x"})),
             (422, "重名", self.craft(page | {"a.js": b"1", "A.js": b"2"})),                                  # 手机上不分大小写
             (422, "找不到", self.craft(page, page | {"a.js": b"x"})),                                       # 清单里有、包里没有
             (422, "不在 bundle.json 的清单里", self.craft(page | {"a.js": b"x"}, page)),                     # 包里多出来的
@@ -173,7 +218,7 @@ class Bundles(unittest.TestCase):
             (422, "版本号", self.craft(page, version="１.２.３")),                                           # 全角数字也不行
             (422, "缺少内容", self.craft(page, minNative="1")),
             (413, "太大", self.craft(page, files=[{"path": "index.html", "sha256": sha(page["index.html"]), "size": 31 * 1024 * 1024}])),
-            (413, "解开以后太大", self.craft({"index.html": bytes(33 * 1024 * 1024)})),                     # 压得很小、解开巨大
+            (413, "解开以后太大", self.craft({"index.html": bytes(33 * 1024 * 1024)}, page)),               # 压得很小、解开巨大，解到清单写的大小就停
             (422, "打不开", b"not a zip"),
             (413, "太大", bytes(31 * 1024 * 1024)),
         ]
@@ -187,10 +232,43 @@ class Bundles(unittest.TestCase):
         with zipfile.ZipFile(nobody, "w") as z:
             z.writestr("index.html", "x")
         cases.append((422, "没有 bundle.json", nobody.getvalue()))
+        fat = io.BytesIO()
+        with zipfile.ZipFile(fat, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("bundle.json", b" " * (2 * 1024 * 1024))                         # 清单最多 1 MB
+        cases.append((413, "bundle.json 解开以后太大", fat.getvalue()))
         for status, words, data in cases:
             with self.subTest(words):
                 self.refused(status, words, self.upload, data)
         self.assertEqual(self.upload(self.craft(page))["version"][:2], "5.")             # 对的包照样收
+
+    def test_zip_headers_may_lie(self):
+        """压缩包头里写的大小是假的（写 10 字节，其实 40 MB）：一块一块地解，内存不会跟着涨，包也不收。"""
+        real = 40 * 1024 * 1024 + 7
+        index = b"A" * real
+
+        def lying(files: dict) -> bytes:
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+                for name, body in files.items():
+                    z.writestr(name, body)
+            data = buf.getvalue()
+            self.assertEqual(data.count(struct.pack("<I", real)), 2)                    # 文件头和目录里各写一次大小
+            return data.replace(struct.pack("<I", real), struct.pack("<I", 10))
+
+        manifest = json.dumps({"version": fresh(), "minNative": 1, "api": API, "server": "", "files": [{"path": "index.html", "sha256": sha(index[:10]), "size": 10}]})
+        for name, data in (("清单", lying({"bundle.json": index})), ("页面文件", lying({"bundle.json": manifest, "index.html": index}))):
+            with self.subTest(name):
+                tracemalloc.start()
+                try:
+                    with self.assertRaises(bundles.Stop):
+                        bundles.inspect(data)
+                    peak = tracemalloc.get_traced_memory()[1]
+                finally:
+                    tracemalloc.stop()
+                self.assertLess(peak, 4 * 1024 * 1024)
+                with self.assertRaises(Fail) as e:
+                    self.upload(data)
+                self.assertIn(e.exception.status, (413, 422))
 
     def test_signature_required_when_keys_set(self):
         keys = Path(self.box.name) / "keys"
@@ -287,9 +365,9 @@ class Bundles(unittest.TestCase):
         self.assertEqual(target(tb, "2"), newshell)
         self.assertEqual(target(ta, "2"), pilot)
         self.assertEqual(target(ta, None), "")                      # 老 App 不说外壳级别，什么也不发
-        self.assertEqual(target(ta, path="/open"), live)            # 不用登录的接口不知道是哪家
+        self.assertNotIn("x-erp-bundle", app(ta).get("/open").headers)                       # 不用登录的接口不知道是哪家，不说
         web = lambda who, path="/products": who.http.get(path, headers={"X-ERP-Version": "1.0.0"}).headers["x-erp-bundle"]
-        self.assertEqual((web(a), web(b), web(a, "/open")), (pilot, newshell, newshell))     # 网页没有外壳的限制
+        self.assertEqual((web(a), web(b)), (pilot, newshell))                                 # 网页没有外壳的限制
         self.assertEqual((bundles.pick(a.id, 1), bundles.pick(None, None), bundles.pick(b.id, 0)), (pilot, newshell, None))
         self.assertNotIn(future, (bundles.pick(a.id, 9), bundles.pick(None, None)))         # 要的接口比服务器高
         self.assertNotIn("x-erp-bundle", a.http.get("/products").headers)                     # 不带版本号的不管
@@ -297,6 +375,42 @@ class Bundles(unittest.TestCase):
             self.ship(pilot, state, [b.id])
         self.assertEqual(len(plat("SELECT 1 FROM bundle_log WHERE version = $1", pilot)), 5)
         self.assertEqual((target(ta), target(tb)), (live, pilot))
+
+    def test_only_pilot_looks_at_companies(self):
+        """撤回、全部发布、退回草稿不看企业编号，填错了也不挡着撤回；试点时填的名单留着。"""
+        a = Shop()
+        v = self.upload(self.build()[1])["version"]
+        self.ship(v, "pilot", [a.id])
+        for state in ("withdrawn", "live", "draft"):
+            self.ship(v, state, [999999999, -1, 0])
+            self.assertEqual((self.listing()[v]["state"], self.listing()[v]["companies"]), (state, [a.id]))
+        log = plat("SELECT state, companies FROM bundle_log WHERE version = $1 ORDER BY id", v)
+        self.assertEqual([(r["state"], r["companies"]) for r in log], [("pilot", [a.id]), ("withdrawn", [a.id]), ("live", [a.id]), ("draft", [a.id])])
+        self.refused(422, "没有编号是 999999999", self.ship, v, "pilot", [999999999])
+
+    def test_bundle_header_only_after_login_check(self):
+        """登录、加入、选企业的答复就按这家给；没核对登录的（不用登录的接口、地址不存在、登录失败）不说该用哪一版。"""
+        a, b = Shop(), Shop()
+        live, pilot = fresh(), fresh()
+        for v in (live, pilot):
+            self.upload(self.build(v)[1])
+        self.ship(live, "live")
+        self.ship(pilot, "pilot", [b.id])
+        h = {"X-ERP-App": "ios", "X-ERP-Version": "1.0.0", "X-ERP-Native": "1"}
+        login = lambda phone, password="test1234": httpx.post(f"{URL}/api/login", json={"phone": phone, "password": password}, headers=h)
+        self.assertEqual(login(b.phone).headers["x-erp-bundle"], pilot)
+        for r in (login(b.phone, "wrong-pass"), httpx.get(f"{URL}/api/open", headers=h), httpx.get(f"{URL}/api/nope", headers=h), httpx.get(f"{URL}/api/me", headers=h)):
+            with self.subTest(r.request.url.path):
+                self.assertNotIn("x-erp-bundle", r.headers)
+        w = a.staff("sales")                                                            # 一个人在两家
+        code = b.post("/members", {"phone": w.phone, "name": "兼职", "role": "keeper"})["code"]
+        web = {"X-ERP-Version": "1.0.0"}
+        r = w.http.post("/join", json={"company": b.id, "code": code, "password": "onlyme123"}, headers=web)
+        self.assertEqual((r.status_code, r.headers["x-erp-bundle"]), (200, pilot))     # 加入的是试点企业，答复里就是试点版
+        c = Client()
+        self.assertEqual(c.http.post("/login", json={"phone": w.phone, "password": "onlyme123"}, headers=web).headers["x-erp-bundle"], live)    # 还没选企业
+        for company, v in ((b.id, pilot), (a.id, live)):
+            self.assertEqual(c.http.post("/choose", json={"company": company}, headers=web).headers["x-erp-bundle"], v)
 
     def test_withdrawn_version_reloads(self):
         s = Shop()
@@ -308,8 +422,9 @@ class Bundles(unittest.TestCase):
         r = phone.get("/products")
         self.assertEqual((r.status_code, r.headers["x-erp-bundle"]), (200, new))
         self.ship(new, "withdrawn")
-        r = phone.get("/products")
+        r = phone.get("/products", headers={"Origin": "capacitor://localhost"})
         self.assertEqual((r.status_code, r.json()["code"], r.headers["x-erp-bundle"]), (426, "reload", old))
+        self.assertEqual((r.headers["x-content-type-options"], r.headers["cache-control"], r.headers["access-control-allow-origin"]), ("nosniff", "no-store", "capacitor://localhost"))   # 426 也带安全头
         self.assertEqual(s.http.get("/products", headers={"X-ERP-Version": new}).status_code, 426)      # 网页也一样
         self.assertEqual(phone.get("/app/check", params={"version": new}).json(), {"allowed": False})   # 换版本用的接口不拦
         self.assertEqual(phone.get("/app/check", params={"version": old}).json(), {"allowed": True})
@@ -321,10 +436,57 @@ class Bundles(unittest.TestCase):
             config.MIN_APP_VERSION = "99.0.0"
             r = old_phone.get("/products")
             self.assertEqual((r.status_code, r.json()["code"], r.headers["x-erp-bundle"]), (426, "upgrade", old))
+            self.assertEqual((r.headers["x-frame-options"], r.headers["cache-control"]), ("DENY", "no-store"))
         finally:
             config.MIN_APP_VERSION = ""
         self.ship(new, "draft")                                     # 退回草稿就不再拦
         self.assertEqual(phone.get("/products").status_code, 200)
+
+    def test_refresh_never_uses_old_state(self):
+        """该看库的时候，同时来的请求都等这一次看完，不拿旧的或空的凑合：刚撤回、刚启动时都拦得住。正在解的包，要文件的等它解完。"""
+        old, new = fresh(), fresh()
+        for v in (old, new):
+            self.upload(self.build(v)[1])
+            self.ship(v, "live")
+        api = lambda: httpx.get(f"{URL}/api/open", headers={"X-ERP-Version": new}).status_code
+        index = lambda: (lambda r: (r.status_code, r.text))(httpx.get(f"{URL}/b/{old}/index.html"))
+        self.assertEqual(api(), 200)
+        with self.slow_db():
+            self.ship(new, "withdrawn")
+            self.assertEqual(self.together(*[api] * 8), [426] * 8)
+        bundles._rows, bundles._served = {}, []                                         # 像刚启动的进程：什么都没看过，本机也没解开过
+        bundles._ready.clear()
+        shutil.rmtree(config.BUNDLE_DIR / old)
+        bundles.expire()
+        with self.slow_db():
+            got = self.together(*[api] * 4, *[index] * 4)
+        self.assertEqual(got, [426] * 4 + [(200, f"page {old}")] * 4)
+
+    def test_change_during_refresh_is_not_missed(self):
+        """看库的中途厂商又改了：这一次读到的是改之前的，不算看过，下一个请求马上重新看，不等 10 秒。"""
+        v = fresh()
+        self.upload(self.build(v)[1])
+        self.ship(v, "live")
+        api = lambda: httpx.get(f"{URL}/api/open", headers={"X-ERP-Version": v}).status_code
+        bundles.expire()
+        read = threading.Event()
+        with self.slow_db(1, read), ThreadPoolExecutor(1) as pool:
+            first = pool.submit(api)
+            self.assertTrue(read.wait(10))
+            self.ship(v, "withdrawn")
+            self.assertEqual(first.result(), 200)                                       # 已经读到的照旧答完
+        self.assertEqual(api(), 426)
+
+    def test_files_after_another_host_publishes(self):
+        """别的主机撤回后又发布，这台还没到 10 秒不会自己去看：要文件时找不到就提前看一次库，不用等 10 秒。"""
+        v, data = self.build()
+        self.upload(data)
+        self.ship(v, "withdrawn")
+        get = lambda: httpx.get(f"{URL}/b/{v}/index.html").status_code
+        self.assertEqual(get(), 404)
+        plat("UPDATE bundle SET state = 'live' WHERE version = $1", v)                 # 别的主机改的，这台没收到 expire()
+        bundles._at = time.monotonic() - 3                                              # 离上次看库 3 秒：不到 10 秒，过了 2 秒
+        self.assertEqual(get(), 200)
 
     def test_report_counts_only_with_login(self):
         s = Shop()
@@ -376,12 +538,15 @@ class Bundles(unittest.TestCase):
         page = lambda who=None, path="": httpx.get(f"{URL}/{path}", headers=cookie(who))
         r = page(a)
         self.assertEqual((r.text, r.headers["etag"]), ("dist page", '"1.0.0"'))        # 还没发，用服务器自带的
-        self.assertEqual(a.http.get("/open", headers={"X-ERP-Version": "1.0.0"}).headers["x-erp-bundle"], "1.0.0")
+        self.assertEqual(a.http.get("/me", headers={"X-ERP-Version": "1.0.0"}).headers["x-erp-bundle"], "1.0.0")
         self.ship(live, "live")
         self.ship(pilot, "pilot", [a.id])
         r = page(a)
         self.assertEqual((r.status_code, r.text, r.headers["cache-control"], "Cookie" in r.headers["vary"], r.headers["etag"]), (200, f"page {pilot}", "private, no-cache", True, f'"{pilot}"'))
         self.assertEqual((page(b).text, page().text, page(a, "doc/12").text), (f"page {live}", f"page {live}", f"page {pilot}"))
+        for who, v in ((a, pilot), (b, live), (None, live)):                            # /index.html 和 / 一样按企业给，不给服务器自带的那份
+            r = page(who, "index.html")
+            self.assertEqual((r.text, r.headers["cache-control"], "Cookie" in r.headers["vary"], r.headers["etag"]), (f"page {v}", "private, no-cache", True, f'"{v}"'))
         r = page(path=f"assets/index-{pilot}.js")                                       # 试点版的文件谁都拿得到，首页才分企业
         self.assertEqual((r.status_code, r.text, r.headers["cache-control"]), (200, f"js {pilot}", "public, max-age=31536000, immutable"))
         self.assertEqual(page(path="assets/dist-a.js").text, "dist js")
@@ -391,6 +556,7 @@ class Bundles(unittest.TestCase):
         self.ship(live, "draft")
         self.ship(pilot, "withdrawn")
         self.assertEqual((page(a).text, page(a).headers["etag"]), ("dist page", '"1.0.0"'))
+        self.assertEqual((page(a, "index.html").text, page(a, "index.html").headers["etag"]), ("dist page", '"1.0.0"'))
         self.assertEqual(page(path=f"assets/index-{pilot}.js").status_code, 404)
 
     def test_session_remembers_client(self):
@@ -421,6 +587,10 @@ class Bundles(unittest.TestCase):
         for name in ("VERSION", "PATH", "EXTS", "MAX_FILES", "MAX_BYTES", "EXTRA"):
             ours, theirs = getattr(bundles, name), getattr(tool, name)
             self.assertEqual(getattr(ours, "pattern", ours), getattr(theirs, "pattern", theirs), name)
+        paths = ["index.html", "assets/a.js", "a.b/c.css", "sub/bundle.json", "x" * 197 + ".js", "x" * 198 + ".js", "js", "html", "assets/js", "a.js/js",
+                 "bundle.json", "Bundle.json", "BUNDLE.SIG", ".env.js", "a/../b.js", "a.JS", "a.exe", "a."]
+        self.assertEqual([p for p in paths if bundles.allowed(p)], ["index.html", "assets/a.js", "a.b/c.css", "sub/bundle.json", "x" * 197 + ".js"])
+        self.assertEqual([p for p in paths if tool.allowed(p)], [p for p in paths if bundles.allowed(p)])
 
     def test_native_levels_agree(self):
         """iOS 和安卓的外壳级别要一样，而且不低于页面要求的。"""

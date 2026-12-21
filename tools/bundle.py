@@ -36,6 +36,12 @@ def entry(name: str) -> zipfile.ZipInfo:
     return i
 
 
+def allowed(p: str) -> bool:
+    """和服务器的 bundles.allowed 一样：最后一段要有扩展名，不能叫 bundle.json、bundle.sig（不分大小写）。"""
+    name = p.rsplit("/", 1)[-1]
+    return len(p) <= 200 and PATH.fullmatch(p) is not None and "." in name and name.rsplit(".", 1)[1] in EXTS and p.lower() not in EXTRA
+
+
 def problem(m: dict) -> str:
     """清单哪里不符合规则，空着表示没问题。"""
     if not VERSION.fullmatch(m["version"]):
@@ -45,8 +51,8 @@ def problem(m: dict) -> str:
     lower = set()
     for f in m["files"]:
         p = f["path"]
-        if len(p) > 200 or not PATH.fullmatch(p) or p.rsplit(".", 1)[-1] not in EXTS:
-            return f"{p} 不能放进页面包：文件名只能用字母、数字、._-，不能以点开头，类型只能是 {' '.join(sorted(EXTS))}"
+        if not allowed(p):
+            return f"{p} 不能放进页面包：文件名只能用字母、数字、._-，不能以点开头，不能叫 bundle.json、bundle.sig，要有扩展名，类型只能是 {' '.join(sorted(EXTS))}"
         if p.lower() in lower:
             return f"{p} 和别的文件只差大小写"
         lower.add(p.lower())

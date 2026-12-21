@@ -17,54 +17,54 @@ import { Flow, Profit, Trade } from './pages/reports'
 import { Moves, Stock } from './pages/stock'
 import { Vendor } from './pages/vendor'
 import { changeServer, inApp, restoreSession, noBars, serverEditable, useUpgrade } from './native'
-import { Session } from './session'
+import { Session, type Me } from './session'
 import { More, Shell } from './shell'
 import './style.css'
 import { Empty, Overlays } from './ui'
-import { boot, Updates } from './update'
+import { boot, Shown, Updates } from './update'
 
 function App() {
   const need = useUpgrade()
   if (need !== null) return <Upgrade need={need} />
+  // Shown 和真正的那一页一起画：正在试的新页面一画就崩，就不会记住它
+  return <Session>{(me) => <><Shown />{screen(me)}</>}</Session>
+}
+
+/** 登录状态定下来以后画哪一页 */
+function screen(me: Me | null) {
+  if (!me) return <Login />
+  if (me.account.vendor && (!me.company || location.pathname.startsWith('/vendor'))) return <Routes><Route path="/vendor" element={<Vendor me={me} />} /><Route path="*" element={<Navigate to="/vendor" replace />} /></Routes>
+  if (location.pathname === '/choose') return <Choose me={me} />
+  if (me.blocked) return <Blocked me={me} />
+  if (!me.company) return <Choose me={me} />
   return (
-    <Session>
-      {(me) => {
-        if (!me) return <Login />
-        if (me.account.vendor && (!me.company || location.pathname.startsWith('/vendor'))) return <Routes><Route path="/vendor" element={<Vendor me={me} />} /><Route path="*" element={<Navigate to="/vendor" replace />} /></Routes>
-        if (location.pathname === '/choose') return <Choose me={me} />
-        if (me.blocked) return <Blocked me={me} />
-        if (!me.company) return <Choose me={me} />
-        return (
-          <Routes>
-            <Route path="/print/doc/:id" element={<PrintDoc />} />
-            <Route path="/print/statement/:id" element={<PrintStatement />} />
-            <Route element={<Shell />}>
-              <Route index element={<Home />} />
-              <Route path="/docs/:type" element={<Docs />} />
-              <Route path="/docs/:type/new" element={<DocEdit />} />
-              <Route path="/doc/:id" element={<DocView />} />
-              <Route path="/doc/:id/edit" element={<DocEdit />} />
-              <Route path="/products" element={<Products />} />
-              <Route path="/parties/:kind" element={<Parties />} />
-              <Route path="/party/:id" element={<Party />} />
-              <Route path="/stock" element={<Stock />} />
-              <Route path="/stock/moves" element={<Moves />} />
-              <Route path="/cash" element={<Cash />} />
-              <Route path="/funds" element={<Funds />} />
-              <Route path="/reports/sales" element={<Trade side="sales" />} />
-              <Route path="/reports/purchases" element={<Trade side="purchases" />} />
-              <Route path="/reports/profit" element={<Profit />} />
-              <Route path="/reports/flow" element={<Flow />} />
-              <Route path="/members" element={<Members />} />
-              <Route path="/settings" element={<Settings />} />
-              <Route path="/logs" element={<Logs />} />
-              <Route path="/more" element={<More />} />
-              <Route path="*" element={<Empty text="没有这个页面" />} />
-            </Route>
-          </Routes>
-        )
-      }}
-    </Session>
+    <Routes>
+      <Route path="/print/doc/:id" element={<PrintDoc />} />
+      <Route path="/print/statement/:id" element={<PrintStatement />} />
+      <Route element={<Shell />}>
+        <Route index element={<Home />} />
+        <Route path="/docs/:type" element={<Docs />} />
+        <Route path="/docs/:type/new" element={<DocEdit />} />
+        <Route path="/doc/:id" element={<DocView />} />
+        <Route path="/doc/:id/edit" element={<DocEdit />} />
+        <Route path="/products" element={<Products />} />
+        <Route path="/parties/:kind" element={<Parties />} />
+        <Route path="/party/:id" element={<Party />} />
+        <Route path="/stock" element={<Stock />} />
+        <Route path="/stock/moves" element={<Moves />} />
+        <Route path="/cash" element={<Cash />} />
+        <Route path="/funds" element={<Funds />} />
+        <Route path="/reports/sales" element={<Trade side="sales" />} />
+        <Route path="/reports/purchases" element={<Trade side="purchases" />} />
+        <Route path="/reports/profit" element={<Profit />} />
+        <Route path="/reports/flow" element={<Flow />} />
+        <Route path="/members" element={<Members />} />
+        <Route path="/settings" element={<Settings />} />
+        <Route path="/logs" element={<Logs />} />
+        <Route path="/more" element={<More />} />
+        <Route path="*" element={<Empty text="没有这个页面" />} />
+      </Route>
+    </Routes>
   )
 }
 

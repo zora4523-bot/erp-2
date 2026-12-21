@@ -74,7 +74,7 @@ final class BundleCheck {
         boolean index = false;
         for (Item f : m.files) {
             String lower = f.path.toLowerCase(Locale.ROOT);
-            if (f.path.length() > 200 || !PATH.matcher(f.path).matches() || !TYPES.contains(lower.substring(lower.lastIndexOf('.') + 1))
+            if (f.path.length() > 200 || !PATH.matcher(f.path).matches() || !TYPES.contains(extension(lower))
                     || lower.equals("bundle.json") || lower.equals("bundle.sig") || !seen.add(lower)) {
                 throw new Refused("页面包里有不允许的文件名");
             }
@@ -84,6 +84,19 @@ final class BundleCheck {
         }
         if (total > MAX_BYTES) throw new Refused("页面包太大");
         if (!index) throw new Refused("页面包缺少 index.html");
+    }
+
+    /** 最后一段文件名里最后一个点后面的部分，没有点就是空的：名叫 js 的文件不算 .js，和 iOS 的 pathExtension 一样。 */
+    static String extension(String path) {
+        String name = path.substring(path.lastIndexOf('/') + 1);
+        int dot = name.lastIndexOf('.');
+        return dot < 0 ? "" : name.substring(dot + 1);
+    }
+
+    /** 这一版已经完整下好（整个文件夹是下完才改名过来的）就返回它的目录，否则 null。不联网，只看两个文件在不在。 */
+    static File ready(File root, String version) {
+        File dir = new File(root, version);
+        return VERSION.matcher(version).matches() && new File(dir, "index.html").isFile() && new File(dir, "bundle.json").isFile() ? dir : null;
     }
 
     /** 文件必须落在目录之内。路径规则已挡住 ..，这里再按真实路径核对一次，防符号链接。 */

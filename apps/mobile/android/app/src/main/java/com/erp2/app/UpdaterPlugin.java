@@ -111,6 +111,14 @@ public final class UpdaterPlugin extends Plugin {
     @PluginMethod public void download(PluginCall call) {
         String version = call.getString("version", ""), server = call.getString("server", "");
         Context context = getContext();
+        // 已经下好的当场回：页面每次换版前都来确认一次，不能排在别的下载或启动检查后面干等。
+        File ready = BundleCheck.ready(root(context), version);
+        if (ready != null) {
+            JSObject result = new JSObject();
+            result.put("path", ready.getPath());
+            call.resolve(result);
+            return;
+        }
         queue.execute(() -> {
             try {
                 JSObject result = new JSObject();
@@ -153,7 +161,7 @@ public final class UpdaterPlugin extends Plugin {
     private static File fetch(Context context, String version, String server) throws Exception {
         if (!BundleCheck.VERSION.matcher(version).matches()) throw new BundleCheck.Refused("页面版本号格式不对");
         File root = root(context), dir = new File(root, version);
-        if (new File(dir, "index.html").isFile() && new File(dir, "bundle.json").isFile()) return dir;
+        if (BundleCheck.ready(root, version) != null) return dir;      // 排队时同一版刚好下完
         // 服务器地址和签名公钥只认安装包里的配置，远程页面改不了它们。
         JSONObject config = builtIn(context);
         String own = config.optString("server", "");

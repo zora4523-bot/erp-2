@@ -36,19 +36,6 @@ HEADERS = {
 }
 
 
-@app.middleware("http")
-async def secure(request: Request, call_next):
-    r = await call_next(request)
-    if request.url.path != "/api/docs-ui":
-        for k, v in HEADERS.items():
-            r.headers.setdefault(k, v)
-    if request.url.path.startswith("/api/"):
-        r.headers.setdefault("Cache-Control", "no-store")
-    if config.HTTPS:
-        r.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
-    return r
-
-
 def older(have: str, need: str) -> bool:
     """版本号按段比大小：1.10.0 比 1.9.3 新。看不懂的版本号当作最旧。"""
     def parts(v):
@@ -78,9 +65,25 @@ async def versions(request: Request, call_next):
         r = JSONResponse({"error": "这个 App 版本太旧了，请升级到最新版再用", "code": "upgrade", "need": config.MIN_APP_VERSION}, 426)
     else:
         r = await call_next(request)
-        r.headers["X-ERP-Bundle"] = target(getattr(request.state, "company", None))      # 登录核对时记下了企业，试点企业才拿得到试点版
+        # 核对过登录（或刚登录）才知道是哪家，试点企业才拿得到试点版。没核对的不知道是哪家，就不说，免得试点企业的页面拿到不是给它的版本
+        if hasattr(request.state, "company"):
+            r.headers["X-ERP-Bundle"] = target(request.state.company)
         return r
     r.headers["X-ERP-Bundle"] = target(None)
+    return r
+
+
+# 后加的包在外面：secure 包住 versions，versions 直接回的 426 也带上安全头和 no-store
+@app.middleware("http")
+async def secure(request: Request, call_next):
+    r = await call_next(request)
+    if request.url.path != "/api/docs-ui":
+        for k, v in HEADERS.items():
+            r.headers.setdefault(k, v)
+    if request.url.path.startswith("/api/"):
+        r.headers.setdefault("Cache-Control", "no-store")
+    if config.HTTPS:
+        r.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
     return r
 
 
@@ -177,7 +180,7 @@ async def page(path: str, request: Request):
         if file := await bundles.file(version, rest):
             return FileResponse(file, headers={"Cache-Control": FOREVER})
         raise HTTPException(404)
-    if path and (file := await bundles.asset(path)):
+    if path and path != "index.html" and (file := await bundles.asset(path)):     # /index.html 和 / 一样按企业给
         return FileResponse(file, headers={"Cache-Control": FOREVER if path.startswith("assets/") else "no-cache"})
     if path.startswith("assets/"):          # 页面要的文件没有，给首页只会让浏览器报看不懂的错
         raise HTTPException(404)

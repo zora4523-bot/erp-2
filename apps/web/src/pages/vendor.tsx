@@ -69,12 +69,13 @@ function UploadBundle({ onClose }: { onClose: () => void }) {
 function Bundle({ r, using, onClose }: { r: Row; using: string; onClose: () => void }) {
   const [ids, setIds] = useState<string>((r.companies ?? []).join(', ')), [note, setNote] = useState(r.note ?? '')
   const [move, busy] = useSubmit(async (to: string) => {
-    const companies = ids.split(/[,，、\s]+/).filter(Boolean).map(Number)
+    // 只有试点看企业编号：撤回、全部发布、改回草稿不管这一栏填了什么，急着撤回时不能被它挡住
+    const pilot = to === 'pilot', companies = pilot ? ids.split(/[,，、\s]+/).filter(Boolean).map(Number) : []
     if (companies.some((n) => !Number.isInteger(n) || n <= 0)) throw new Error('企业编号填数字，用逗号隔开')
-    if (to === 'pilot' && !companies.length) throw new Error('试点要填至少一家企业的编号')
+    if (pilot && !companies.length) throw new Error('试点要填至少一家企业的编号')
     if (to === 'live' && !(await ask({ title: `把 ${r.version} 发布给所有企业？`, body: '网页在换页时、App 在下次打开时换上这一版。', ok: '全部发布' }))) return
     if (to === 'withdrawn' && !(await ask({ title: `撤回 ${r.version}？`, body: '正在用这一版的网页和 App 会马上退回别的版本。', ok: '撤回', danger: true }))) return
-    await put(`/vendor/bundles/${r.version}`, { state: to, companies, note })
+    await put(`/vendor/bundles/${r.version}`, pilot ? { state: to, companies, note } : { state: to, note })
     await refresh()
     toast(to === 'pilot' ? `已发给 ${companies.length} 家企业试点` : to === 'live' ? '已全部发布' : to === 'withdrawn' ? '已撤回' : '已改回草稿')
     onClose()
@@ -90,7 +91,7 @@ function Bundle({ r, using, onClose }: { r: Row; using: string; onClose: () => v
         <div><dt>最后改动</dt><dd>{time(r.changed_at)}</dd></div>
       </dl>
       <div className="grid" style={{ marginTop: 12 }}>
-        <Field label="试点企业编号" wide hint="企业列表里的编号，多家用逗号隔开"><Text value={ids} inputMode="numeric" onChange={setIds} /></Field>
+        <Field label="试点企业编号" wide hint="企业列表里的编号，多家用逗号隔开"><Text value={ids} onChange={setIds} /></Field>
         <Field label="备注" wide><Text value={note} maxLength={200} onChange={setNote} /></Field>
       </div>
     </Sheet>

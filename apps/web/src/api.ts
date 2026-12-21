@@ -1,6 +1,6 @@
 import { QueryClient, useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { device } from './android'
-import { appVersion, credential, inApp, platform, save, server, serverError } from './native'
+import { credential, inApp, save, server, serverError } from './native'
 import * as update from './update'
 
 export class ApiError extends Error {
@@ -29,8 +29,7 @@ function headers(json: boolean): Record<string, string> {
   const token = credential.get()
   return {
     'X-ERP': '1',
-    'X-ERP-Version': appVersion,
-    ...(inApp ? { 'X-ERP-App': platform, 'X-ERP-Native': String(update.native) } : {}),
+    ...update.clientHeaders(),
     ...(token ? { Authorization: 'Bearer ' + token } : {}),
     ...(json ? { 'Content-Type': 'application/json' } : {}),
   }

@@ -29,12 +29,12 @@ App 里的页面不在服务器的地址上：iOS 是 `capacitor://localhost`，
 
 ## 页面版本
 
-网页和 App 的每个请求都带 `X-ERP-Version: <正在用的页面版本>`。服务器在回复头 `X-ERP-Bundle` 里说这个客户端该用哪一版页面（空表示不用换），客户端据此[远程下发](/docs/remote/)。正在用的版本被撤回时，除 `/api/app/` 开头的接口外一律回复 426 和 `code: reload`，客户端换回别的版本。
+网页和 App 的每个请求都带 `X-ERP-Version: <正在用的页面版本>`。服务器在回复头 `X-ERP-Bundle` 里说这个客户端该用哪一版页面（空表示不用换），客户端据此[远程下发](/docs/remote/)。这个回复头只出现在核对过登录（或刚登录、刚换企业）的回复和 426 里，没登录的回复不带；客户端只看 2xx 回复里的。正在用的版本被撤回时，除 `/api/app/` 开头的接口外一律回复 426 和 `code: reload`，客户端换回别的版本。
 
 | 接口 | 用途 |
 |---|---|
 | `GET /api/app/check?version=` | 不用登录。回复 `{"allowed": true/false}`，App 启动时原生层用它判断这一版是否已撤回 |
-| `POST /api/app/report` | 新页面试用失败时报告 `{"version", "reason"}`，登录了才计数，不会回复 401 |
+| `POST /api/app/report` | 新页面试用失败时报告 `{"version", "reason"}`，带着平常的版本、平台、外壳级别请求头。登录了才计数，不会回复 401 |
 | `GET /b/<版本>/<文件>` | 下载某个页面版本的文件，含清单 `bundle.json` 和签名 `bundle.sig`，只发试点和已发布的版本 |
 
 ### 安卓后台待办

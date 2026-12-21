@@ -6007,7 +6007,7 @@
   },
   "/api/vendor/bundles/{version}": {
    "put": {
-    "description": "试点、全部发布、撤回、退回草稿，哪个状态都能改成别的。每台主机 10 秒内照着改",
+    "description": "试点、全部发布、撤回、退回草稿，哪个状态都能改成别的。每台主机 10 秒内照着改。\n只有试点看企业编号；别的状态不看这一项、原来的名单留着：撤回要快，不能被填错的编号挡住",
     "operationId": "edit_bundle_api_vendor_bundles__version__put",
     "parameters": [
      {

@@ -39,12 +39,20 @@ EXTS = {"html", "js", "css", "json", "svg", "png", "jpg", "jpeg", "webp", "ico",
 MAX_FILES = 300
 MAX_BYTES = 30 * 1024 * 1024
 EXTRA = {"bundle.json", "bundle.sig"}       # 包里除了页面文件只许有这两个
+EXTRA_MAX = 1024 * 1024                     # 这两个各自最多 1 MB
 SERVED = ("pilot", "live")
 
 
 def key(version: str) -> tuple[int, ...]:
     """版本号按段比大小，只用在检查过格式的版本号上。"""
     return tuple(int(x) for x in version.split("."))
+
+
+def allowed(p: str) -> bool:
+    """页面文件的路径能不能发。最后一段要有扩展名（叫 js 的文件 iOS 不收）；
+    不能叫 bundle.json、bundle.sig，大小写不同也不行：手机和 Mac 的文件名不分大小写，Bundle.json 会把清单盖掉。"""
+    name = p.rsplit("/", 1)[-1]
+    return len(p) <= 200 and PATH.fullmatch(p) is not None and "." in name and name.rsplit(".", 1)[1] in EXTS and p.lower() not in EXTRA
 
 
 # ---------- 检查包 ----------
@@ -64,7 +72,7 @@ def manifest_of(raw: bytes) -> dict:
     paths, lower, total = set(), set(), 0
     for f in m["files"]:
         p = f.get("path") if isinstance(f, dict) else None
-        if not isinstance(p, str) or len(p) > 200 or not PATH.fullmatch(p) or p.rsplit(".", 1)[-1] not in EXTS or p in EXTRA:
+        if not isinstance(p, str) or not allowed(p):
             raise Stop(422, f"页面包里有不能发的文件：{str(p)[:80]}")
         if p.lower() in lower:          # 手机和 Mac 的文件名不分大小写，会互相覆盖
             raise Stop(422, f"页面包里有重名的文件：{p}")
@@ -80,8 +88,9 @@ def manifest_of(raw: bytes) -> dict:
     return m
 
 
-def inspect(data: bytes) -> tuple[bytes, str, dict, zipfile.ZipFile]:
-    """检查整个压缩包：每个文件都在清单里，大小和摘要都对得上，清单里的也一个不少。先看声明的大小，太大的不解开。"""
+def inspect(data: bytes) -> tuple[bytes, str, dict, dict[str, bytes]]:
+    """检查整个压缩包：每个文件都在清单里，大小和摘要都对得上，清单里的也一个不少。返回清单、签名和每个文件的内容。
+    压缩包头里写的大小可以是假的，不能信：每个文件一块一块地解，解到清单里写的大小（清单和签名各 1 MB）还没完、或者加起来超了，马上停。"""
     try:
         z = zipfile.ZipFile(io.BytesIO(data))
         infos = z.infolist()
@@ -93,25 +102,40 @@ def inspect(data: bytes) -> tuple[bytes, str, dict, zipfile.ZipFile]:
         for i in infos:
             if i.is_dir() or stat.S_ISLNK(i.external_attr >> 16):
                 raise Stop(422, f"页面包里的 {i.filename[:80]} 不是普通文件")
-        if sum(i.file_size for i in infos) > MAX_BYTES + 2 * 1024 * 1024 or any(n in by and by[n].file_size > 1024 * 1024 for n in EXTRA):
-            raise Stop(413, "页面包解开以后太大了，最多 30 MB")
         if "bundle.json" not in by:
             raise Stop(422, "页面包里没有 bundle.json，请用 make bundle 打包")
-        raw = z.read("bundle.json")
+        total = 0
+
+        def read(name: str, limit: int) -> bytes:
+            nonlocal total
+            out = bytearray()
+            with z.open(by[name]) as f:
+                while chunk := f.read(64 * 1024):
+                    out += chunk
+                    total += len(chunk)
+                    if total > MAX_BYTES + 2 * EXTRA_MAX:
+                        raise Stop(413, "页面包解开以后太大了，最多 30 MB")
+                    if len(out) > limit:
+                        raise Stop(413, f"页面包里的 {name[:80]} 解开以后太大了，最多 {limit} 字节")
+            return bytes(out)
+
+        raw = read("bundle.json", EXTRA_MAX)
         m = manifest_of(raw)
-        sig = z.read("bundle.sig").decode("ascii").strip() if "bundle.sig" in by else ""
-        listed = {f["path"]: f for f in m["files"]}
-        for name, info in by.items():
+        sig = read("bundle.sig", EXTRA_MAX).decode("ascii").strip() if "bundle.sig" in by else ""
+        listed, bodies = {f["path"]: f for f in m["files"]}, {}
+        for name in by:
             if name in EXTRA:
                 continue
             f = listed.get(name)
             if f is None:
                 raise Stop(422, f"页面包里的 {name[:80]} 不在 bundle.json 的清单里")
-            if info.file_size != f["size"] or hashlib.sha256(z.read(info)).hexdigest() != f["sha256"]:
+            body = read(name, f["size"])
+            if len(body) != f["size"] or hashlib.sha256(body).hexdigest() != f["sha256"]:
                 raise Stop(422, f"页面包里的 {name} 和 bundle.json 记的不一样，可能被改过")
+            bodies[name] = body
         if lost := sorted(set(listed) - set(by)):
             raise Stop(422, f"bundle.json 里的 {lost[0]} 在包里找不到")
-        return raw, sig, m, z
+        return raw, sig, m, bodies
     except Stop:
         raise
     except Exception:           # 压缩包本身坏了、加了密码、用了不认识的压缩方式
@@ -178,42 +202,69 @@ _rows: dict[str, Row] = {}      # 草稿以外的全部版本，撤回的也在�
 _served: list[Row] = []         # 试点和全部发布、已经解开验过的，新的在前
 _ready: set[str] = set()
 _bad: set[str] = set()          # 验不过的，这个进程里不再试，免得每 10 秒刷一遍日志。改了公钥配置要重启
-_at = -1e9
+_jobs: dict[str, asyncio.Task] = {}     # 正在解的版本，一版只解一次
+_at = -1e9                      # 上次看完库的时间
+_changes = 0                    # expire() 调过几次
 _lock = asyncio.Lock()
 _dist: str | None = None
 
 
 def expire():
     """厂商刚改过状态，这台主机马上重新看。"""
-    global _at
-    _at = -1e9
+    global _at, _changes
+    _at, _changes = -1e9, _changes + 1
+
+
+def _due(force: bool) -> bool:
+    return time.monotonic() - _at >= (2 if force else 10) and "platform" in pools
 
 
 async def refresh(force: bool = False):
-    """最多 10 秒看一次库；找不到文件时可以提前看，但 2 秒内只看一次。库连不上就先用旧的。"""
+    """最多 10 秒看一次库；找不到文件时可以提前看，但 2 秒内只看一次。
+    到时候了就排队等这一次看完，不拿旧的或空的凑合：刚启动、刚撤回时凑合，就会放过该拦的页面。
+    看完马上换上，撤回的马上不发；新版本的包换上以后再解，解包时别人不用等，只有看库的这个请求等它解完。库连不上就先用旧的。"""
     global _at, _rows
-    if time.monotonic() - _at < (2 if force else 10) or "platform" not in pools:
+    if not _due(force):
         return
-    _at = time.monotonic()      # 先记下时间，同时来的请求不用等这一次
     async with _lock:
+        if not _due(force):         # 排队时前面的人刚看过
+            return
+        n = _changes
         try:
             rows = await platform().fetch("SELECT version, min_native, api, state, companies FROM bundle WHERE state <> 'draft'")
         except Exception as e:
             log.warning("读不了页面版本，先用上次的 %s", type(e).__name__)
+            _at = time.monotonic()  # 隔一会儿再试，免得库不通时每个请求都排队等它出错
             return
         _rows = {r["version"]: Row(r["version"], r["min_native"], r["api"], r["state"], frozenset(r["companies"])) for r in rows}
-        _sort()                 # 撤回的马上不发，不等解包
-        for r in list(_rows.values()):
-            if r.state in SERVED and r.version not in _ready and r.version not in _bad:
-                try:
-                    await _unpack(r.version)
-                    _ready.add(r.version)
-                except Stop as e:
-                    _bad.add(r.version)
-                    log.error("页面版本 %s 没有通过检查，不会发出去：%s", r.version, e.message)
-                except Exception as e:      # 库或磁盘一时出错，下一轮再试
-                    log.warning("页面版本 %s 这次没解开，稍后再试：%r", r.version, e)
         _sort()
+        if n == _changes:           # 看的中途厂商又改了，读到的可能是改之前的，下一个请求再看
+            _at = time.monotonic()
+        for r in _rows.values():
+            if r.state in SERVED and r.version not in _ready and r.version not in _bad and r.version not in _jobs:
+                _jobs[r.version] = asyncio.create_task(_prepare(r.version))
+        jobs = list(_jobs.values())
+    await _wait(jobs)
+
+
+async def _prepare(version: str):
+    try:
+        await _unpack(version)
+        _ready.add(version)
+    except Stop as e:
+        _bad.add(version)
+        log.error("页面版本 %s 没有通过检查，不会发出去：%s", version, e.message)
+    except Exception as e:          # 库或磁盘一时出错，下一轮再试
+        log.warning("页面版本 %s 这次没解开，稍后再试：%r", version, e)
+    finally:
+        _jobs.pop(version, None)
+        _sort()
+
+
+async def _wait(jobs):
+    """等解包。不直接 await：这个请求断了，包照样解完。"""
+    if jobs:
+        await asyncio.wait(jobs)
 
 
 def _sort():
@@ -237,7 +288,7 @@ async def _unpack(version: str):
     data = await platform().fetchval("SELECT zip FROM bundle WHERE version = $1", version)
 
     def write():
-        raw, _, m, z = inspect(data)
+        raw, _, m, bodies = inspect(data)
         if raw != manifest:
             raise Stop(422, "压缩包里的 bundle.json 和库里存的不一样")
         config.BUNDLE_DIR.mkdir(parents=True, exist_ok=True)
@@ -245,7 +296,7 @@ async def _unpack(version: str):
         try:
             for f in m["files"]:            # 路径都查过：没有 ..、不以 / 开头，写不到目录外面
                 (tmp / f["path"]).parent.mkdir(parents=True, exist_ok=True)
-                (tmp / f["path"]).write_bytes(z.read(f["path"]))
+                (tmp / f["path"]).write_bytes(bodies[f["path"]])
             (tmp / "bundle.json").write_bytes(manifest)
             if sig:
                 (tmp / "bundle.sig").write_text(sig)
@@ -303,16 +354,19 @@ def web_target(company: int | None) -> tuple[str, bool]:
 
 def _file(version: str, path: str) -> Path | None:
     r = _rows.get(version)
-    if r is None or r.state not in SERVED or version not in _ready or not (path in EXTRA or PATH.fullmatch(path)):
+    if r is None or r.state not in SERVED or version not in _ready or not (path in EXTRA or allowed(path)):
         return None
     f = config.BUNDLE_DIR / version / path
     return f if f.is_file() else None
 
 
 async def file(version: str, path: str) -> Path | None:
-    """/b/版本/文件，App 从这里下载。别的主机刚发布、这台还不知道时，提前看一次库。"""
-    if (f := _file(version, path)) is None and VERSION.fullmatch(version) and version not in _rows:
+    """/b/版本/文件，App 从这里下载。找不到就提前看一次库：别的主机刚发布或者撤回后又发布，这台还不知道。
+    这一版正在解，就等它解完，不能先回 404。"""
+    f = _file(version, path)
+    if f is None and VERSION.fullmatch(version) and version not in _bad and (path in EXTRA or allowed(path)):
         await refresh(force=True)
+        await _wait([j] if (j := _jobs.get(version)) else [])
         f = _file(version, path)
     return f
 
@@ -322,7 +376,7 @@ def _asset(path: str) -> Path | None:
     f = (root / path).resolve()
     if f.is_file() and f.is_relative_to(root):
         return f
-    if PATH.fullmatch(path):
+    if allowed(path):
         for r in _served:
             if (f := config.BUNDLE_DIR / r.version / path).is_file():
                 return f
@@ -330,9 +384,10 @@ def _asset(path: str) -> Path | None:
 
 
 async def asset(path: str) -> Path | None:
-    """网页的文件：先找服务器自带的，再找下发的各版。assets 下找不到时提前看一次库，别的地址多半是页面路由，不用看。"""
+    """网页的文件：先找服务器自带的，再找下发的各版。assets 下找不到时提前看一次库、等正在解的包解完，别的地址多半是页面路由，不用看。"""
     if (f := _asset(path)) is None and path.startswith("assets/"):
         await refresh(force=True)
+        await _wait(list(_jobs.values()))
         f = _asset(path)
     return f
 

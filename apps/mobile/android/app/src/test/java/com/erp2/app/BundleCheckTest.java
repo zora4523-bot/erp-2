@@ -57,6 +57,45 @@ public final class BundleCheckTest {
         refused(manifest("index.html", "x/".repeat(97) + "abcd.js"));
     }
 
+    // R1-6：后缀只看最后一段文件名里最后一个点之后；没有点的文件（名叫 js、html）不算网页文件。和 iOS 的 pathExtension 一样
+    @Test public void extensionComesFromTheLastFileName() throws Exception {
+        String[][] table = {{"js", ""}, {"a.js", "js"}, {"a/js", ""}, {"a.b/js", ""}, {"a.", ""}, {"a..js", "js"}, {"a.tar.js", "js"},
+            {"x/y.min.js", "js"}, {"a.js.", ""}, {"a/b.c/d.js", "js"}, {"a.b-c", "b-c"}, {"_", ""}};
+        for (String[] row : table) assertEquals(row[0], row[1], BundleCheck.extension(row[0]));
+        for (String path : List.of("js", "html", "css", "assets/js", "assets.js/js", "a.js/html", "x.html/index", "a.", "a.js.")) {
+            refused(manifest("index.html", path));
+        }
+        BundleCheck.check(manifest("index.html", "a..js", "assets.v2/x.min.js", "-.css"), "0.1.1", SERVER, 1);
+    }
+
+    // R1-6：bundle.json、bundle.sig 不管大小写都不许列在清单里，手机文件名不分大小写，会盖掉验过签的清单
+    @Test public void reservedNamesAnyCase() {
+        for (String path : List.of("bundle.json", "Bundle.json", "BUNDLE.JSON", "bundle.Json", "bundle.sig", "Bundle.Sig", "BUNDLE.SIG")) {
+            refused(manifest("index.html", path));
+        }
+    }
+
+    // R1-4：页面每次换版前都会来问一次，已下好的要不联网直接认出来；少一个文件、版本号不对都不算
+    @Test public void readyFolderIsFoundWithoutNetwork() throws Exception {
+        File root = temp.newFolder("bundles");
+        assertNull(BundleCheck.ready(root, "0.1.1"));
+        File dir = new File(root, "0.1.1");
+        assertTrue(dir.mkdirs());
+        Files.write(new File(dir, "index.html").toPath(), new byte[] {1});
+        assertNull(BundleCheck.ready(root, "0.1.1"));
+        Files.write(new File(dir, "bundle.json").toPath(), new byte[] {1});
+        assertEquals(dir, BundleCheck.ready(root, "0.1.1"));
+        File part = new File(root, "0.1.2.part");
+        assertTrue(new File(part, "index.html").mkdirs());
+        Files.write(new File(part, "bundle.json").toPath(), new byte[] {1});
+        assertNull(BundleCheck.ready(root, "0.1.2.part"));
+        File odd = new File(root, "0.1.3");
+        assertTrue(new File(odd, "index.html").mkdirs());      // 同名的是文件夹，不是文件
+        Files.write(new File(odd, "bundle.json").toPath(), new byte[] {1});
+        assertNull(BundleCheck.ready(root, "0.1.3"));
+        for (String v : List.of("", "../0.1.1", "0.1.1/", "0.1")) assertNull(v, BundleCheck.ready(root, v));
+    }
+
     @Test public void longestAllowedPathIs200() throws Exception {
         BundleCheck.Manifest m = manifest("index.html", "x/".repeat(97) + "abc.js");
         assertEquals(200, m.files.get(1).path.length());

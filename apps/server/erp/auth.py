@@ -105,6 +105,7 @@ async def open_session(account: int, company: int | None, request: Request) -> R
     token = secrets.token_urlsafe(32)
     await platform().execute("INSERT INTO session(token, account, company, agent, expires_at) VALUES ($1, $2, $3, $4, now() + $5)",
                              hashlib.sha256(token.encode()).digest(), account, company, request.headers.get("user-agent", "")[:200], dt.timedelta(days=config.SESSION_DAYS))
+    request.state.company = company         # 登录的答复就告诉页面这家该用哪一版
     r = Reply({"ok": True, "token": token if request.headers.get("x-erp-app") else None})      # App 带着自己的平台名，自己保管凭证；网页只用 Cookie
     r.set_cookie(COOKIE, token, max_age=config.SESSION_DAYS * 86400, httponly=True, samesite="lax", secure=config.HTTPS, path="/")
     return r
@@ -232,10 +233,11 @@ class Choose(BaseModel):
 
 
 @router.post("/choose")
-async def choose(body: Choose, who: Annotated[Who, Depends(current)]):
+async def choose(body: Choose, request: Request, who: Annotated[Who, Depends(current)]):
     if not await platform().fetchval("SELECT 1 FROM membership WHERE account = $1 AND company = $2 AND code IS NULL", who.account, body.company):
         raise Stop(403, "你不在这家企业里")
     await platform().execute("UPDATE session SET company = $2 WHERE token = $1", who.token, body.company)
+    request.state.company = body.company    # 换了企业，答复里按新的这家告诉页面该用哪一版
     return Reply({"ok": True})
 
 
@@ -246,7 +248,7 @@ class JoinIn(BaseModel):
 
 
 @router.post("/join")
-async def join(body: JoinIn, who: Annotated[Who, Depends(current)]):
+async def join(body: JoinIn, request: Request, who: Annotated[Who, Depends(current)]):
     """另一家企业添加了他：填对那家给他的加入码才算加入。别人拿他的手机号抢先注册过，也冒充不了他。"""
     plat, mark = platform(), [f"j:{who.account}"]
     await guard(mark, "加入码")
@@ -266,6 +268,7 @@ async def join(body: JoinIn, who: Annotated[Who, Depends(current)]):
         await c.execute("UPDATE membership SET code = NULL WHERE account = $1 AND company = $2", who.account, body.company)
         await c.execute("UPDATE session SET company = $2 WHERE token = $1", who.token, body.company)
         await c.execute("DELETE FROM login_guard WHERE who = $1", mark[0])
+    request.state.company = body.company
     return Reply({"ok": True})
 
 

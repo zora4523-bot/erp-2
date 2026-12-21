@@ -130,17 +130,21 @@ class BundleEdit(BaseModel):
 
 @router.put("/bundles/{version}")
 async def edit_bundle(who: Staff, version: str, body: BundleEdit):
-    """试点、全部发布、撤回、退回草稿，哪个状态都能改成别的。每台主机 10 秒内照着改"""
-    companies = sorted(set(body.companies))
-    if body.state == "pilot" and not companies:
-        raise Stop(422, "试点要填至少一家企业的编号")
-    found = {r["id"] for r in await platform().fetch("SELECT id FROM company WHERE id = ANY($1)", companies)}
-    if lost := [c for c in companies if c not in found]:
-        raise Stop(422, f"没有编号是 {lost[0]} 的企业")
+    """试点、全部发布、撤回、退回草稿，哪个状态都能改成别的。每台主机 10 秒内照着改。
+    只有试点看企业编号；别的状态不看这一项、原来的名单留着：撤回要快，不能被填错的编号挡住"""
+    companies = None
+    if body.state == "pilot":
+        companies = sorted(set(body.companies))
+        if not companies:
+            raise Stop(422, "试点要填至少一家企业的编号")
+        found = {r["id"] for r in await platform().fetch("SELECT id FROM company WHERE id = ANY($1)", companies)}
+        if lost := [c for c in companies if c not in found]:
+            raise Stop(422, f"没有编号是 {lost[0]} 的企业")
     async with platform().acquire() as c, c.transaction():
-        if await c.fetchval("UPDATE bundle SET state = $2, companies = $3, note = $4, changed_by = $5, changed_at = now() WHERE version = $1 RETURNING version",
-                            version, body.state, companies, body.note.strip(), who.account) is None:
+        kept = await c.fetchval("UPDATE bundle SET state = $2, companies = coalesce($3, companies), note = $4, changed_by = $5, changed_at = now() WHERE version = $1 RETURNING companies",
+                                version, body.state, companies, body.note.strip(), who.account)
+        if kept is None:
             raise Stop(404, "找不到这个版本")
-        await c.execute("INSERT INTO bundle_log(version, state, companies, account) VALUES ($1, $2, $3, $4)", version, body.state, companies, who.account)
+        await c.execute("INSERT INTO bundle_log(version, state, companies, account) VALUES ($1, $2, $3, $4)", version, body.state, kept, who.account)
     bundles.expire()
     return Reply({"ok": True})

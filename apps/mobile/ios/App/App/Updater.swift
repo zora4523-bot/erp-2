@@ -55,7 +55,15 @@ enum Updater {
     private static let plain = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-.".utf8)
     private static let types: Set<String> = ["html", "js", "css", "json", "svg", "png", "jpg", "jpeg", "webp", "ico", "woff2", "txt", "webmanifest", "map"]
     private static let limit = 30 << 20
-    private static let session = URLSession(configuration: .ephemeral)      // 不用缓存、不存 Cookie
+    private static let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)      // 不用缓存、不存 Cookie、不跟跳转
+
+    /// 30x 不跟过去，原样当成失败：清单、签名、文件和撤回检查都只认那台服务器自己的回答，和安卓 setInstanceFollowRedirects(false) 一样
+    private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
 
     /// 版本号：三段数字，每段 1 到 4 位，例如 0.1.1
     static func validVersion(_ v: String) -> Bool {
@@ -110,16 +118,24 @@ enum Updater {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// 这一版已经完整下好（整个文件夹是下完才改名过来的）就返回它，否则 nil。不联网，只看两个文件在不在
+    static func ready(_ version: String, root: URL) -> URL? {
+        let dir = root.appendingPathComponent(version, isDirectory: true)
+        func file(_ name: String) -> Bool {
+            var folder: ObjCBool = false
+            return FileManager.default.fileExists(atPath: dir.appendingPathComponent(name).path, isDirectory: &folder) && !folder.boolValue
+        }
+        return validVersion(version) && file("index.html") && file("bundle.json") ? dir : nil
+    }
+
     /// 下载一版页面，返回它的文件夹。会等网络，不能在主线程调用，同一时间只能有一个在跑。
     /// 从哪台服务器下只认安装包里写死的；清单先验签再解析；每个文件核对大小和 SHA-256；
     /// 全写进 <版本>.part，最后一次改名成 <版本>，中途出错或 App 被杀都不会留下半个版本
     static func download(_ version: String, server: String, builtin: Builtin?, native: Int, root: URL) throws -> URL {
         guard validVersion(version) else { throw Fail("版本号不对") }
+        if let dir = ready(version, root: root) { return dir }
         let fm = FileManager.default
         let dir = root.appendingPathComponent(version, isDirectory: true)
-        if fm.fileExists(atPath: dir.appendingPathComponent("index.html").path), fm.fileExists(atPath: dir.appendingPathComponent("bundle.json").path) {
-            return dir
-        }
         guard let builtin else { throw Fail("安装包里的服务器配置读不出来") }
         if !builtin.server.isEmpty && builtin.keys.isEmpty { throw Fail("这个安装包没带页面签名公钥，不能远程更新页面") }
         let base = builtin.server.isEmpty ? server : builtin.server      // 测试包没写死服务器，才用页面传来的地址
@@ -234,6 +250,10 @@ public class UpdaterPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func download(_ call: CAPPluginCall) {
         let version = call.getString("version") ?? "", server = call.getString("server") ?? ""
+        // 已经下好的当场回：页面每次换版前都来确认一次，不能排在别的下载后面干等
+        if let dir = Updater.ready(version, root: Updater.root) {
+            return call.resolve(["path": dir.path])
+        }
         Self.queue.async {
             do {
                 let dir = try Updater.download(version, server: server, builtin: Updater.builtin, native: Updater.native, root: Updater.root)
