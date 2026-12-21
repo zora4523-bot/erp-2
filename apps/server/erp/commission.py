@@ -6,7 +6,7 @@ import secrets
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 from pydantic import BaseModel, Field
 
 from . import engine
@@ -15,10 +15,34 @@ from .catalog import Page, Size, words
 from .db import Args, Work, plain
 from .docs import DOC_HANDLERS
 from .report_scope import DOC_MAKER, LINE_WAREHOUSE, SALES_STAFF
-from .rules import DOCS, Stop
+from .rules import DOCS, ZERO, Stop
 
 router = APIRouter(prefix="/api")
 ROUNDING = "per_doc_half_up"
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+EXPORT_LIMIT = 20000
+EXPORT_PAGE_SIZE = 500
+Sort = Literal["", "commission", "net_sales", "net_qty", "profit", "docs", "date"]
+
+
+def _num(x: Decimal) -> Decimal:
+    return ZERO if x == 0 else x
+
+
+def _iso(d: dt.date | None) -> str:
+    return d.isoformat() if d is not None else ""
+
+
+def _plan_text(r: dict) -> str:
+    if not r.get("plan_id"):
+        return "未设方案"
+    scope = "个人" if r["plan_scope"] == "member" else "默认"
+    basis = "净销售额" if r["plan_basis"] == "sales" else "毛利"
+    return f"{scope} v{r['plan_version']} · 按{basis} {plain(r['plan_rate'])}%"
+
+
+def _commission_cell(r: dict):
+    return "需成本权限" if r.get("commission_masked") else _num(r["commission"])
 
 
 def can_edit_plans(w: Work) -> bool:
@@ -254,7 +278,7 @@ async def commission_report(
     account: int | None = None,
     warehouse: int | None = None,
     q: str = "",
-    sort: Literal["", "commission", "net_sales", "profit", "docs", "date"] = "",
+    sort: Sort = "",
     page: Page = 1,
     size: Size = 50,
 ):
@@ -301,6 +325,9 @@ async def commission_report(
             d.src, o.no AS src_no, o.date AS src_date,
             CASE WHEN d.type = 'sale_return' AND d.src IS NOT NULL THEN {original_owner} ELSE {owner} END AS owner_account,
             CASE WHEN d.type = 'sale_return' AND d.src IS NOT NULL THEN o.date ELSE d.date END AS plan_date,
+            CASE WHEN d.type = 'sale' THEN scope.qty ELSE 0::numeric(40,6) END AS sale_qty,
+            CASE WHEN d.type = 'sale_return' THEN scope.qty ELSE 0::numeric(40,6) END AS return_qty,
+            CASE WHEN d.type = 'sale' THEN scope.qty ELSE -scope.qty END AS net_qty,
             CASE WHEN d.type = 'sale' THEN scope.total ELSE -scope.total END AS net_sales,
             CASE WHEN d.type = 'sale' THEN scope.cost ELSE -scope.cost END AS cost,
             CASE WHEN d.type = 'sale' THEN scope.total - scope.cost ELSE -(scope.total - scope.cost) END AS profit,
@@ -308,7 +335,7 @@ async def commission_report(
             CASE WHEN d.type = 'sale_return' THEN scope.total ELSE 0::numeric(40,2) END AS return_amount
         FROM doc d
         CROSS JOIN LATERAL (
-            SELECT sum(l.net) AS total, sum(l.cost) AS cost,
+            SELECT sum(l.base) AS qty, sum(l.net) AS total, sum(l.cost) AS cost,
                    CASE WHEN min(x.wh) = max(x.wh) THEN min(x.wh) END AS warehouse
             FROM doc_line l CROSS JOIN LATERAL (SELECT {LINE_WAREHOUSE} AS wh) x
             WHERE {' AND '.join(line_where)}
@@ -372,6 +399,9 @@ async def commission_report(
             count(*) AS docs,
             count(*) FILTER (WHERE type = 'sale') AS sale_docs,
             count(*) FILTER (WHERE type = 'sale_return') AS return_docs,
+            coalesce(sum(sale_qty), 0) AS sale_qty,
+            coalesce(sum(return_qty), 0) AS return_qty,
+            coalesce(sum(net_qty), 0) AS net_qty,
             coalesce(sum(sale_amount), 0) AS sale_amount,
             coalesce(sum(return_amount), 0) AS return_amount,
             coalesce(sum(net_sales), 0) AS net_sales,
@@ -393,6 +423,9 @@ async def commission_report(
                 count(*) AS docs,
                 count(*) FILTER (WHERE type = 'sale') AS sale_docs,
                 count(*) FILTER (WHERE type = 'sale_return') AS return_docs,
+                coalesce(sum(sale_qty), 0) AS sale_qty,
+                coalesce(sum(return_qty), 0) AS return_qty,
+                coalesce(sum(net_qty), 0) AS net_qty,
                 coalesce(sum(sale_amount), 0) AS sale_amount,
                 coalesce(sum(return_amount), 0) AS return_amount,
                 coalesce(sum(net_sales), 0) AS net_sales,
@@ -414,6 +447,7 @@ async def commission_report(
         order = {
             "commission": comm_order,
             "net_sales": "net_sales DESC, account ASC NULLS LAST",
+            "net_qty": "net_qty DESC, net_sales DESC, account ASC NULLS LAST",
             "profit": "profit DESC, net_sales DESC, account ASC NULLS LAST",
             "docs": "docs DESC, net_sales DESC, account ASC NULLS LAST",
             "date": "net_sales DESC, account ASC NULLS LAST",
@@ -435,6 +469,7 @@ async def commission_report(
         "date": "date DESC, id DESC",
         "docs": "date DESC, id DESC",
         "net_sales": "net_sales DESC, date DESC, id DESC",
+        "net_qty": "net_qty DESC, date DESC, id DESC",
         "profit": "profit DESC, date DESC, id DESC",
         "commission": comm_order,
     }[pick_sort]
@@ -446,6 +481,7 @@ async def commission_report(
             maker, maker_name, salesman, salesman_name,
             src, src_no, src_date, plan_date,
             plan_id, plan_version, plan_scope, plan_basis, plan_rate, plan_effective_from,
+            sale_qty, return_qty, net_qty,
             net_sales, cost, profit, commission
         FROM matched
         ORDER BY {order}
@@ -454,3 +490,162 @@ async def commission_report(
     )
     out = [_sanitize_doc(w, dict(r) | {"type_name": DOCS[r["type"]].name}) for r in rows]
     return {"rows": out, "count": totals["docs"], "page": page, "size": size, "by": by, "view": view, "rounding": ROUNDING, **totals}
+
+
+@route(
+    router,
+    "GET",
+    "/export/commission",
+    "report.view",
+    response_class=Response,
+    responses={200: {"description": "员工提成 Excel 工作簿", "content": {XLSX: {"schema": {"type": "string", "format": "binary"}}}}},
+)
+async def export_commission(
+    w: Work,
+    since: dt.date,
+    until: dt.date,
+    by: Literal["salesman", "maker"] = "salesman",
+    view: Literal["summary", "detail"] = "summary",
+    account: int | None = None,
+    warehouse: int | None = None,
+    q: str = "",
+    sort: Sort = "",
+):
+    w.need("report.view", "sale.view")
+    if since > until:
+        raise Stop(422, "开始日期不能晚于结束日期")
+    if sort == "profit":
+        w.need_cost()
+
+    from . import sheets
+
+    first: dict | None = None
+
+    async def read(page: int) -> dict:
+        nonlocal first
+        r = await commission_report(
+            w,
+            since=since,
+            until=until,
+            by=by,
+            view=view,
+            account=account,
+            warehouse=warehouse,
+            q=q,
+            sort=sort,
+            page=page,
+            size=EXPORT_PAGE_SIZE,
+        )
+        if first is None:
+            first = r
+        return r
+
+    rows = await sheets.everything(read, EXPORT_LIMIT)
+    assert first is not None
+    by_label = "按制单人" if by == "maker" else "按销售业务员"
+    view_label = "明细" if view == "detail" else "汇总"
+    title = f"员工提成{view_label}"
+    company_title = w.settings.get("print_title") or w.me["tenant_name"]
+
+    notes = [title, company_title, f"{since} 至 {until}", by_label]
+    if warehouse is not None and (w.warehouses is None or warehouse in w.warehouses):
+        wh_name = await w.db.fetchval("SELECT name FROM warehouse WHERE id = $1", warehouse)
+        if wh_name:
+            notes.append(f"仓库：{wh_name}")
+    if account is not None and (not w.own or account == w.account):
+        staff_name = await w.db.fetchval(f"SELECT name FROM {SALES_STAFF} WHERE account = $1", account)
+        if staff_name:
+            notes.append(f"员工：{staff_name}")
+    if q.strip():
+        notes.append(f"搜索：{q.strip()}")
+    notes.append("数量按基本单位统计，退货按原单归属与原方案冲回")
+    note = "　".join(notes)
+
+    if view == "summary":
+        person_col = "制单人" if by == "maker" else "销售业务员"
+        head = (
+            [person_col, "单据数", "销售单", "退货单", "销售量", "退货量", "净销量", "销售额", "退货额", "净销售额"]
+            + (["销售成本", "毛利"] if w.cost else [])
+            + ["应计提成", "未设方案单数"]
+        )
+        body = [
+            [
+                x["name"],
+                x["docs"],
+                x["sale_docs"],
+                x["return_docs"],
+                _num(x["sale_qty"]),
+                _num(x["return_qty"]),
+                _num(x["net_qty"]),
+                _num(x["sale_amount"]),
+                _num(x["return_amount"]),
+                _num(x["net_sales"]),
+                *([_num(x["cost"]), _num(x["profit"])] if w.cost else []),
+                _commission_cell(x),
+                x["unconfigured_docs"],
+            ]
+            for x in rows
+        ]
+        body.append([
+            "合计",
+            first["docs"],
+            first["sale_docs"],
+            first["return_docs"],
+            _num(first["sale_qty"]),
+            _num(first["return_qty"]),
+            _num(first["net_qty"]),
+            _num(first["sale_amount"]),
+            _num(first["return_amount"]),
+            _num(first["net_sales"]),
+            *([_num(first["cost"]), _num(first["profit"])] if w.cost else []),
+            _commission_cell(first),
+            first["unconfigured_docs"],
+        ])
+        return await sheets.sheet(title, head, body, note)
+
+    owner_col = "原制单人" if by == "maker" else "业绩业务员"
+    head = (
+        ["单号", "类型", "日期", "原单号", "原单日期", "客户", "仓库", owner_col, "适用方案", "方案日期", "销售量", "退货量", "净销量", "净销售额"]
+        + (["销售成本", "毛利"] if w.cost else [])
+        + ["应计提成"]
+    )
+    body = [
+        [
+            x["no"],
+            x["type_name"],
+            _iso(x["date"]),
+            x["src_no"] or "",
+            _iso(x["src_date"]),
+            x["party_name"] or "",
+            x["warehouse_name"] or "",
+            x["account_name"],
+            _plan_text(x),
+            _iso(x["plan_date"]),
+            _num(x["sale_qty"]),
+            _num(x["return_qty"]),
+            _num(x["net_qty"]),
+            _num(x["net_sales"]),
+            *([_num(x["cost"]), _num(x["profit"])] if w.cost else []),
+            _commission_cell(x),
+        ]
+        for x in rows
+    ]
+    body.append([
+        "合计",
+        f"共 {first['docs']} 单（销 {first['sale_docs']} / 退 {first['return_docs']}）",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        f"未设方案 {first['unconfigured_docs']} 单" if first["unconfigured_docs"] else "",
+        "",
+        _num(first["sale_qty"]),
+        _num(first["return_qty"]),
+        _num(first["net_qty"]),
+        _num(first["net_sales"]),
+        *([_num(first["cost"]), _num(first["profit"])] if w.cost else []),
+        _commission_cell(first),
+    ])
+    return await sheets.sheet(title, head, body, note)

@@ -1,10 +1,10 @@
-import { Ban, Plus } from 'lucide-react'
+import { Ban, Download, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
-import { newKey, post, useGet, type Row } from '../api'
-import { big, day, money, time } from '../format'
+import { download, newKey, post, useGet, type Row } from '../api'
+import { big, day, money, qty, time } from '../format'
 import { useMe } from '../session'
-import { Badge, Empty, Field, FormSheet, List, Num, Page, Pick, Range, Search, Text, toast, useFilters, useNarrow, useSame, type Column } from '../ui'
+import { Badge, Empty, Field, FormSheet, List, Num, Page, Pick, Range, Search, Text, toast, useFilters, useNarrow, useSame, useSubmit, type Column } from '../ui'
 import './reports.css'
 
 const BASIS: Record<string, string> = { sales: '净销售额', profit: '毛利' }
@@ -52,7 +52,9 @@ export default function Commission() {
   const tab = f.tab === 'detail' || f.tab === 'plans' ? f.tab : 'summary'
   const since = f.since || '2000-01-01'
   const until = f.until || today
-  const reportAsk = {
+  const validSorts = cost ? ['commission', 'net_sales', 'net_qty', 'profit', 'docs'] : ['commission', 'net_sales', 'net_qty', 'docs']
+  const summarySort = validSorts.includes(f.sort) ? f.sort : 'commission'
+  const reportBase = {
     since,
     until,
     by: f.by === 'maker' ? 'maker' : 'salesman',
@@ -60,7 +62,10 @@ export default function Commission() {
     warehouse: f.warehouse,
     account: f.account,
     q: f.q,
-    sort: tab === 'detail' ? '' : (f.sort === 'profit' && !cost ? 'commission' : f.sort),
+    sort: tab === 'detail' ? '' : summarySort,
+  }
+  const reportAsk = {
+    ...reportBase,
     page,
     size: 50,
   }
@@ -76,11 +81,13 @@ export default function Commission() {
   const plans = useGet(tab === 'plans' ? '/commission/plans' : null, planAsk, { keep: false })
   const homes = useGet('/warehouses')
   const people = useGet(!own || canEdit ? '/members' : null)
+  const [exportReport, exporting] = useSubmit(() => download('/export/commission', reportBase))
 
   const memberRows: Row[] = people.data?.rows ?? []
   const warehouseRows: Row[] = homes.data?.rows ?? []
   const d = report.data
   const activeErr = tab === 'plans' ? plans.error : report.error
+  const exportDisabled = exporting || report.isFetching || !d || !!report.error
 
   if (activeErr && activeErr.status === 403 && !canEdit) {
     return <Page title="员工提成"><Empty text={activeErr.message} /></Page>
@@ -89,6 +96,9 @@ export default function Commission() {
   const summaryCols: Column[] = [
     { title: f.by === 'maker' ? '制单人' : '销售业务员', show: (r) => <span className="row"><b>{r.name}</b>{r.active === false && <Badge>已停用</Badge>}</span> },
     { title: '单据数', num: true, show: (r) => <>{r.docs}<span className="sub">销 {r.sale_docs} / 退 {r.return_docs}</span></> },
+    { title: '销售量', num: true, show: (r) => qty(r.sale_qty) },
+    { title: '退货量', num: true, show: (r) => (big(r.return_qty).gt(0) ? qty(r.return_qty) : <span className="mute">0</span>) },
+    { title: '净销量', num: true, show: (r) => <span className={`strong ${big(r.net_qty).lt(0) ? 'bad-text' : ''}`}>{qty(r.net_qty)}</span> },
     { title: '净销售额', num: true, show: (r) => <><span className={`strong ${big(r.net_sales).lt(0) ? 'bad-text' : ''}`}>{money(r.net_sales)}</span>{big(r.return_amount).gt(0) && <span className="sub">含退 -{money(r.return_amount)}</span>}</> },
     { title: '成本', num: true, hide: !cost, show: (r) => money(r.cost) },
     { title: '毛利', num: true, hide: !cost, show: (r) => <span className={big(r.profit).lt(0) ? 'bad-text' : ''}>{money(r.profit)}</span> },
@@ -107,6 +117,14 @@ export default function Commission() {
     { title: '仓库', show: (r) => r.warehouse_name || '-' },
     { title: f.by === 'maker' ? '原制单人' : '业绩业务员', show: (r) => r.account_name },
     { title: '适用方案', show: (r) => planLabel(r) },
+    {
+      title: '净销量',
+      num: true,
+      show: (r) => <>
+        <span className={big(r.net_qty).lt(0) ? 'bad-text' : ''}>{qty(r.net_qty)}</span>
+        <span className="sub">销 {qty(r.sale_qty)} / 退 {qty(r.return_qty)}</span>
+      </>,
+    },
     { title: '净销售额', num: true, show: (r) => <span className={big(r.net_sales).lt(0) ? 'bad-text' : ''}>{money(r.net_sales)}</span> },
     { title: '成本', num: true, hide: !cost, show: (r) => money(r.cost) },
     { title: '毛利', num: true, hide: !cost, show: (r) => <span className={big(r.profit).lt(0) ? 'bad-text' : ''}>{money(r.profit)}</span> },
@@ -131,15 +149,28 @@ export default function Commission() {
   const sorts: [string, string][] = [
     ['commission', '按提成排'],
     ['net_sales', '按净销售额排'],
+    ['net_qty', '按净销量排'],
     ...(cost ? [['profit', '按毛利排'] as [string, string]] : []),
     ['docs', '按单数排'],
   ]
+  const showExport = tab !== 'plans'
+  const pageActions = (showExport || canEdit) ? (
+    <>
+      {showExport && (
+        <button className="btn" aria-label="导出" disabled={exportDisabled} onClick={() => exportReport()}>
+          <Download size={16} />{!small && (exporting ? '导出中…' : '导出')}
+        </button>
+      )}
+      {canEdit && (
+        <button className="btn main" onClick={() => setCreating(true)}>
+          <Plus size={16} />{small ? '新方案' : '新增提成方案'}
+        </button>
+      )}
+    </>
+  ) : undefined
 
   return (
-    <Page
-      title="员工提成"
-      actions={canEdit && <button className="btn main" onClick={() => setCreating(true)}><Plus size={16} />{small ? '新方案' : '新增提成方案'}</button>}
-    >
+    <Page title="员工提成" actions={pageActions}>
       <div className="chips" style={{ marginBottom: 12 }}>
         {TABS.map(([v, label]) => (
           <button key={v} className={`chip ${tab === v ? 'on' : ''}`} onClick={() => set({ tab: v })}>
@@ -170,6 +201,11 @@ export default function Commission() {
                 {big(d.return_amount).gt(0) && <small>已减退货 {money(d.return_amount)}</small>}
               </div>
               <div className="stat">
+                <span>净销量（基本单位）</span>
+                <b className={big(d.net_qty).lt(0) ? 'bad-text' : ''}>{qty(d.net_qty)}</b>
+                <small>销 {qty(d.sale_qty)} / 退 {qty(d.return_qty)}</small>
+              </div>
+              <div className="stat">
                 <span>有效单据</span>
                 <b>{d.docs}</b>
                 <small>销售 {d.sale_docs} / 退货 {d.return_docs}</small>
@@ -193,7 +229,7 @@ export default function Commission() {
               <div className="filters">
                 <div className="chips">
                   {sorts.map(([v, t]) => (
-                    <button key={v} className={`chip ${f.sort === v ? 'on' : ''}`} onClick={() => set({ sort: v })}>{t}</button>
+                    <button key={v} className={`chip ${summarySort === v ? 'on' : ''}`} onClick={() => set({ sort: v })}>{t}</button>
                   ))}
                 </div>
               </div>
@@ -208,7 +244,8 @@ export default function Commission() {
                 empty="这段时间没有已审核的销售或退货单"
                 card={(r) => <>
                   <div className="line"><b className="ell">{r.name}</b><span className="amount"><CommissionCell r={r} /></span></div>
-                  <div className="line soft"><small>净销 {money(r.net_sales)} · {r.docs} 单（销 {r.sale_docs} / 退 {r.return_docs}）</small>{cost && <small>毛利 {money(r.profit)}</small>}</div>
+                  <div className="line soft"><small>净销 {money(r.net_sales)} · 净量 {qty(r.net_qty)}（销 {qty(r.sale_qty)} / 退 {qty(r.return_qty)}）</small></div>
+                  <div className="line soft"><small>{r.docs} 单（销 {r.sale_docs} / 退 {r.return_docs}）</small>{cost && <small>毛利 {money(r.profit)}</small>}</div>
                   {r.unconfigured_docs > 0 && <div className="line mute"><small>{r.unconfigured_docs} 单未设方案</small></div>}
                 </>}
               />
@@ -230,7 +267,7 @@ export default function Commission() {
                     <small>净销 {money(r.net_sales)}{cost ? ` · 毛利 ${money(r.profit)}` : ''}</small>
                   </div>
                   <div className="line mute">
-                    <small>{day(r.date)}{r.src_no ? ` · 原单 ${r.src_no}` : ''}</small>
+                    <small>{day(r.date)}{r.src_no ? ` · 原单 ${r.src_no}` : ''} · 净量 {qty(r.net_qty)}（销 {qty(r.sale_qty)} / 退 {qty(r.return_qty)}）</small>
                     <small>{r.plan_id ? `${r.plan_scope === 'member' ? '个人' : '默认'} v${r.plan_version} ${BASIS[r.plan_basis]} ${r.plan_rate}%` : '未设方案'}</small>
                   </div>
                 </>}
@@ -238,7 +275,7 @@ export default function Commission() {
             )}
           </div>
           <p className="mute" style={{ marginTop: 12 }}>
-            只统计已审核单据，每单提成四舍五入到分。退货按原单归属人和方案冲回。未设方案的单据按 0 计算。此表仅供核对。
+            只统计已审核单据，数量按商品基本单位汇总，每单提成四舍五入到分。退货按原单归属人和方案冲回。未设方案的单据按 0 计算。此表仅供核对。
           </p>
         </>
       ) : (
