@@ -1,0 +1,27 @@
+"""全部配置都从环境变量读，默认值只适合在自己电脑上试。"""
+import json
+import os
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def flag(name: str, default: bool) -> bool:
+    return os.environ.get(name, str(default)).lower() in ("1", "true", "yes", "on")
+
+
+# 平台库一个，业务库可以有好几个。程序账号 erp_app 没有改表的权限
+DB_URLS: dict[str, str] = json.loads(os.environ.get("DB_URLS", "{}"))
+DB_OWNER_URLS: dict[str, str] = json.loads(os.environ.get("DB_OWNER_URLS", "{}"))      # 只有建表升级时才用
+POOL_MAX = int(os.environ.get("DB_POOL_MAX", "10"))
+TIMEZONE = os.environ.get("ERP_TIMEZONE", "Asia/Shanghai")      # “今天”按哪里的时间算，和服务器自己的设置无关
+# 对外用 HTTPS 时必须打开，登录凭证就只会走加密连接
+HTTPS = flag("ERP_HTTPS", False)
+# 允许别人自己注册企业。正式卖的时候关掉，由厂商后台开通
+OPEN_SIGNUP = flag("ERP_OPEN_SIGNUP", False)
+TRIAL_DAYS = int(os.environ.get("ERP_TRIAL_DAYS", "30"))
+TRIAL_SEATS = int(os.environ.get("ERP_TRIAL_SEATS", "5"))
+API_DOCS = flag("ERP_API_DOCS", False)      # 打开后可以在 /api/docs-ui 看接口说明
+SESSION_DAYS = int(os.environ.get("ERP_SESSION_DAYS", "30"))
+FILES_DIR = Path(os.environ.get("ERP_FILES_DIR", ROOT / ".lab/files"))
+WEB_DIR = Path(os.environ.get("ERP_WEB_DIR", ROOT / "apps/web/dist"))
