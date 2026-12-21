@@ -113,6 +113,7 @@ NAMES = {
     "POST /api/commission/plans": "保存新的提成方案版本",
     "POST /api/commission/plans/{ref}/disable": "停用指定的提成方案版本",
     "GET /api/reports/commission": "按员工或业务员核对提成及来源明细",
+    "GET /api/export/commission": "导出提成汇总和来源明细",
     "GET /api/invoices/summary": "按客户或供应商核对已开和未开发票金额",
     "GET /api/invoices/docs": "按往来单位查看可登记发票的已审核货单",
     "GET /api/invoices": "查询销售或进货发票登记记录",
