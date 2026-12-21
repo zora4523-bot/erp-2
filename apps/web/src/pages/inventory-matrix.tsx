@@ -6,7 +6,7 @@ import type { ApiError, Row } from '../api'
 import { big, money, qty } from '../format'
 import { KINDS } from '../kinds'
 import { Empty, Loading, Pager, useNarrow } from '../ui'
-import { InventoryThumb } from './inventory-thumb'
+import { ProductThumb } from '../features/ProductThumb'
 import './inventory-matrix.css'
 
 export type MatrixSource = {
@@ -171,7 +171,7 @@ export function InventoryMatrix({ data, showCost, showAll, hasDocFilter = false,
                   onClick={() => toggleOne(r.id)}
                 >
                   <div className="with-thumb" style={{ alignItems: 'flex-start' }}>
-                    <InventoryThumb id={r.image} />
+                    <ProductThumb id={r.image} />
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div className="line">
                         <span className="im-card-title">
@@ -318,7 +318,7 @@ export function InventoryMatrix({ data, showCost, showAll, hasDocFilter = false,
                           >
                             {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
                           </button>
-                          <InventoryThumb id={r.image} />
+                          <ProductThumb id={r.image} />
                           <div className="im-prod-main">
                             <div className="strong">{r.name}</div>
                             <span className="sub">

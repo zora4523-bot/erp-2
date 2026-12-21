@@ -7,7 +7,7 @@ import { KINDS } from '../kinds'
 import { useMe } from '../session'
 import { Combo, Empty, List, Page, Pick, Range, Search, useFilters, useNarrow, useSubmit, type Column } from '../ui'
 import { InventoryMatrix } from './inventory-matrix'
-import { InventoryThumb } from './inventory-thumb'
+import { ProductThumb } from '../features/ProductThumb'
 import './inventory-matrix.css'
 import './reports.css'
 
@@ -122,7 +122,7 @@ export default function InventoryFlow() {
       title: '商品',
       show: (r) => (
         <div className="with-thumb">
-          <InventoryThumb id={r.image} />
+          <ProductThumb id={r.image} />
           <div style={{ minWidth: 0 }}>
             {r.name}
             <span className="sub">{[r.spec, r.code, r.category_name, r.brand, r.unit].filter(Boolean).join(' · ')}</span>
@@ -373,7 +373,7 @@ export default function InventoryFlow() {
                       </>
                     ) : (
                       <div className="with-thumb" style={{ alignItems: 'flex-start' }}>
-                        <InventoryThumb id={r.image} />
+                        <ProductThumb id={r.image} />
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div className="line">
                             <b className="ell">{r.name}{r.spec ? ` ${r.spec}` : ''}</b>

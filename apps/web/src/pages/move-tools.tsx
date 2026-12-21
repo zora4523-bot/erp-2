@@ -1,8 +1,9 @@
-import { Filter, Package } from 'lucide-react'
-import { useEffect, useState } from 'react'
-import { useFile, useGet, type Row } from '../api'
+import { Filter } from 'lucide-react'
+import { useState } from 'react'
+import { useGet, type Row } from '../api'
+import { ProductThumb } from '../features/ProductThumb'
 import { big, money, price, qty, time } from '../format'
-import { Combo, Pick, Range, Search, type Column } from '../ui'
+import { Combo, Pick, Range, Search, useNarrow, type Column } from '../ui'
 import './reports.css'
 
 export type MoveFilters = {
@@ -51,21 +52,6 @@ const PARTY_KINDS: [string, string][] = [['customer', '客户'], ['supplier', '�
 
 export const hasVal = (v: unknown) => v !== undefined && v !== null && v !== ''
 
-export function MoveThumb({ id, alt = '' }: { id: number | null | undefined; alt?: string }) {
-  const imageId = typeof id === 'number' && id > 0 ? id : null
-  const src = useFile(imageId)
-  const [broken, setBroken] = useState(false)
-  useEffect(() => setBroken(false), [src])
-  if (imageId !== null && src && !broken) {
-    return <img className="thumb" src={src} alt={alt} loading="lazy" onError={() => setBroken(true)} />
-  }
-  return (
-    <span className="thumb" aria-hidden="true">
-      <Package size={18} />
-    </span>
-  )
-}
-
 export function moveQueryParams(f: MoveFilters) {
   return {
     product: f.product,
@@ -102,7 +88,9 @@ export function MoveFilterBar({
   can: (perm: string) => boolean
 }) {
   const extraCount = Number(!!f.category) + Number(!!f.account) + Number(!!f.party) + Number(!!f.brand)
-  const [more, setMore] = useState(extraCount > 0)
+  const small = useNarrow()
+  const [expanded, setMore] = useState<boolean | null>(null)
+  const more = expanded ?? (!small && extraCount > 0)
   const groups = useGet(more ? '/categories' : null)
   const people = useGet(more ? '/members' : null)
 
@@ -157,9 +145,13 @@ export function MoveFilterBar({
       />
       <Search value={f.product_q} onChange={(product_q) => set({ product_q })} placeholder="搜商品、编号、条码、品牌、拼音" />
       <Search value={f.q} onChange={(q) => set({ q })} placeholder="搜单号、备注、往来单位、品牌" />
-      <Search value={f.product_note} onChange={(product_note) => set({ product_note })} placeholder="搜商品档案备注（当前资料）" />
-      <Search value={f.doc_note} onChange={(doc_note) => set({ doc_note })} placeholder="搜单据备注" />
-      <button type="button" className={`btn tiny ${more || extraCount > 0 ? 'on' : ''}`} onClick={() => setMore(!more)}>
+      {(!small || more || f.product_note) && (
+        <Search value={f.product_note} onChange={(product_note) => set({ product_note })} placeholder="搜商品档案备注（当前资料）" />
+      )}
+      {(!small || more || f.doc_note) && (
+        <Search value={f.doc_note} onChange={(doc_note) => set({ doc_note })} placeholder="搜单据备注" />
+      )}
+      <button type="button" aria-expanded={more} className={`btn tiny ${more || extraCount > 0 ? 'on' : ''}`} onClick={() => setMore(!more)}>
         <Filter size={14} />
         {more ? '收起' : extraCount > 0 ? `更多 (${extraCount})` : '更多'}
       </button>
@@ -242,7 +234,7 @@ export function moveColumns(showCost: boolean, afterCostNote?: string): Column[]
       title: '商品',
       show: (r) => (
         <div className="with-thumb">
-          <MoveThumb id={r.image} alt={r.product_name ?? ''} />
+          <ProductThumb id={r.image} alt={r.product_name ?? ''} />
           <div>
             {r.product_name}
             <span className="sub">{[r.spec, r.brand, r.category_name, r.code].filter(Boolean).join(' · ')}</span>
@@ -266,7 +258,7 @@ export function MoveCard({ r, showCost }: { r: Row; showCost: boolean }) {
   const showRowCost = showCost && hasVal(r.cost)
   return (
     <div className="with-thumb" style={{ alignItems: 'flex-start' }}>
-      <MoveThumb id={r.image} alt={r.product_name ?? ''} />
+      <ProductThumb id={r.image} alt={r.product_name ?? ''} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div className="line">
           <b className="ell">{r.product_name}{r.spec ? ` ${r.spec}` : ''}</b>

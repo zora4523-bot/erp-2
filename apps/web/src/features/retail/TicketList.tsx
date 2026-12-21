@@ -1,6 +1,7 @@
-import { Package, RotateCcw } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
-import { download, useFile, useGet, type Row } from '../../api'
+import { RotateCcw } from 'lucide-react'
+import { useCallback, useState } from 'react'
+import { download, useGet, type Row } from '../../api'
+import { ProductThumb } from '../ProductThumb'
 import { big, day, money, price, qty } from '../../format'
 import { STATUS } from '../../kinds'
 import { useMe } from '../../session'
@@ -14,28 +15,6 @@ type Props = {
   kind: 'sale' | 'sale_return'
   onReturn?: (docId: number) => void
   pickMode?: boolean
-}
-
-function TicketThumbImage({ id, alt }: { id: number; alt: string }) {
-  const src = useFile(id)
-  const [broken, setBroken] = useState(false)
-
-  useEffect(() => {
-    setBroken(false)
-  }, [src])
-
-  if (src && !broken) {
-    return <img className="thumb" src={src} alt={alt} loading="lazy" onError={() => setBroken(true)} />
-  }
-  return <span className="thumb" aria-hidden="true"><Package size={18} /></span>
-}
-
-function TicketThumb({ id, alt = '' }: { id: unknown; alt?: string }) {
-  const validId = typeof id === 'number' && Number.isInteger(id) && id > 0 ? id : null
-  if (validId === null) {
-    return <span className="thumb" aria-hidden="true"><Package size={18} /></span>
-  }
-  return <TicketThumbImage id={validId} alt={alt} />
 }
 
 export function TicketList({ kind, onReturn, pickMode }: Props) {
@@ -176,7 +155,7 @@ export function TicketList({ kind, onReturn, pickMode }: Props) {
         ].filter(Boolean)
         return (
           <div className="with-thumb" style={{ alignItems: 'flex-start' }}>
-            <TicketThumb id={r.image} alt={String(r.name ?? '')} />
+            <ProductThumb id={r.image} alt={String(r.name ?? '')} />
             <div style={{ minWidth: 0 }}>
               <div>{r.name}{r.gift && <> <Badge tone="main">赠</Badge></>}</div>
               {(r.spec || r.code || r.category_name || r.brand) && (
@@ -294,7 +273,7 @@ export function TicketList({ kind, onReturn, pickMode }: Props) {
         empty={hasFilter ? '没有符合条件的零售记录' : isSale ? '还没有零售小票' : '还没有零售退货记录'}
         card={(r) => showDetail ? (
           <div className="with-thumb" style={{ alignItems: 'flex-start' }}>
-            <TicketThumb id={r.image} alt={String(r.name ?? '')} />
+            <ProductThumb id={r.image} alt={String(r.name ?? '')} />
             <div style={{ flex: 1, minWidth: 0 }}>
               <div className="line">
                 <b className="ell">{r.name}{r.gift && <> <Badge tone="main">赠</Badge></>}</b>

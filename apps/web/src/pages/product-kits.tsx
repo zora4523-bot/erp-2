@@ -2,6 +2,7 @@ import { Eye, ImagePlus, Layers, Plus, ScanBarcode, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { api, ApiError, newKey, post, put, query, refresh, useFile, useGet, type Row } from '../api'
+import { ProductThumb } from '../features/ProductThumb'
 import { big, money, plain, price, qty } from '../format'
 import { useMe } from '../session'
 import { ask, Badge, Combo, Empty, Field, FormSheet, List, Loading, Num, Page, Pick, Search, Sheet, Text, toast, useFilters, useNarrow, useSame, useSubmit } from '../ui'
@@ -23,20 +24,6 @@ const statusBadge = (r: Row) =>
   !r.active ? <Badge>已停用</Badge> : !r.usable ? <Badge tone="warn">含停用商品</Badge> : <Badge tone="ok">在用</Badge>
 
 const useKitImageUrl = (id: number | null | undefined) => useFile(id ?? null)
-
-function KitThumb({ id, alt = '' }: { id: number | null | undefined; alt?: string }) {
-  const src = useKitImageUrl(id)
-  const [broken, setBroken] = useState(false)
-  useEffect(() => setBroken(false), [src])
-  if (src && !broken) {
-    return <img className="thumb" src={src} alt={alt} loading="lazy" onError={() => setBroken(true)} />
-  }
-  return (
-    <span className="thumb">
-      <Layers size={18} />
-    </span>
-  )
-}
 
 function ImagePreview({ id, title, onClose }: { id: number; title: string; onClose: () => void }) {
   const src = useKitImageUrl(id)
@@ -336,7 +323,7 @@ export function ProductKits() {
                 title: '套餐',
                 show: (r) => (
                   <div className="with-thumb">
-                    <KitThumb id={r.image} alt={r.name} />
+                    <ProductThumb fallback="kit" id={r.image} alt={r.name} />
                     <div>
                       <span className="strong">{r.name}</span>
                       <span className="sub">{[r.code, r.barcode].filter(Boolean).join(' · ')}</span>
@@ -401,7 +388,7 @@ export function ProductKits() {
             ]}
             card={(r) => (
               <div className="with-thumb">
-                <KitThumb id={r.image} alt={r.name} />
+                <ProductThumb fallback="kit" id={r.image} alt={r.name} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div className="line">
                     <b className="ell">{r.name}</b>

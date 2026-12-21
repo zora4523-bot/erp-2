@@ -1,7 +1,8 @@
 import { Download, Filter, Search as SearchIcon, X } from 'lucide-react'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Link } from 'react-router'
-import { client, download, useFile, useGet, type Row } from '../api'
+import { client, download, useGet, type Row } from '../api'
+import { ProductThumb } from '../features/ProductThumb'
 import { big, money, qty } from '../format'
 import { useMe } from '../session'
 import { Badge, Combo, Empty, List, Page, Pick, Range, useFilters, useNarrow, useSubmit, type Column } from '../ui'
@@ -141,25 +142,6 @@ function noteTextOf(value: unknown): string {
   return typeof value === 'string' && value.trim() ? value : ''
 }
 
-function OrderThumb({ id, scope }: { id: number; scope: string }) {
-  const src = useFile(id)
-  const [broken, setBroken] = useState(false)
-  useEffect(() => {
-    setBroken(false)
-  }, [scope, id, src])
-  if (!src || broken) return null
-  return (
-    <img
-      key={`${scope}:${id}`}
-      className="thumb"
-      src={src}
-      alt=""
-      loading="lazy"
-      onError={() => setBroken(true)}
-    />
-  )
-}
-
 function ProductCell({ r, meta, scope }: { r: Row; meta: string; scope: string }) {
   const imageId = imageIdOf(r.image)
   const note = noteTextOf(r.product_note)
@@ -177,7 +159,7 @@ function ProductCell({ r, meta, scope }: { r: Row; meta: string; scope: string }
   if (imageId === null) return body
   return (
     <div className="with-thumb">
-      <OrderThumb key={`${scope}:${imageId}`} id={imageId} scope={scope} />
+      <ProductThumb key={`${scope}:${imageId}`} id={imageId} fallback="none" />
       {body}
     </div>
   )
@@ -410,7 +392,7 @@ export default function OrderReport() {
       )
       return imageId !== null ? (
         <div className="with-thumb" style={{ alignItems: 'flex-start' }}>
-          <OrderThumb key={`${companyScope}:${imageId}`} id={imageId} scope={companyScope} />
+          <ProductThumb key={`${companyScope}:${imageId}`} id={imageId} fallback="none" />
           {body}
         </div>
       ) : body
@@ -457,7 +439,7 @@ export default function OrderReport() {
     )
     return imageId !== null ? (
       <div className="with-thumb" style={{ alignItems: 'flex-start' }}>
-        <OrderThumb key={`${companyScope}:${imageId}`} id={imageId} scope={companyScope} />
+        <ProductThumb key={`${companyScope}:${imageId}`} id={imageId} fallback="none" />
         {body}
       </div>
     ) : body
