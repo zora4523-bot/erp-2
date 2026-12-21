@@ -84,8 +84,13 @@ def blind(w: Work, type: str) -> bool:
     return not w.cost and secret(type)
 
 
+# 查询和单据详情共用经手范围。报表不能因为单据新增了人员字段而自动扩大可见范围。
+HANDLER_FIELDS = ("maker", "salesman")
+DOC_HANDLERS = ", ".join(f"d.{field}" for field in HANDLER_FIELDS)
+
+
 def mine(w: Work, d) -> bool:
-    return not w.own or w.account in (d["maker"], d["salesman"])
+    return not w.own or any(w.account == d.get(field) for field in HANDLER_FIELDS)
 
 
 # ---------- 价格 ----------
@@ -560,7 +565,7 @@ async def listing(w: Work, type: str, q: str = "", status: str = "", party: int 
     if progress == "open":
         where.append("d.status = 'done' AND NOT d.closed AND EXISTS (SELECT 1 FROM doc_line l WHERE l.doc = d.id AND l.done < l.base)")
     if w.own:
-        where.append(f"{a(w.account)} IN (d.maker, d.salesman)")
+        where.append(f"{a(w.account)} IN ({DOC_HANDLERS})")
     if w.warehouses is not None:
         where.append(f"(d.warehouse IS NULL OR {a(w.warehouses)} && ARRAY[d.warehouse, d.to_warehouse])")
     if "debt" in kinds and not w.cost:

@@ -7,6 +7,7 @@ from fastapi import APIRouter
 from .auth import route
 from .catalog import Page, Size, words
 from .db import Args, Work
+from .docs import DOC_HANDLERS
 from .report_scope import LINE_WAREHOUSE
 from .rules import Stop
 
@@ -57,7 +58,7 @@ async def orders(
         where.append("NOT d.closed AND l.done < l.base")
     where += words(a, q, "p.name", "p.code", "p.spec", "p.barcode", "p.pinyin", "l.name", "t.name", "t.pinyin", "d.no", "d.note")
     if w.own:
-        where.append(f"{a(w.account)} IN (d.maker, d.salesman)")
+        where.append(f"{a(w.account)} IN ({DOC_HANDLERS})")
     if order_warehouses is not None:
         where.append(f"{LINE_WAREHOUSE} = ANY({a(order_warehouses)}::bigint[])")
 

@@ -65,7 +65,7 @@ async def record(w, result, party, kind, mark, points, line_points, native):
 @route(router, "POST", "/checkout")
 async def checkout(w: Work, body: docs.DocIn):
     w.need("sale.view", "sale.edit")
-    if body.type != "sale" or not body.party or body.src or body.fee or body.to_warehouse or body.salesman:
+    if body.type != "sale" or not body.party or body.src or body.fee or body.to_warehouse or body.salesman or getattr(body, "prepared_by", None):
         raise Stop(422, "零售收银请选择客户和仓库，不支持转单、额外费用或代开")
     if any(g.price_type != "retail" for g in body.kits):
         raise Stop(422, "零售收银请使用套餐零售价")

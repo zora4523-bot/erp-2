@@ -30,7 +30,7 @@ type: docs
 | `erp/product_kits.py` | 套餐组成、条码、定价与拆分开单 |
 | `erp/retail.py` | 零售小票和商品明细查询 |
 | `erp/kit_sales.py` | 核对套餐版本、组成和价格，关联销售单上的整组商品 |
-| `erp/report_scope.py` | 按账套实际支持的仓库字段选择单据行或表头仓库 |
+| `erp/report_scope.py` | 按账套支持的字段确定明细仓库、制单职员和业务员，沿用货单的经手范围 |
 | `erp/exchange.py` | 会员用积分换商品、审核和作废 |
 | `erp/sheets.py` | Excel 模板、导入和导出 |
 | `erp/profit_export.py` | 经营利润导出 Excel，复用经营利润报表口径与权限 |

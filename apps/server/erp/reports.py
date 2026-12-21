@@ -8,7 +8,7 @@ from .auth import route
 from .inventory_flow import FLOW_FROM, FLOW_SOURCE, KIND_LABELS
 from .catalog import Page, Size, words
 from .db import Args, Work
-from .docs import mine
+from .docs import DOC_HANDLERS, mine
 from .rules import DOCS, ZERO, Stop
 
 router = APIRouter(prefix="/api")
@@ -68,7 +68,7 @@ async def moves(w: Work, product: int | None = None, warehouse: int | None = Non
         coalesce(-sum(m.qty) FILTER (WHERE (m.qty > 0) = m.undo), 0) AS went
         {FLOW_FROM} WHERE {cond}""", *a.values)
     rows = await w.db.fetch(f"""SELECT m.id, m.at, m.date, m.kind, {FLOW_SOURCE} AS source, m.undo, m.qty, m.cost, m.after, m.doc,
-        d.no, d.maker, d.salesman, p.name AS product_name, p.spec, p.unit, h.name AS warehouse_name, t.name AS party_name
+        d.no, {DOC_HANDLERS}, p.name AS product_name, p.spec, p.unit, h.name AS warehouse_name, t.name AS party_name
         {FLOW_FROM} JOIN warehouse h ON h.id = m.warehouse LEFT JOIN party t ON t.id = coalesce(d.party, rt.party)
         WHERE {cond} ORDER BY {'' if product is None else 'm.at DESC, '}m.id DESC LIMIT {a(size)} OFFSET {a((page - 1) * size)}""", *a.values)
     out = []
@@ -78,7 +78,7 @@ async def moves(w: Work, product: int | None = None, warehouse: int | None = Non
             x |= {"doc": None, "no": None, "party_name": None}
         if r["source"] == "exchange" and not w.can("sale.view"):
             x["party_name"] = None
-        x.pop("maker"), x.pop("salesman")
+        x.pop("maker"), x.pop("prepared_by", None), x.pop("salesman")
         if not w.cost:
             x.pop("cost")
         out.append(x)

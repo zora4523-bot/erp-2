@@ -16,8 +16,8 @@ from . import engine
 from .auth import route
 from .catalog import Page, Size, party_mine, words
 from .db import Args, Work
-from .docs import Key, Money, mine as mine_doc
-from .report_scope import LINE_WAREHOUSE
+from .docs import DOC_HANDLERS, Key, Money, mine as mine_doc
+from .report_scope import DOC_MAKER, LINE_WAREHOUSE
 from .rules import ZERO, Stop
 
 router = APIRouter(prefix="/api")
@@ -84,7 +84,8 @@ def _doc_scope(w: Work, a: Args, side: str, alias: str = "d") -> list[str]:
         conds.append(_whole_doc(a(w.warehouses), alias))
     if w.own:
         me = a(w.account)
-        conds.append(f"({alias}.maker = {me} OR {alias}.salesman = {me})")
+        handlers = DOC_HANDLERS.replace("d.", f"{alias}.")
+        conds.append(f"{me} IN ({handlers})")
         if side == "sales":
             conds.append(f"(p.salesman IS NULL OR p.salesman = {me})")
     return conds
@@ -141,7 +142,7 @@ def _doc_cte(w: Work, a: Args, side: str, *, q: str = "", party: int | None = No
             FROM doc d
             JOIN party p ON p.id = d.party
             LEFT JOIN warehouse wh ON wh.id = d.warehouse
-            LEFT JOIN member m ON m.account = d.maker
+            LEFT JOIN member m ON m.account = {DOC_MAKER}
             LEFT JOIN member s ON s.account = d.salesman
             WHERE {' AND '.join(where)}
         ),
@@ -449,7 +450,7 @@ async def register(w: Work, body: InvoiceIn):
 
     # 锁序 2：按 id 升序锁住全部涉及单据
     locked_docs = await w.db.fetch(
-        "SELECT id, type, no, status, party, warehouse, total, maker, salesman FROM doc WHERE id = ANY($1) ORDER BY id FOR NO KEY UPDATE",
+        f"SELECT id, type, no, status, party, warehouse, total, {DOC_HANDLERS} FROM doc d WHERE id = ANY($1) ORDER BY id FOR NO KEY UPDATE",
         sorted(doc_ids),
     )
     by_id = {r["id"]: r for r in locked_docs}
@@ -549,7 +550,7 @@ async def void_batch(w: Work, body: InvoiceVoidIn):
 
     linked: dict[int, list] = defaultdict(list)
     for r in await w.db.fetch(
-        "SELECT x.invoice, d.id, d.warehouse, d.maker, d.salesman FROM invoice_doc x JOIN doc d ON d.id = x.doc WHERE x.invoice = ANY($1) ORDER BY x.invoice, d.id",
+        f"SELECT x.invoice, d.id, d.warehouse, {DOC_HANDLERS} FROM invoice_doc x JOIN doc d ON d.id = x.doc WHERE x.invoice = ANY($1) ORDER BY x.invoice, d.id",
         ids,
     ):
         linked[r["invoice"]].append(r)
@@ -613,8 +614,8 @@ async def detail(w: Work, ref: int):
         raise Stop(403, "这个客户不归你管")
 
     items = await w.db.fetch(
-        """SELECT x.doc, x.amount, d.no AS doc_no, d.date AS doc_date, d.status AS doc_status,
-                  d.warehouse, wh.name AS warehouse_name, d.maker, d.salesman, d.total AS doc_total,
+        f"""SELECT x.doc, x.amount, d.no AS doc_no, d.date AS doc_date, d.status AS doc_status,
+                  d.warehouse, wh.name AS warehouse_name, {DOC_HANDLERS}, d.total AS doc_total,
                   coalesce((SELECT sum(r.total) FROM doc r WHERE r.src = d.id AND r.type = $2 AND r.status = 'done'), 0) AS returned,
                   coalesce((SELECT sum(y.amount) FROM invoice_doc y JOIN invoice iy ON iy.id = y.invoice WHERE y.doc = d.id AND iy.status = 'done'), 0) AS doc_invoiced
            FROM invoice_doc x

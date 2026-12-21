@@ -8,6 +8,7 @@ from fastapi import APIRouter
 from .auth import route
 from .catalog import Page, Size, words
 from .db import Args, Work
+from .docs import DOC_HANDLERS
 from .report_scope import LINE_WAREHOUSE
 from .rules import ZERO, Stop
 
@@ -101,7 +102,7 @@ async def compare(
         where.append(f"p.category = {a(category)}")
     where += words(a, q, "p.name", "p.code", "p.spec", "p.barcode", "p.pinyin", "p.brand")
     if w.own:
-        where.append(f"{a(w.account)} IN (d.maker, d.salesman)")
+        where.append(f"{a(w.account)} IN ({DOC_HANDLERS})")
     if w.warehouses is not None:
         where.append(f"{LINE_WAREHOUSE} = ANY({a(w.warehouses)}::bigint[])")
     cond = " AND ".join(where)

@@ -13,7 +13,8 @@ from . import engine
 from .auth import route
 from .catalog import Page, Size, words
 from .db import Args, Work, plain
-from .report_scope import LINE_WAREHOUSE
+from .docs import DOC_HANDLERS
+from .report_scope import DOC_MAKER, LINE_WAREHOUSE, SALES_STAFF
 from .rules import DOCS, Stop
 
 router = APIRouter(prefix="/api")
@@ -243,9 +244,6 @@ async def disable_plan(w: Work, ref: int, body: PlanDisableIn):
 
 # ---------- 提成报表（汇总与单据明细） ----------
 
-OWNER_COL = {"salesman": "salesman", "maker": "maker"}
-
-
 @route(router, "GET", "/reports/commission")
 async def commission_report(
     w: Work,
@@ -266,7 +264,8 @@ async def commission_report(
     if sort == "profit":
         w.need_cost()
 
-    owner_col = OWNER_COL[by]
+    owner = DOC_MAKER if by == "maker" else "d.salesman"
+    original_owner = owner.replace("d.", "o.")
     a = Args(since, until)
     doc_where = ["d.status = 'done'", "d.type IN ('sale', 'sale_return')", "d.date BETWEEN $1 AND $2"]
     # 对分行选仓的货单，仅按当前可见的行算净额、成本和毛利，每张单仍只计提一次。
@@ -278,7 +277,12 @@ async def commission_report(
 
     post_where = ["true"]
     if w.own:
-        post_where.append(f"b.owner_account = {a(w.account)}")
+        me = a(w.account)
+        post_where.append(f"b.owner_account = {me}")
+        # 退货按原单归属冲回。经手范围也跟随原单，避免跨人查到不属于自己的提成。
+        original_handlers = DOC_HANDLERS.replace("d.", "o.")
+        doc_where.append(f"""CASE WHEN d.type='sale_return' AND d.src IS NOT NULL
+                               THEN {me} IN ({original_handlers}) ELSE {me} IN ({DOC_HANDLERS}) END""")
     if account is not None:
         post_where.append(f"b.owner_account = {a(account)}")
     if q.strip():
@@ -292,10 +296,10 @@ async def commission_report(
             d.id, d.no, d.type, d.date,
             scope.warehouse, coalesce(wh.name, '多个仓库') AS warehouse_name,
             d.party, pt.name AS party_name, pt.pinyin AS party_pinyin,
-            d.maker, mk.name AS maker_name,
+            {DOC_MAKER} AS maker, mk.name AS maker_name,
             d.salesman, sm.name AS salesman_name,
             d.src, o.no AS src_no, o.date AS src_date,
-            CASE WHEN d.type = 'sale_return' AND d.src IS NOT NULL THEN o.{owner_col} ELSE d.{owner_col} END AS owner_account,
+            CASE WHEN d.type = 'sale_return' AND d.src IS NOT NULL THEN {original_owner} ELSE {owner} END AS owner_account,
             CASE WHEN d.type = 'sale_return' AND d.src IS NOT NULL THEN o.date ELSE d.date END AS plan_date,
             CASE WHEN d.type = 'sale' THEN scope.total ELSE -scope.total END AS net_sales,
             CASE WHEN d.type = 'sale' THEN scope.cost ELSE -scope.cost END AS cost,
@@ -313,8 +317,8 @@ async def commission_report(
         LEFT JOIN doc o ON o.id = d.src
         LEFT JOIN warehouse wh ON wh.id = scope.warehouse
         LEFT JOIN party pt ON pt.id = d.party
-        LEFT JOIN member mk ON mk.account = d.maker
-        LEFT JOIN member sm ON sm.account = d.salesman
+        LEFT JOIN member mk ON mk.account = {DOC_MAKER}
+        LEFT JOIN {SALES_STAFF} sm ON sm.account = d.salesman
         WHERE {' AND '.join(doc_where)}
     ),
     matched AS (
@@ -334,7 +338,7 @@ async def commission_report(
                 ELSE round(b.profit * pick.rate / 100, 2)
             END AS commission
         FROM base b
-        LEFT JOIN member ow ON ow.account = b.owner_account
+        LEFT JOIN {SALES_STAFF} ow ON ow.account = b.owner_account
         LEFT JOIN LATERAL (
             SELECT p.id, p.version, 'member'::text AS scope, p.basis, p.rate, p.effective_from, p.effective_to
             FROM commission_plan p
