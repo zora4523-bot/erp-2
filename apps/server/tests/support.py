@@ -18,7 +18,7 @@ from local import Database, free_port  # noqa: E402
 
 D = Decimal
 _box = tempfile.TemporaryDirectory(prefix="erp-test-")
-DB = Database(Path(_box.name), free_port(), fast=True)
+DB = Database(Path(_box.name), free_port(), fast=True, books=("biz0", "biz1"))
 DB.start()
 asyncio.run(DB.prepare())
 os.environ |= DB.env() | {"ERP_OPEN_SIGNUP": "1", "ERP_FILES_DIR": _box.name + "/files", "ERP_WEB_DIR": _box.name + "/web", "DB_POOL_MAX": "20"}
@@ -33,7 +33,7 @@ async def _migrate():
     import asyncpg
     for name, url in config.DB_OWNER_URLS.items():
         conn = await asyncpg.connect(url)
-        await db.migrate(conn, "platform" if name == "platform" else "biz")
+        await db.migrate(conn, name)
         await conn.close()
 
 

@@ -1,0 +1,200 @@
+"""搬家、从备份找回，和附件放对象存储。"""
+import asyncio
+import threading
+import time
+import unittest
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest import mock
+
+import asyncpg
+
+from .support import CHECKS, DB, Client, Fail, Shop, check, rows
+
+from erp import config, storage  # noqa: E402
+from erp.move import copy, move, restore  # noqa: E402
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 100
+
+
+class Move(unittest.TestCase):
+    def filled(self):
+        s = Shop()
+        s.p = s.product(opening=[{"warehouse": s.wh, "qty": "50", "price": "3"}])
+        s.doc("sale", [(s.p, 2, 9)], party=s.walkin)
+        s.file = s.call("POST", "/files", content=PNG)["id"]
+        return s
+
+    def docs(self, s, name):
+        return rows("SELECT count(*) AS n FROM doc WHERE company = $1", s.id, db_name=name)[0]["n"]
+
+    def test_reads_and_writes_follow_to_the_new_database(self):
+        """搬完不用重启程序：读写都去新库，旧库那份不再变，别家不受影响。"""
+        s, other = self.filled(), self.filled()
+        before, old = s.get(f"/products/{s.p}"), self.docs(s, "biz0")
+        asyncio.run(move(s.id, "biz1"))
+        self.assertEqual(s.get(f"/products/{s.p}"), before)
+        self.assertEqual(s.get(f"/files/{s.file}"), PNG)
+        new = s.doc("sale", [(s.p, 1, 9)], party=s.walkin)
+        self.assertGreater(new, 10 ** 12)
+        self.assertEqual((self.docs(s, "biz0"), self.docs(s, "biz1")), (old, old + 1))
+        self.assertTrue(rows("SELECT frozen FROM tenant WHERE id = $1", s.id)[0]["frozen"])
+        Client().login(s.phone).get("/products")
+        for name, sql in CHECKS.items():
+            self.assertFalse(rows(sql, s.id, db_name="biz1"), name)
+        other.doc("sale", [(other.p, 1, 9)], party=other.walkin)
+        self.assertEqual(self.docs(other, "biz1"), 0)
+        asyncio.run(move(s.id, "biz0"))         # 再搬回来，盖掉旧库里那份
+        self.assertEqual(s.get(f"/docs/{new}")["id"], new)
+        self.assertEqual(self.docs(s, "biz0"), old + 1)
+        check(self, s.id)
+
+    def test_selling_while_moving(self):
+        """一边开单一边搬：报成功的单一张不少，一张不重。"""
+        s, done, stop, wrong = self.filled(), [], threading.Event(), []
+
+        def sell():
+            c = Client().login(s.phone)
+            while not stop.is_set():
+                body = {"key": uuid.uuid4().hex, "type": "sale", "warehouse": s.wh, "party": s.walkin, "approve": True, "lines": [{"product": s.p, "qty": "0.01", "price": "1"}]}
+                while True:
+                    try:
+                        done.append(c.post("/docs", body)["id"])
+                        break
+                    except Fail as e:
+                        if e.status != 503:
+                            wrong.append(str(e))
+                            return
+        crew = [threading.Thread(target=sell) for _ in range(4)]
+        for t in crew:
+            t.start()
+        try:
+            for to in ("biz1", "biz0", "biz1", "biz0", "biz1"):
+                want, until = len(done) + 20, time.monotonic() + 20      # 每次都在单子开得正忙的时候搬
+                while len(done) < want and not wrong and time.monotonic() < until:
+                    time.sleep(0.01)
+                asyncio.run(asyncio.wait_for(move(s.id, to), 30))
+        finally:
+            stop.set()
+            for t in crew:
+                t.join()
+        self.assertFalse(wrong)
+        self.assertGreaterEqual(len(done), 100)
+        saved = [r["id"] for r in rows("SELECT id FROM doc WHERE company = $1 AND type = 'sale'", s.id, db_name="biz1")]
+        self.assertEqual(len(saved), len(done) + 1)
+        self.assertLessEqual(set(done), set(saved))
+
+    def test_failed_move_changes_nothing(self):
+        s = self.filled()
+        with mock.patch("erp.move.copy", side_effect=RuntimeError("断了")), self.assertRaisesRegex(RuntimeError, "断了"):
+            asyncio.run(move(s.id, "biz1"))
+        s.doc("sale", [(s.p, 1, 9)], party=s.walkin)
+        self.assertEqual(self.docs(s, "biz1"), 0)
+        for to, why in (("biz0", "已经在"), ("biz9", "没有配置"), ("platform", "没有配置")):
+            with self.assertRaisesRegex(RuntimeError, why):
+                asyncio.run(move(s.id, to))
+
+    def test_restore_one_company(self):
+        """用 biz1 充当备份恢复出来的临时库：拷回来以后只有这一家回到从前。"""
+        s, other = self.filled(), self.filled()
+
+        async def backup():
+            a, b = [await asyncpg.connect(DB.url("erp_owner", n)) for n in ("biz0", "biz1")]
+            await copy(a, b, s.id)
+            await a.close(), await b.close()
+        asyncio.run(backup())
+        before, n = s.get(f"/products/{s.p}"), self.docs(s, "biz0")
+        s.doc("sale", [(s.p, 5, 9)], party=s.walkin)
+        s.put("/settings", {"name": "改坏了"})
+        other.doc("sale", [(other.p, 1, 9)], party=other.walkin)
+        kept = self.docs(other, "biz0")
+        url, seen = DB.url("erp_owner", "biz1"), []
+        self.assertIsNone(asyncio.run(restore(s.id, url, lambda x: seen.extend(x))))
+        self.assertIn(("doc", n + 1, n), seen)
+        self.assertEqual(self.docs(s, "biz0"), n + 1)
+        self.assertGreater(asyncio.run(restore(s.id, url, lambda _: True)), 0)
+        self.assertEqual((s.get(f"/products/{s.p}"), self.docs(s, "biz0")), (before, n))
+        self.assertEqual(s.get("/me")["company"]["name"], "测试企业")       # tenant 表也要跟着回来
+        self.assertEqual(self.docs(other, "biz0"), kept)
+        s.doc("sale", [(s.p, 1, 9)], party=s.walkin)
+        check(self, s.id)
+
+    def test_app_cannot_change_its_own_plan(self):
+        """程序账号改不了停用标记；席位和到期日根本不在业务库里。"""
+        s = self.filled()
+
+        async def go():
+            conn = await asyncpg.connect(DB.url("erp_app", "biz0"))
+            try:
+                with self.assertRaises(asyncpg.InsufficientPrivilegeError):
+                    async with conn.transaction():
+                        await conn.execute("SELECT set_config('app.company', $1, true)", str(s.id))
+                        await conn.execute("UPDATE tenant SET frozen = false")
+            finally:
+                await conn.close()
+        asyncio.run(go())
+        self.assertFalse(rows("SELECT 1 FROM information_schema.columns WHERE table_name = 'tenant' AND column_name IN ('seats', 'expires')"))
+
+
+class Bucket(BaseHTTPRequestHandler):
+    """只会存和取的假对象存储，用来看程序有没有走对路。真的 OSS 要上线前另试。"""
+    kept: dict[str, bytes] = {}
+
+    def do_PUT(self):
+        assert "Signature=" in self.headers["Authorization"]
+        self.kept[self.path] = self.rfile.read(int(self.headers["Content-Length"]))
+        self.reply(200)
+
+    def do_GET(self):
+        body = self.kept.get(self.path)
+        self.reply(404 if body is None else 200, body or b"<Error><Code>NoSuchKey</Code></Error>")
+
+    def reply(self, status, body=b""):
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_):
+        pass
+
+
+class Storage(unittest.TestCase):
+    def test_object_storage(self):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Bucket)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        where = {"S3_BUCKET": "erp", "S3_ENDPOINT": f"http://127.0.0.1:{server.server_port}", "S3_REGION": "test", "S3_KEY": "k", "S3_SECRET": "s", "S3_STYLE": "path"}
+        storage._s3.cache_clear()
+        try:
+            with mock.patch.multiple(config, **where):
+                s, other = Shop(), Shop()
+                ref = s.call("POST", "/files", content=PNG)["id"]
+                self.assertEqual(s.get(f"/files/{ref}"), PNG)
+                self.assertEqual(list(Bucket.kept.values()), [PNG])
+                self.assertFalse((config.FILES_DIR / str(s.id)).exists())
+                with self.assertRaises(Fail) as e:
+                    other.get(f"/files/{ref}")
+                self.assertEqual(e.exception.status, 404)
+                Bucket.kept.clear()
+                with self.assertRaises(Fail) as e:
+                    s.get(f"/files/{ref}")
+                self.assertEqual(e.exception.status, 404)
+                server.shutdown()
+                server.server_close()
+                with self.assertRaises(Fail) as e:
+                    s.call("POST", "/files", content=PNG)
+                self.assertEqual(e.exception.status, 503)
+                self.assertEqual(rows("SELECT count(*) AS n FROM file WHERE company = $1", s.id)[0]["n"], 1)
+        finally:
+            storage._s3.cache_clear()
+
+    def test_never_overwrites(self):
+        """数据库退回以前，发号器会重新发同一个编号；新图片不能盖掉旧的。"""
+        s = Shop()
+        names = {rows("SELECT name FROM file WHERE company = $1 AND id = $2", s.id, s.call("POST", "/files", content=PNG)["id"])[0]["name"] for _ in range(3)}
+        self.assertEqual(len(names), 3)
+        self.assertEqual({p.name for p in (config.FILES_DIR / str(s.id)).iterdir()}, names)
+
+
+if __name__ == "__main__":
+    unittest.main()

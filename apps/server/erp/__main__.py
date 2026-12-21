@@ -1,4 +1,4 @@
-"""命令行：python -m erp migrate | vendor 手机号 姓名 | demo"""
+"""命令行：python -m erp migrate | vendor 手机号 姓名 | demo | move 企业编号 业务库 | restore 企业编号"""
 import asyncio
 import getpass
 import os
@@ -14,7 +14,7 @@ async def migrate():
     for name, url in config.DB_OWNER_URLS.items():
         conn = await asyncpg.connect(url)
         try:
-            ran = await db.migrate(conn, "platform" if name == "platform" else "biz")
+            ran = await db.migrate(conn, name)
             print(f"{name}：" + ("升级完成 " + "、".join(ran) if ran else "已经是最新"))
         finally:
             await conn.close()
@@ -41,6 +41,25 @@ async def demo():
     await db.disconnect()
 
 
+async def move(company: int, to: str):
+    from .move import move as go
+    print(f"企业 {company} 搬到 {to}，共 {await go(company, to)} 行。旧库那份已停用，留着备查")
+
+
+async def restore(company: int):
+    """来源库的地址放环境变量，不写在命令里，免得密码留在命令记录中。"""
+    from .move import restore as go
+    source = os.environ.get("ERP_RESTORE_URL") or sys.exit("先用 ERP_RESTORE_URL 指明从哪个库拷，例如临时机器上的 biz0")
+
+    def agree(counts):
+        print("表                现在        要拷的")
+        for t, old, new in counts:
+            print(f"{t:14}{old:>8}{new:>12}{'' if old == new else '   *'}")
+        return input(f"企业 {company} 会整个换成要拷的这份，之后开的单要补录。确定就输入企业编号：").strip() == str(company)
+    n = await go(company, source, agree)
+    print("没有动任何数据" if n is None else f"企业 {company} 已找回，共 {n} 行")
+
+
 match sys.argv[1:]:
     case ["migrate"]:
         asyncio.run(migrate())
@@ -48,5 +67,9 @@ match sys.argv[1:]:
         asyncio.run(vendor(phone, name))
     case ["demo"]:
         asyncio.run(demo())
+    case ["move", company, to]:
+        asyncio.run(move(int(company), to))
+    case ["restore", company]:
+        asyncio.run(restore(int(company)))
     case _:
         sys.exit(__doc__)

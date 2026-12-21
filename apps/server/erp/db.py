@@ -104,30 +104,34 @@ class Work:
 
 
 @asynccontextmanager
-async def work(company: int, account: int):
-    db_name = await home(company)
-    async with pools[db_name].acquire() as db, db.transaction():
+async def work(company: int, account: int, at=None):
+    """at 是平台库里这家企业的登记，核对登录时已经一起查出来了，没有就现查。"""
+    at = at or await home(company)
+    async with books(at["db"]).acquire() as db, db.transaction():
         me = await db.fetchrow("SELECT * FROM enter($1, $2)", company, account)
         if me is None or not me["active"]:
             raise Stop(403, "你的账号在这家企业已停用", code="disabled")
-        if me["frozen"]:
+        if me["moved"]:         # 刚好在搬家：再点一次就会去新库
+            raise Stop(503, "这家企业的数据正在搬迁，请稍后重试", code="retry")
+        if at["frozen"]:
             raise Stop(403, "这家企业已暂停使用，请联系客服", code="frozen")
-        if me["expires"] < me["today"]:
-            raise Stop(402, f"使用期到 {me['expires']} 已结束，请续费", code="expired")
-        yield Work(db, company, account, me)
+        if at["expires"] < me["today"]:
+            raise Stop(402, f"使用期到 {at['expires']} 已结束，请续费", code="expired")
+        yield Work(db, company, account, dict(me) | {"seats": at["seats"], "expires": at["expires"]})
 
 
-_route: dict[int, str] = {}
+async def home(company: int):
+    """企业在哪个业务库、买了几个账号、用到哪天。只有平台库里这一份，每次现查，搬家、续费和暂停马上生效。"""
+    at = await platform().fetchrow("SELECT db, seats, expires, frozen FROM company WHERE id = $1", company)
+    if at is None:
+        raise Stop(404, "找不到这家企业")
+    return at
 
 
-async def home(company: int) -> str:
-    """企业的数据在哪个业务库。只有一个业务库时不用查。"""
-    biz = [n for n in pools if n != "platform"]
-    if len(biz) == 1:
-        return biz[0]
-    if company not in _route:
-        _route[company] = await platform().fetchval("SELECT db FROM company WHERE id = $1", company)
-    return _route[company]
+def books(name: str) -> asyncpg.Pool:
+    if name == "platform" or name not in pools:
+        raise Stop(503, "这家企业的数据库还没接上，请联系客服")
+    return pools[name]
 
 
 class Args:
@@ -141,8 +145,12 @@ class Args:
         return f"${len(self.values)}"
 
 
-async def migrate(conn, folder: str) -> list[str]:
-    """按编号依次执行还没跑过的升级脚本，一个脚本一个事务。"""
+BLOCK = 10 ** 12        # 每个业务库各用一段编号，搬家才不撞号
+
+
+async def migrate(conn, name: str) -> list[str]:
+    """按编号依次执行还没跑过的升级脚本，一个脚本一个事务。biz1、biz2 这些库第一次建表时，编号从各自那一段开始。"""
+    folder = "platform" if name == "platform" else "biz"
     await conn.execute("CREATE TABLE IF NOT EXISTS schema_version(name text PRIMARY KEY, at timestamptz NOT NULL DEFAULT now())")
     done = {r["name"] for r in await conn.fetch("SELECT name FROM schema_version")}
     ran = []
@@ -150,6 +158,8 @@ async def migrate(conn, folder: str) -> list[str]:
         if path.name not in done:
             async with conn.transaction():
                 await conn.execute(path.read_text())
+                if folder == "biz" and path.name.startswith("0001") and (n := int(name.removeprefix("biz"))):
+                    await conn.execute(f"ALTER SEQUENCE id_seq RESTART WITH {n * BLOCK + 1001}")
                 await conn.execute("INSERT INTO schema_version(name) VALUES ($1)", path.name)
             ran.append(path.name)
     return ran

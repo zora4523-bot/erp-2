@@ -4,12 +4,11 @@ import secrets
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Query, Request
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel, Field
 from pypinyin import Style, lazy_pinyin
 
-from . import config, engine
+from . import engine, storage
 from .auth import route
 from .db import Args, Work
 from .docs import Money, Price, Qty, last_prices
@@ -447,20 +446,23 @@ async def upload(w: Work, request: Request):
     kind = next((v for k, v in KINDS.items() if body.startswith(k)), None)
     if kind is None or (kind == "image/webp" and body[8:12] != b"WEBP"):
         raise Stop(415, "只能上传 JPG、PNG 或 WebP 图片")
-    ref = await w.db.fetchval("INSERT INTO file(company, kind, size, maker) VALUES ($1, $2, $3, $4) RETURNING id", w.company, kind, len(body), w.account)
-    folder = config.FILES_DIR / str(w.company)
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / str(ref)).write_bytes(body)
-    return {"id": ref}
+    name = await storage.save(w.company, body, kind)
+    return {"id": await w.db.fetchval("INSERT INTO file(company, kind, size, maker, name) VALUES ($1, $2, $3, $4, $5) RETURNING id", w.company, kind, len(body), w.account, name)}
 
 
 @route(router, "GET", "/files/{ref}")
 async def download(w: Work, ref: int):
-    r = await w.db.fetchrow("SELECT kind FROM file WHERE id = $1", ref)
-    path = config.FILES_DIR / str(w.company) / str(ref)
-    if r is None or not path.is_file():
+    r = await w.db.fetchrow("SELECT kind, name FROM file WHERE id = $1", ref)
+    if r is None:
         raise Stop(404, "图片不存在")
-    return FileResponse(path, media_type=r["kind"], headers={"Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff"})
+    return picture(w.company, r["name"], r["kind"])
+
+
+async def picture(company: int, name: str, kind: str) -> Response:
+    body = await storage.load(company, name)
+    if body is None:
+        raise Stop(404, "图片不存在")
+    return Response(body, media_type=kind, headers={"Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff"})
 
 
 # ---------- 设置和日志 ----------

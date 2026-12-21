@@ -24,4 +24,11 @@ TRIAL_SEATS = int(os.environ.get("ERP_TRIAL_SEATS", "5"))
 API_DOCS = flag("ERP_API_DOCS", False)      # 打开后可以在 /api/docs-ui 看接口说明
 SESSION_DAYS = int(os.environ.get("ERP_SESSION_DAYS", "30"))
 FILES_DIR = Path(os.environ.get("ERP_FILES_DIR", ROOT / ".lab/files"))
+# 附件的对象存储，S3 协议，阿里云 OSS 也能用。正式环境要填；桶要单独一个，不和数据库备份放一起
+S3_BUCKET = os.environ.get("ERP_S3_BUCKET", "")
+S3_ENDPOINT = os.environ.get("ERP_S3_ENDPOINT") or None      # 例如 https://oss-cn-hangzhou-internal.aliyuncs.com
+S3_REGION = os.environ.get("ERP_S3_REGION") or None
+S3_KEY = os.environ.get("ERP_S3_KEY") or None
+S3_SECRET = os.environ.get("ERP_S3_SECRET") or None
+S3_STYLE = os.environ.get("ERP_S3_STYLE", "virtual")         # 自己搭的存储多半要填 path
 WEB_DIR = Path(os.environ.get("ERP_WEB_DIR", ROOT / "apps/web/dist"))

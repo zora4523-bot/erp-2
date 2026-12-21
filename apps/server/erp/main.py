@@ -16,6 +16,8 @@ log = logging.getLogger("erp")
 
 @asynccontextmanager
 async def life(app):
+    if config.HTTPS and not config.S3_BUCKET:
+        log.warning("没有配置 ERP_S3_BUCKET，图片只存在这台主机上：主机坏了会丢，多台主机互相看不到")
     await db.connect()
     yield
     await db.disconnect()

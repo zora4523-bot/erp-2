@@ -54,7 +54,8 @@ def my_address() -> str:
 class Database:
     """一个只听本机的 PostgreSQL。"""
 
-    def __init__(self, folder: Path, port: int, fast: bool = False):
+    def __init__(self, folder: Path, port: int, fast: bool = False, books: tuple[str, ...] = ("biz0",)):
+        self.names = ("platform", *books)
         self.bin, self.data, self.port, self.fast = find_pg(), folder / "pgdata", port, fast
         self.secret = folder / "pg.secret"
 
@@ -80,18 +81,18 @@ class Database:
         subprocess.run([self.bin / "pg_ctl", "-D", self.data, "-m", "fast", "-w", "stop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     async def prepare(self):
-        """建两个角色、两个库，再建表。已经有了就跳过。"""
+        """建两个角色和几个库，再建表。已经有了就跳过。"""
         conn = await asyncpg.connect(self.url("postgres", "postgres"))
         for role in ("erp_owner", "erp_app"):
             if not await conn.fetchval("SELECT 1 FROM pg_roles WHERE rolname = $1", role):
                 await conn.execute(f"CREATE ROLE {role} LOGIN PASSWORD '{self.secret.read_text()}'")
-        for name in ("platform", "biz0"):
+        for name in self.names:
             if not await conn.fetchval("SELECT 1 FROM pg_database WHERE datname = $1", name):
                 await conn.execute(f"CREATE DATABASE {name} OWNER erp_owner")
         await conn.close()
 
     def env(self) -> dict[str, str]:
-        return {"DB_URLS": json.dumps({n: self.url("erp_app", n) for n in ("platform", "biz0")}), "DB_OWNER_URLS": json.dumps({n: self.url("erp_owner", n) for n in ("platform", "biz0")})}
+        return {"DB_URLS": json.dumps({n: self.url("erp_app", n) for n in self.names}), "DB_OWNER_URLS": json.dumps({n: self.url("erp_owner", n) for n in self.names})}
 
 
 def main():

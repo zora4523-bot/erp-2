@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
 from .auth import PHONE, Who, create_company, current, make_password, set_password
-from .db import ZONE, Args, Reply, home, platform, pools
+from .db import ZONE, Args, Reply, books, home, platform
 from .rules import Stop
 
 router = APIRouter(prefix="/api/vendor")
@@ -76,19 +76,16 @@ class CompanyEdit(BaseModel):
 
 @router.put("/companies/{ref}")
 async def edit(who: Staff, ref: int, body: CompanyEdit):
-    """平台库和业务库各记一份。中途断了再点一次保存就一致了。"""
+    """只记在平台库，下一次点击就生效。"""
     if not await platform().fetchval("UPDATE company SET seats = $2, expires = $3, frozen = $4, note = $5 WHERE id = $1 RETURNING id", ref, body.seats, body.expires, body.frozen, body.note):
         raise Stop(404, "找不到这家企业")
-    async with pools[await home(ref)].acquire() as db, db.transaction():
-        await db.execute("SELECT set_config('app.company', $1, true)", str(ref))
-        await db.execute("UPDATE tenant SET seats = $2, expires = $3, frozen = $4 WHERE id = $1", ref, body.seats, body.expires, body.frozen)
     return Reply({"ok": True})
 
 
 @router.get("/companies/{ref}")
 async def usage(who: Staff, ref: int):
     """只给数量，不看客户的业务内容。"""
-    async with pools[await home(ref)].acquire() as db, db.transaction():
+    async with books((await home(ref))["db"]).acquire() as db, db.transaction():
         await db.execute("SELECT set_config('app.company', $1, true)", str(ref))
         r = await db.fetchrow("""SELECT (SELECT count(*) FROM member WHERE active) AS members, (SELECT count(*) FROM warehouse WHERE active) AS warehouses, (SELECT count(*) FROM product) AS products,
             (SELECT count(*) FROM doc) AS docs, (SELECT max(at) FROM log) AS last_used""")

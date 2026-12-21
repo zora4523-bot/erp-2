@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import inspect
 import secrets
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -12,7 +13,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
 
 from . import config
-from .db import ZONE, Reply, Work, home, platform, pools, work
+from .db import ZONE, Reply, Work, books, platform, pools, work
 from .rules import PERMS, ROLES, Stop
 
 router = APIRouter(prefix="/api")
@@ -25,6 +26,7 @@ class Who:
     account: int
     company: int | None
     token: bytes
+    at: Mapping | None = None      # 这家企业在平台库里的登记
 
 
 # ---------- 密码 ----------
@@ -60,10 +62,10 @@ async def current(request: Request) -> Who:
     if not token:
         raise Stop(401, "请先登录")
     digest = hashlib.sha256(token.encode()).digest()
-    r = await platform().fetchrow("SELECT account, company FROM session WHERE token = $1 AND expires_at > now()", digest)
+    r = await platform().fetchrow("SELECT s.account, s.company, c.db, c.seats, c.expires, c.frozen FROM session s LEFT JOIN company c ON c.id = s.company WHERE s.token = $1 AND s.expires_at > now()", digest)
     if r is None:
         raise Stop(401, "登录已过期，请重新登录")
-    return Who(r["account"], r["company"], digest)
+    return Who(r["account"], r["company"], digest, r if r["company"] else None)
 
 
 def route(router: APIRouter, method: str, path: str, perm: str | None = None, **opts):
@@ -74,10 +76,12 @@ def route(router: APIRouter, method: str, path: str, perm: str | None = None, **
         async def handler(who, **kw):
             if who.company is None:
                 raise Stop(409, "请先选择企业", code="choose")
-            async with work(who.company, who.account) as w:
+            async with work(who.company, who.account, who.at) as w:
                 if perm:
                     w.need(perm)
                 out = await fn(w, **kw)
+            if inspect.isawaitable(out):        # 读附件这类慢活，等数据库连接还回去再做
+                out = await out
             return out if isinstance(out, Response) else Reply(out)
 
         params = [p for p in sig.parameters.values() if p.name != "w"]
@@ -155,7 +159,7 @@ async def me(who: Annotated[Who, Depends(current)]):
     out = {"account": dict(a), "companies": joined, "invites": invites, "company": None}
     if who.company:
         try:
-            async with work(who.company, who.account) as w:
+            async with work(who.company, who.account, who.at) as w:
                 out["company"] = describe(w) | {"warehouses": w.warehouses}
         except Stop as e:
             if e.status not in (402, 403):
@@ -280,9 +284,9 @@ async def create_company(phone: str, password: str, person: str, name: str, seat
 
 async def open_books(company: int):
     c = await platform().fetchrow("SELECT c.*, a.name AS person, a.phone FROM company c JOIN account a ON a.id = c.owner WHERE c.id = $1", company)
-    async with pools[await home(company)].acquire() as conn, conn.transaction():
+    async with books(c["db"]).acquire() as conn, conn.transaction():
         await conn.execute("SELECT set_config('app.company', $1, true)", str(company))
-        new = await conn.fetchval("INSERT INTO tenant(id, name, seats, expires, frozen) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING RETURNING id", company, c["name"], c["seats"], c["expires"], c["frozen"])
+        new = await conn.fetchval("INSERT INTO tenant(id, name) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING RETURNING id", company, c["name"])
         if new:
             await conn.execute("INSERT INTO member(company, account, name, phone, role, see_cost) VALUES ($1, $2, $3, $4, 'owner', true)", company, c["owner"], c["person"], c["phone"])
             await conn.execute("INSERT INTO warehouse(company, name, is_default) VALUES ($1, '主仓库', true)", company)
@@ -352,7 +356,8 @@ async def members(w: Work):
 
 async def seat(w: Work):
     """锁住企业这一行再数人头，几个人同时加也不会超过买的账号数。"""
-    seats = await w.db.fetchval("SELECT seats FROM tenant WHERE id = $1 FOR NO KEY UPDATE", w.company)
+    seats = w.me["seats"]
+    await w.db.execute("SELECT 1 FROM tenant WHERE id = $1 FOR NO KEY UPDATE", w.company)
     if await w.db.fetchval("SELECT count(*) FROM member WHERE active") >= seats:
         raise Stop(402, f"账号数已用完（共 {seats} 个），请联系客服增加，或先停用离职员工", code="seats")
 
