@@ -59,7 +59,7 @@ def check():
                 problems[href].add(route)
             elif dest in pages and addr.fragment and unquote(addr.fragment) not in pages[dest].ids:
                 problems[href].add(route)
-    for spec in ["erp", "identity"]:
+    for spec in ["app"]:
         rel = Path("openapi") / (spec + ".json")
         if (OUT / rel).read_bytes() != (DOCS / "static" / rel).read_bytes():
             raise RuntimeError(f"Published OpenAPI mismatch for {spec}")
@@ -78,7 +78,7 @@ def check():
         for ref, locations in sorted(problems.items()):
             print("missing", ref, "from", sorted(locations)[0])
         raise SystemExit(1)
-    print(f"{len(pages)} HTML files, {count} local links or assets, both OpenAPI files and search OK")
+    print(f"{len(pages)} HTML files, {count} local links or assets, OpenAPI file and search OK")
 
 
 if __name__ == "__main__":

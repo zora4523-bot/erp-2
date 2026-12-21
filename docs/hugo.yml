@@ -12,7 +12,7 @@ languages:
     weight: 1
     title: ERP 2
     params:
-      description: 多企业进销存 SaaS 的开发指南、架构决策、数据契约和验收样单
+      description: 多企业进销存 SaaS 的开发指南、业务规则、架构决策、接口参考和验收
     menus:
       main:
         - { name: 开发指南, pageRef: /docs, weight: 10 }

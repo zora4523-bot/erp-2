@@ -2,11 +2,11 @@ sections: [hero, cards]
 hero:
   eyebrow: 开源工程 · 进销存 SaaS
   title_lines:
-    - words: [{ text: 多企业 ERP }]
+    - words: [{ text: 多企业进销存 }]
     - words: [{ text: 开发手册 }]
   title_size: 4.1rem
-  lead: 跟着一张销售单，从库存预留走到退货核销，了解四端如何共享业务规则，以及 Agent 何时需要人工确认。
-  note: 当前提供工程骨架、接口契约和可复验的样单
+  lead: 一个程序服务所有企业，电脑和手机用浏览器就能开单。跟着一张销售单，看库存、成本和欠款怎样一步步变化。
+  note: 第一版已能在本机运行，还没有上线
   note_icon: fa-solid fa-code-branch
   actions:
     - { label: 开始开发, url: docs/start/, icon: fa-solid fa-arrow-right, style: primary }
@@ -21,19 +21,19 @@ hero:
     hide_below: md
 
 cards:
-  eyebrow: 协作路径
-  title: 从业务、接口或验收开始
+  eyebrow: 从哪里看起
+  title: 从业务、接口或测试开始
   columns: 3
   items:
     - title: 核对一笔销售
-      desc: 对照实物、预留、应收和毛利，理解退货与退款的区别。
+      desc: 进货、卖出、涨价、退货，看数量、成本和欠款各在哪一步变化。
       icon: fa-solid fa-receipt
       url: business/sale/
-    - title: 接入客户端与 Agent
-      desc: 查看图像上传、员工复核与断线重试的请求和回执。
+    - title: 调用接口
+      desc: 登录、开单、处理错误和断网重试，以及全部 75 个接口。
       icon: fa-solid fa-code
       url: api/
-    - title: 验证故障恢复
-      desc: 还原单个企业，核对附件、已发单号和未决交易。
-      icon: fa-solid fa-database
+    - title: 跑测试
+      desc: 五组测试用临时数据库核对库存、成本、往来和资金。
+      icon: fa-solid fa-flask
       url: verify/labs/

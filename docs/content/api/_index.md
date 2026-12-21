@@ -1,6 +1,6 @@
 ---
 title: "接口参考"
-description: "业务和身份服务的 OpenAPI 3.1 契约。文档站只展示定义，不接受业务请求。"
+description: "进销存程序的全部接口，由程序自己导出，和代码始终一致。"
 weight: 40
 type: docs
 icon: fa-solid fa-code

@@ -1,6 +1,6 @@
 ---
 title: "架构决策"
-description: "六个影响存储、交易与授权的设计选择，以及关键假设的验证方式。"
+description: "第一版的几项关键取舍：企业隔离、库存成本、做什么不做什么、同时操作与重试。"
 weight: 30
 type: docs
 icon: fa-solid fa-layer-group

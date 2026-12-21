@@ -1,6 +1,6 @@
 ---
-title: "验收与复验"
-description: "区分可运行的本地实验、待实现的工程要求和面向客户的放行条件。"
+title: "验收"
+description: "怎么测、测什么，以及给真实客户用之前还要做完的事。"
 weight: 50
 type: docs
 icon: fa-solid fa-list-check

@@ -1,52 +1,59 @@
 # ERP 2
 
-面向多家独立企业的在线进销存工程。Web、Windows、Android 和 iOS 共享交易规则。Agent 可以辅助查数和识图，员工复核后才能建立销售草稿。
+给中小企业用的在线进销存。一家企业买回去，可以给员工开多个账号，电脑和手机用浏览器打开就能用。很多家企业共用一套程序，各家的数据互相看不到。
 
-**当前阶段为工程骨架。** 仓库提供可安装的 Odoo 门店目录示例、两份 OpenAPI 契约、客户端状态函数、业务规则测试和本地 OINK 开发手册。完整 ERP、四端安装包、生产数据库集群及模型服务尚未交付。
+**现在能用的功能**
 
-[开始开发](docs/content/docs/start.md) · [四端架构](docs/content/docs/architecture.md) · [功能清单](docs/content/business/catalog.md) · [验收清单](docs/content/verify/gates.md) · [许可范围](LICENSE.md)
+- 销售、进货：订单、出入库单、退货，订单可以分几次交货，定金自动抵
+- 库存：多仓库、调拨、盘点、其他出入库，按移动平均算成本
+- 往来和资金：收付款、核销、对账单、多个资金账户、日常收支
+- 报表：销售和进货统计、经营利润、收发存，能导出 Excel
+- 员工：按岗位给权限，可以限制看成本、只看自己的客户、只用指定仓库
+- 打印：A4、三联单、58 和 80 毫米小票；商品和客户从 Excel 导入
+- 厂商后台：开通企业、续期、加账号、重设密码
 
-## 先跑检查
+**还没有的功能**：正式会计账和报税、批次和保质期、序列号、组装拆卸、颜色尺码、积分储值、短信验证码、断网开单、手机 App。还没有上线，上线前要做的事见[上线清单](docs/content/verify/gates.md)。
 
-在 macOS 或 Linux 使用 Git、Make、Python 3.12 与 Node.js 24。首次安装依赖需要联网。Windows 可使用 WSL。
+## 打开进销存
 
-```sh
-git clone https://github.com/zora4523-bot/erp-2.git
-cd erp-2
-make setup
-make test
-make test-clients
-```
-
-## 本地文档站
-
-使用 Hugo 0.172.4、Go 1.27.5。文档主题以 [OINK v1.9.1](https://github.com/pgsty/oink/tree/v1.9.1) 模块固定，带本地全文搜索、Mermaid 图、Redoc、打印版和 Markdown。
+需要 Python 3.12、Node.js 24 和 PostgreSQL 18，适用于 macOS 和 Linux，Windows 可用 WSL。第一次先安装，以后只要 `make app`。
 
 ```sh
-make serve
+make app-setup
+make app
 ```
 
-打开 [http://127.0.0.1:1313/](http://127.0.0.1:1313/)。使用其他端口可运行 `make serve PORT=1414`。`make docs` 生成静态站，`make verify` 运行两组测试、生成文档并检查本地链接与接口文件。
+打开 [http://127.0.0.1:8000](http://127.0.0.1:8000)，用示例老板 `13800000000`、密码 `demo1234` 登录。销售员是 `13800000001`，厂商后台是 `13900000000`，密码相同。示例账号只用于本机试用。
+
+同一个无线网里的手机也想打开时，用 `make app HOST=0.0.0.0`。数据都在 `.lab/` 里，想从头再来就删掉 `.lab/pgdata`。找不到 PostgreSQL 时，用 `make app PG_BIN=/路径/bin` 指明位置。
+
+## 改代码
+
+| 命令 | 什么时候用 |
+|---|---|
+| `make -j5 test-app` | 改完代码，用临时数据库跑全部测试 |
+| `make web` | 改了页面，重新打包 |
+| `make api` | 改了接口，重新导出接口说明 |
+| `make serve` | 在本机打开开发手册，[http://127.0.0.1:1313/](http://127.0.0.1:1313/) |
+| `make verify` | 提交前：跑测试、核对接口说明、生成文档站并检查链接 |
+
+文档站用 Hugo 0.172.4、Go 1.27.5 和 [OINK v1.9.1](https://github.com/pgsty/oink/tree/v1.9.1) 主题。
+
+[从这里开始](docs/content/docs/start.md) · [技术架构](docs/content/docs/architecture.md) · [功能清单](docs/content/business/catalog.md) · [上线清单](docs/content/verify/gates.md) · [许可范围](LICENSE.md)
 
 ## 代码地图
 
 | 位置 | 包含的内容 |
 |---|---|
-| [addons/merchant_core](addons/merchant_core) | Odoo 19 只读门店目录、模型权限和成员记录规则 |
-| [apps/control](apps/control) | 企业开通、冻结、恢复和关闭的状态转换 |
-| [apps/agent_worker](apps/agent_worker) | 检查模型工具注册范围，只投影允许的进度字段 |
-| [apps/mobile](apps/mobile) 与 [apps/desktop](apps/desktop) | TypeScript 断线查询与打印回执规则。移动计划采用 React Native 与 Expo，Windows 采用 Tauri 2 |
-| [业务接口](docs/static/openapi/erp.json) 和 [身份接口](docs/static/openapi/identity.json) | OpenAPI 3.1 设计源文件。16 项业务操作和 9 项身份操作，只有 4 项可供模型使用 |
-| [reference](reference) | 可执行核价、幂等、锁账、故障接管和容量样例，不能代替生产鉴权 |
-| [tests](tests) 和 [examples](examples) | 合成测试、临时环境、固定上游来源与复验结果 |
-| [docs](docs) | 开发手册源文件。Hugo 构建产物不入库 |
+| [apps/server](apps/server) | 服务器程序，Python 和 FastAPI。记账规则在 `erp/engine.py`，表结构在 `erp/migrations/`，测试在 `tests/` |
+| [apps/web](apps/web) | 页面，React 和 TypeScript，电脑和手机共用一套 |
+| [tools](tools) | 导出接口说明、生成和检查文档站 |
+| [docs](docs) | 开发手册源文件。生成的站点不入库 |
 
 ## 一笔可复验的销售
 
-两仓各收 10 件，单价 5 元与 9 元。售出 3 件，再采购 3 件每件 27 元。平均成本升到 10 元后退回原销售 1 件，仍按原出库单位成本 7 元回冲。结转后存货 207 元、净销售成本 14 元、净收入 24 元、毛利 10 元。参见[核算样单](docs/content/decisions/valuation.md)。
-
-独立数据库实验需要本地 PostgreSQL 18 完整工具和扩展。详见[复验说明](docs/content/verify/labs.md)。实验只使用私有临时目录中的一次性数据库，未部署生产 Pigsty 集群。请勿将客户数据、真实凭据或外部代码放入实验环境。
+两个仓库各进 10 件，单价 5 元与 9 元。卖出 3 件，再进 3 件每件 27 元。平均成本升到 10 元后客户退回 1 件，仍按原出库成本 7 元冲回。最后存货 207 元、销售成本 14 元、销售净额 24 元、毛利 10 元。测试 `test_average_cost_sample` 每次都核对这组数字，过程见[一笔销售](docs/content/business/sale.md)。
 
 ## 开源协作
 
-自有服务端、插件与测试使用 AGPL-3.0-only，独立客户端与接口使用 Apache-2.0，自编文档使用 CC BY 4.0。具体范围见 [LICENSE.md](LICENSE.md)、[REUSE.toml](REUSE.toml) 与 [第三方声明](NOTICE.md)。欢迎按[贡献指南](CONTRIBUTING.md)附上可复现的失败用例和验证结果。
+服务器程序、工具和构建配置使用 AGPL-3.0-only，页面和接口说明使用 Apache-2.0，自编文档使用 CC BY 4.0。具体范围见 [LICENSE.md](LICENSE.md)、[REUSE.toml](REUSE.toml) 与 [第三方声明](NOTICE.md)。欢迎按[贡献指南](CONTRIBUTING.md)附上可复现的失败用例和验证结果。

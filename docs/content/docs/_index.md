@@ -1,6 +1,6 @@
 ---
 title: "开发指南"
-description: "在独立环境运行校验，了解业务内核、四端和数据库的边界。"
+description: "在本机打开进销存、跑测试，了解技术架构和代码在哪。"
 weight: 10
 type: docs
 icon: fa-solid fa-book-open

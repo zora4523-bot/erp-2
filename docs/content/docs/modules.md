@@ -1,44 +1,69 @@
 ---
-title: "开源组件与自有模块"
-description: "复用交易与凭证的标准流程。把企业隔离、业务约束、角色体验和外部服务留在独立模块。"
+title: "代码地图"
+description: "服务器、页面、测试和工具各在哪里，新功能该往哪里加。"
 weight: 30
 type: docs
 ---
 
-## 复用表
+## 服务器 `apps/server`
 
-| 业务问题 | 优先使用 | 项目自己负责 |
-|---|---|---|
-| 商品、计量和报价 | `product`、`uom`、价目表和税种 | 多码冲突、最小计量、价格授权、成交快照及改价审批 |
-| 销售与采购 | `sale_management`、`sale_stock`、`purchase_stock` | 快捷开单、部分终止、退款差异、从原单生成退单 |
-| 库存 | `stock`、`stock_account`、`product_expiry` | 范围预留、在途、禁止负库存、批次约束与并发复核 |
-| 应收应付 | `account`、`l10n_cn` | 客户期初、账户权限、多笔核销、渠道回执、中国税务与报表适配 |
-| 交付与报表 | QWeb、列表和透视表 | 受控模板、过滤敏感字段、期间口径、打印与补打 |
-| 扩展业态 | `mrp`、`point_of_sale`、会员及促销组件 | 按客户样本另验工单、物料、交班、积分与组合促销。首期关闭 |
+| 文件 | 负责什么 |
+|---|---|
+| `local.py` | 本机一键启动：起一个自己的 PostgreSQL，建表、放示例数据，再启动程序 |
+| `erp/__main__.py` | 命令行：`migrate` 建表升级，`vendor` 建厂商账号，`demo` 放示例数据 |
+| `erp/config.py` | 所有配置，都从环境变量读 |
+| `erp/main.py` | 程序入口：挂上各组接口，统一错误提示，安全响应头，发网页文件 |
+| `erp/db.py` | 连接池、每个请求的事务、`Work`（谁、哪家企业、能做什么）、建表升级 |
+| `erp/rules.py` | 单据种类、收付款种类、权限、岗位，以及移动平均成本的算法 |
+| `erp/engine.py` | 审核、反审核、收付款、核销。库存、成本、往来和资金只在这里变动 |
+| `erp/docs.py` | 货单接口：开单、改草稿、审核、作废、查询、转单 |
+| `erp/money.py` | 钱的接口：收付款、收支、互转、核销、对账单、资金账户 |
+| `erp/catalog.py` | 资料：商品、分类、客户、供应商、仓库、图片、设置、日志 |
+| `erp/reports.py` | 库存查询、收发存、销售和进货统计、经营利润、首页 |
+| `erp/sheets.py` | Excel 模板、导入和导出 |
+| `erp/auth.py` | 登录、注册、切换企业、加入码、员工管理、开通企业 |
+| `erp/vendor.py` | 厂商后台：开通企业、续期、改账号数、暂停、替客户重设密码 |
+| `erp/demo.py` | 示例企业和示例单据 |
+| `erp/migrations/` | 平台库和业务库的建表脚本，按编号执行 |
 
-[Odoo 社区版源码](https://github.com/odoo/odoo/tree/cf007e941583afe66c07b11733ab2f18f2938746)是安装来源。实验不使用企业版。中国科目模板的装载不能证明已支持数电票、税务申报或本地全部报表。
+## 页面 `apps/web/src`
 
-## 四个 OCA 组件
+| 文件 | 负责什么 |
+|---|---|
+| `main.tsx` | 页面地址和登录前后的切换 |
+| `shell.tsx` | 电脑的侧边菜单，手机的底部导航和“开单”按钮 |
+| `api.ts` | 调接口、出错提示、安全重试、缓存刷新 |
+| `session.tsx` | 当前账号、企业、权限，以及零点刷新“今天” |
+| `ui.tsx` | 通用部件：选择框（手机上是从底部弹出的列表）、对话框、提示 |
+| `format.ts` | 金额、数量、日期的显示 |
+| `kinds.ts` | 单据种类的名字和颜色 |
+| `pages/` | 各个页面：首页、单据列表和开单、单据详情、商品、往来、库存、收付款、报表、员工和设置、打印、厂商后台 |
+| `style.css` | 全部样式 |
 
-对照固定提交的 `__manifest__.py` 记录。实际授权仍需核对对应代码和第三方文件。
+## 测试 `apps/server/tests`
 
-| 模块及版本 | 清单许可 | 作用与适用边界 |
-|---|---|---|
-| [stock_no_negative 19.0.1.0.1](https://github.com/OCA/stock-logistics-workflow/tree/e3cab0003d9338e4318f4e8d61936b293d0099b7/stock_no_negative) | AGPL-3 | 拦截部分负库存情形。抢最后一件时还要在同一事务复查足额预留 |
-| [queue_job 19.0.2.7.0](https://github.com/OCA/queue/tree/6d4d61c1824ce718c64d8f5cb4ebcb06888904e4/queue_job) | LGPL-3 | 后台可重试任务。任务完成后队列键可重新使用，不能用作永久交易凭证 |
-| [auditlog 19.0.2.0.2](https://github.com/OCA/server-tools/tree/a55c1274e9f8bbf8c8b00efb688b1850c02fe1e6/auditlog) | AGPL-3 | 模型级日志补充。业务理由、批准人和关键差异另记，敏感值须过滤 |
-| [report_xlsx 19.0.1.0.4](https://github.com/OCA/reporting-engine/tree/8f62a3d52835a88cdb0256660dcd916a7662fe99/report_xlsx) | AGPL-3 | 工作簿渲染。查询、下载时授权与可执行公式过滤由报表层负责 |
+| 文件 | 测什么 |
+|---|---|
+| `support.py` | 临时 PostgreSQL、真实的 HTTP 服务，`Shop` 帮你开企业、建资料、开单，`check` 核对各种余额都等于流水合计 |
+| `test_flow.py` | 业务流程：数量、成本、欠款、资金每一步都和手工算的一致 |
+| `test_people.py` | 谁能看什么、能做什么；几家企业之间互相看不见 |
+| `test_queries.py` | 所有查询接口的所有筛选条件都试一遍，新接口会自动加入 |
+| `test_load.py` | 很多人同时用：不超卖、不重复开单、不卡死，账始终对得上 |
+| `test_sheets.py` | Excel 导入导出，以及算钱用的小函数 |
 
-仓库中的上游锁位于 `tests/odoo/sources.json`。当前隔离脚本提取四个仓库，账套 A 装载其中的防负库存与队列模块。日志和工作簿仍需在产品集成时验收。
+## 工具和文档
 
-## 自有模块依赖
+| 位置 | 内容 |
+|---|---|
+| `tools/app_openapi.py` | 从程序导出接口说明到 `docs/static/openapi/app.json`，每个接口一句中文说明 |
+| `tools/docs.sh`、`tools/check_site.py` | 生成文档站、检查站内链接 |
+| `docs/` | 本站源文件。生成的 `docs/public/` 不入库 |
+| `Makefile` | 常用命令，`make help` 可以列出来 |
 
-| 目录 | 边界 | 先实现的测试 |
-|---|---|---|
-| `addons/merchant_core` | 独立业务插件起点，其他商户插件首先依赖它 | 同一企业成员能绑定已允许门店，未授权者不能读写范围 |
-| `apps/control` | 企业生命周期和订阅编排 | 开通工单中途失败时不开放业务入口，重复回调不延长两次权益 |
-| `apps/agent_worker` | 工具注册、对象范围与预算 | 业务契约变化后仍只有四个工具，委托凭据不可确认 |
-| `apps/desktop` 与 `apps/mobile` | 独立客户端约束和共享业务状态 | 结果冲突时查询原请求，禁止自动创建第二份业务单 |
-| `reference` | 契约、成本与接管的顺序行为样例 | 反例先于实现。业务模块不可把这些模拟授权对象直接作为生产实现 |
+## 新功能往哪加
 
-后续在 `addons` 里按依赖顺序新增 `merchant_trade`、`merchant_stock`、`merchant_cash`、`merchant_reports` 与接口适配器。跨模块动作由业务服务编排。报表只读，严禁直接写库存余额。每项新扩展要求迁移测试和退出路径。外部登录、支付、推送、签名和推理均经适配器替换。
+- 新的单据种类：先在 `rules.py` 的 `DOCS` 里登记它对库存和欠款的影响，再在 `docs.py` 核对内容，在 `engine.py` 记账。
+- 新的钱的单：在 `rules.py` 的 `CASHES` 里登记，记账写在 `engine.py`。
+- 新的权限：加进 `rules.py` 的 `PERMS`，再决定哪些岗位默认带上。页面按权限显示菜单。
+- 新的报表：写在 `reports.py`，只读已审核的单据和流水，不另存一份数字。
+- 新的表或字段：在 `migrations/biz/` 新增脚本。新表要带 `company` 列、打开行级隔离，并给 `erp_app` 最小的权限。

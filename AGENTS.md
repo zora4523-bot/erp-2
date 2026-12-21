@@ -2,14 +2,15 @@
 
 ## 改动入口
 
-- 先阅读 [开发指南](docs/content/docs/start.md)、[架构](docs/content/docs/architecture.md)、[验收清单](docs/content/verify/gates.md)和 [许可分界](LICENSE.md)。确定当前修改针对哪个动作、哪个岗位、哪个企业以及一条必须失败的路径。
-- 业务方法位于 Odoo 插件，平台编排只管理企业生命周期。参考行为代码和测试身份不能导入生产鉴权。
-- 所有接口的源文件位于 `docs/static/openapi/`。有破坏性的变化同时更新消费端、接口版本、用例与升级说明。任何新增操作默认不允许模型调用。
-- 客户端和接口只可引用边界内允许的代码。模型不得自行确认、审批、付款、打印或跨企业查询。不要将密钥、用户凭据、真实客户数据、第三方安装包或本地路径放入示例与提交。
+- 先读[从这里开始](docs/content/docs/start.md)、[技术架构](docs/content/docs/architecture.md)和[代码地图](docs/content/docs/modules.md)。确定这次修改针对哪个动作、哪个岗位、哪家企业，以及一条必须被拒绝的路径。
+- 服务器在 `apps/server`，页面在 `apps/web`。每张业务表都带企业编号并打开行级隔离；库存、往来、资金三本流水只增不改；金额用 Decimal，接口里用字符串。库存、成本、往来和资金只在 `erp/engine.py` 里变动，并按固定顺序加锁。
+- 新增会动账的动作时，重复提交、同时操作和越权各写一条测试。新表要带 `company` 列、打开行级隔离，并只给 `erp_app` 需要的权限。表结构改动写成 `erp/migrations/` 里编号更大的新脚本。
+- 不要把密钥、用户凭据、真实客户数据、第三方安装包或本地路径放进代码、示例和提交。
 
 ## 验证
 
-- `make test` 检查 Python 契约与业务规则，`make test-clients` 检查两端状态，`make verify` 再构建并核对文档输出。完整环境要求见根目录说明。
-- 改 Odoo、估值、角色或通知时，用 `make lab-odoo` 在一次性实例复测。恢复相关修改另跑 `make lab-pg`。明确区分实跑结果、归档样本和设计要求。
-- 站点使用 [OINK](https://oink.pgsty.com/docs/start/) Hugo 模块。站点自有部分为 `docs/hugo.yml`、`docs/data`、`docs/content`、`docs/static`、`docs/assets` 与构建检查脚本。优先使用内置组件和 Markdown，不直接编辑依赖缓存或生成目录。保持站点预览仅绑定本机，核查中文搜索、暗色、手机、图表和接口。
-- 发布时只列入仓库源码，核对 REUSE 清单与第三方来源。记录构建版本、实际覆盖和未验证条件。
+- 改了服务器跑 `make -j5 test-app`，它会自己起临时数据库，不碰 `.lab/` 里的数据。改了页面先 `make web`，再在电脑和手机宽度下各看一遍。
+- 改了接口跑 `make api`，重新导出 `docs/static/openapi/app.json`，并给新接口在 `tools/app_openapi.py` 里写一句中文说明。
+- 行为变了就同步 `docs/content` 里对应的页面。提交前跑 `make verify`：测试、核对接口说明、生成文档站并检查链接。
+- 文档站使用 [OINK](https://oink.pgsty.com/docs/start/) Hugo 模块。站点自有部分为 `docs/hugo.yml`、`docs/data`、`docs/content`、`docs/static`、`docs/assets` 与 `tools/` 里的脚本。优先用内置组件和 Markdown，不直接编辑依赖缓存或生成目录。站点预览只绑定本机。
+- 发布时只列入仓库源码，核对 REUSE 清单与第三方来源。

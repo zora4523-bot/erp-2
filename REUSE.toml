@@ -1,13 +1,13 @@
 version = 1
 
 [[annotations]]
-path = ["addons/**", "apps/agent_worker/**", "apps/control/**", "reference/**", "tests/**", "tools/**", "examples/**", "Makefile", ".gitattributes", ".gitignore"]
+path = ["apps/server/**", "tools/**", "Makefile", ".gitattributes", ".gitignore"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 ERP 2 contributors"
 SPDX-License-Identifier = "AGPL-3.0-only"
 
 [[annotations]]
-path = ["apps/mobile/**", "apps/desktop/**", "docs/static/openapi/**"]
+path = ["apps/web/**", "docs/static/openapi/**"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 ERP 2 contributors"
 SPDX-License-Identifier = "Apache-2.0"
