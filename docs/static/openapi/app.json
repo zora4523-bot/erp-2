@@ -5480,6 +5480,154 @@
     ]
    }
   },
+  "/api/export/compare": {
+   "get": {
+    "description": "进销对比分析导出 Excel：沿用报表权限、筛选、分组与口径。",
+    "operationId": "export_compare_api_export_compare_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "since",
+      "required": true,
+      "schema": {
+       "format": "date",
+       "title": "Since",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "until",
+      "required": true,
+      "schema": {
+       "format": "date",
+       "title": "Until",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "warehouse",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Warehouse"
+      }
+     },
+     {
+      "in": "query",
+      "name": "category",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Category"
+      }
+     },
+     {
+      "in": "query",
+      "name": "brand",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Brand",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "maker",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Maker"
+      }
+     },
+     {
+      "in": "query",
+      "name": "note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "q",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Q",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "group",
+      "required": false,
+      "schema": {
+       "default": "product",
+       "enum": [
+        "product",
+        "day",
+        "month"
+       ],
+       "title": "Group",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+        "schema": {
+         "format": "binary",
+         "type": "string"
+        }
+       }
+      },
+      "description": "进销对比分析 Excel 工作簿"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "按品牌、制单人、备注等条件导出进销对比分析",
+    "tags": [
+     "Excel"
+    ]
+   }
+  },
   "/api/export/docs": {
    "get": {
     "operationId": "export_docs_api_export_docs_get",
@@ -9850,6 +9998,42 @@
         }
        ],
        "title": "Category"
+      }
+     },
+     {
+      "in": "query",
+      "name": "brand",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Brand",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "maker",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Maker"
+      }
+     },
+     {
+      "in": "query",
+      "name": "note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Note",
+       "type": "string"
       }
      },
      {
