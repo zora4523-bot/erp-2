@@ -9,6 +9,7 @@ export type Me = {
   invites: { id: number; name: string }[]      // 添加了他、还没填加入码的企业
   blocked?: string
   company: null | {
+    generation?: number; edition?: number
     id: number; name: string; expires: string; seats: number; today: string; now: string; warehouses: number[] | null
     settings: { auto_approve: boolean; allow_negative: boolean; price_memory: boolean; points_rate?: string; lock_date?: string; print_title?: string; print_phone?: string; print_address?: string; print_foot?: string }
     member: { name: string; role: string; role_name: string; perms: string[]; see_cost: boolean; own_only: boolean }

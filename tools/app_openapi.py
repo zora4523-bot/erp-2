@@ -126,6 +126,7 @@ NAMES = {
     "PUT /api/product-kits/{ref}": "修改商品套餐及其定价",
     "POST /api/product-kits/{ref}/status": "启用或停用商品套餐",
     "POST /api/product-kits/{ref}/expand": "按批发价或零售价分摊套餐金额并展开商品行",
+    "GET /api/retail/tickets": "按小票或商品明细查看收银与退款记录",
 }
 GROUPS = [  # 按路径开头分组，先写的先匹配
     ("/api/retail", "零售和积分"),
