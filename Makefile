@@ -8,6 +8,7 @@ SUITES += transfer_log
 SUITES += kit_image
 SUITES += product_batch
 SUITES += move_tools
+SUITES += exchange_tools
 PORT ?= 1313
 HOST ?= 127.0.0.1
 APP_PORT ?= 8000

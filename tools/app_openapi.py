@@ -142,6 +142,7 @@ NAMES = {
     "POST /api/products/batch/preview": "在保存前核对每项商品的原值、新值和变更限制",
     "POST /api/products/batch/apply": "按预览版本一次性保存确认过的商品变更",
     "GET /api/export/stock-moves": "按商品、仓库与来源筛选导出收发流水和可核对的结存",
+    "GET /api/exchanges/export": "按条件导出积分兑换单、实际积分和实收积分",
 }
 GROUPS = [  # 按路径开头分组，先写的先匹配
     ("/api/transfers", "收付款和收支"),

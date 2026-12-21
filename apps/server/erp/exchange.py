@@ -3,7 +3,7 @@ import datetime as dt
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Response
 from pydantic import BaseModel, Field
 
 from . import docs, retail_core
@@ -15,6 +15,27 @@ router = APIRouter(prefix="/api/exchanges")
 Points = Annotated[Decimal, Field(gt=0, max_digits=14, decimal_places=2)]
 UnitPoints = Annotated[Decimal, Field(gt=0, max_digits=12, decimal_places=4)]
 PosQty = Annotated[Decimal, Field(gt=0, max_digits=15, decimal_places=6)]
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+EXPORT_LIMIT = 20000
+EXPORT_PAGE_SIZE = 200
+STATES = {"draft": "未审核", "done": "已审核", "void": "已作废"}
+EXPORT_HEAD = [
+    "单号",
+    "日期",
+    "客户",
+    "仓库",
+    "商品",
+    "数量",
+    "单据积分",
+    "实际积分",
+    "实收积分",
+    "整单优惠",
+    "实收减免",
+    "制单人",
+    "审核人",
+    "状态",
+    "备注",
+]
 
 
 class ExchangeLineIn(BaseModel):
@@ -113,8 +134,8 @@ async def detail(w: Work, ref: int) -> dict:
     w.in_warehouse(d["warehouse"])
     if not docs.mine(w, d):
         raise Stop(403, "这张兑换单不是你经手的")
-    lines = [dict(x) for x in await w.db.fetch("""SELECT l.n, l.product, p.code, p.barcode, l.name, l.spec, l.unit, l.qty,
-        el.unit_points, el.points, l.note
+    lines = [dict(x) for x in await w.db.fetch("""SELECT l.n, l.product, p.code, p.barcode, p.active AS product_active,
+        l.name, l.spec, l.unit, l.qty, el.unit_points, el.points, l.note
         FROM doc_line l
         JOIN exchange_line el ON el.doc = l.doc AND el.n = l.n
         JOIN product p ON p.id = l.product
@@ -133,24 +154,10 @@ async def detail(w: Work, ref: int) -> dict:
     }
 
 
-@route(router, "GET", "/{ref}")
-async def read(w: Work, ref: int):
-    return await detail(w, ref)
-
-
-@route(router, "POST", "/{ref}/act")
-async def act(w: Work, ref: int, body: docs.Act):
-    retail_core.exchange_access(w)
-    if not await w.db.fetchval("SELECT 1 FROM exchange WHERE doc = $1", ref):
-        raise Stop(404, "找不到这张兑换单")
-    res = await retail_core.change_exchange(w, ref, body.do)
-    out = await detail(w, ref)
-    return out | ({"repeated": True} if res.get("repeated") else {})
-
-
 @route(router, "GET", "")
 async def listing(w: Work, q: str = "", status: Literal["", "draft", "done", "void"] = "", party: int | None = None,
-                  warehouse: int | None = None, since: dt.date | None = None, until: dt.date | None = None,
+                  warehouse: int | None = None, product: int | None = None, maker: int | None = None,
+                  since: dt.date | None = None, until: dt.date | None = None,
                   page: Annotated[int, Query(ge=1, le=100000)] = 1, size: Annotated[int, Query(ge=1, le=200)] = 20):
     retail_core.exchange_access(w)
     if since and until and since > until:
@@ -161,13 +168,22 @@ async def listing(w: Work, q: str = "", status: Literal["", "draft", "done", "vo
         where.append(f"d.status = {a(status)}")
     else:
         where.append("d.status <> 'void'")
-    if q := q.strip():
-        like = a(f"%{q}%")
-        where.append(f"(d.no ILIKE {like} OR d.note ILIKE {like} OR p.name ILIKE {like} OR p.pinyin ILIKE {like} OR EXISTS (SELECT 1 FROM doc_line l WHERE l.doc = d.id AND l.name ILIKE {like}))")
+    for tok in q.split()[:5]:
+        like = a(f"%{tok}%")
+        where.append(
+            f"(d.no ILIKE {like} OR d.note ILIKE {like} OR p.name ILIKE {like} OR p.pinyin ILIKE {like} OR p.phone ILIKE {like}"
+            f" OR EXISTS (SELECT 1 FROM member m WHERE m.account = d.maker AND m.name ILIKE {like})"
+            f" OR EXISTS (SELECT 1 FROM doc_line l JOIN product g ON g.id = l.product WHERE l.doc = d.id"
+            f" AND (l.name ILIKE {like} OR l.spec ILIKE {like} OR g.code ILIKE {like} OR g.barcode ILIKE {like} OR g.pinyin ILIKE {like})))"
+        )
     if party is not None:
         where.append(f"t.party = {a(party)}")
     if warehouse is not None:
         where.append(f"d.warehouse = {a(warehouse)}")
+    if product is not None:
+        where.append(f"EXISTS (SELECT 1 FROM doc_line l WHERE l.doc = d.id AND l.product = {a(product)})")
+    if maker is not None:
+        where.append(f"d.maker = {a(maker)}")
     if since:
         where.append(f"d.date >= {a(since)}")
     if until:
@@ -189,7 +205,7 @@ async def listing(w: Work, q: str = "", status: Literal["", "draft", "done", "vo
         {base}""", *a.values)
     rows = await w.db.fetch(f"""SELECT d.id, d.no, d.date, d.status, t.party, p.name AS party_name,
         p.active AS party_active, p.salesman AS party_salesman, d.warehouse, wh.name AS warehouse_name,
-        m.name AS maker_name, a.name AS approver_name, e.doc_points, e.actual_points, e.paid_points,
+        d.maker, m.name AS maker_name, a.name AS approver_name, e.doc_points, e.actual_points, e.paid_points,
         d.note, d.created_at, x.brief, x.count AS lines, x.qty
         FROM (SELECT d.id {base} ORDER BY d.date DESC, d.id DESC LIMIT {a(size)} OFFSET {a((page - 1) * size)}) pick
         JOIN doc d ON d.id = pick.id
@@ -231,3 +247,88 @@ async def listing(w: Work, q: str = "", status: Literal["", "draft", "done", "vo
         "waive_points": sums["actual_points"] - sums["paid_points"],
         "party_points": party_points,
     }
+
+
+@route(
+    router,
+    "GET",
+    "/export",
+    response_class=Response,
+    responses={
+        200: {
+            "description": "积分兑换 Excel 工作簿",
+            "content": {XLSX: {"schema": {"type": "string", "format": "binary"}}},
+        }
+    },
+)
+async def export(
+    w: Work,
+    q: str = "",
+    status: Literal["", "draft", "done", "void"] = "",
+    party: int | None = None,
+    warehouse: int | None = None,
+    product: int | None = None,
+    maker: int | None = None,
+    since: dt.date | None = None,
+    until: dt.date | None = None,
+):
+    retail_core.exchange_access(w)
+    if since and until and since > until:
+        raise Stop(422, "开始日期不能晚于结束日期")
+    from . import sheets
+
+    rows = await sheets.everything(
+        lambda page: listing(
+            w,
+            q=q,
+            status=status,
+            party=party,
+            warehouse=warehouse,
+            product=product,
+            maker=maker,
+            since=since,
+            until=until,
+            page=page,
+            size=EXPORT_PAGE_SIZE,
+        ),
+        EXPORT_LIMIT,
+    )
+    return await sheets.sheet(
+        "积分兑换",
+        EXPORT_HEAD,
+        [
+            [
+                x["no"],
+                x["date"].isoformat() if isinstance(x["date"], dt.date) else str(x["date"] or ""),
+                x["party_name"] or "",
+                x["warehouse_name"] or "",
+                f"{x['brief']} 等 {x['lines']} 种" if (x["lines"] or 0) > 3 else (x["brief"] or ""),
+                ZERO if x["qty"] is None else x["qty"],
+                x["doc_points"],
+                x["actual_points"],
+                x["paid_points"],
+                x["discount_points"],
+                x["waive_points"],
+                x["maker_name"] or "",
+                x["approver_name"] or "",
+                STATES.get(x["status"], x["status"]),
+                x["note"] or "",
+            ]
+            for x in rows
+        ],
+    )
+
+
+@route(router, "GET", "/{ref}")
+async def read(w: Work, ref: int):
+    return await detail(w, ref)
+
+
+@route(router, "POST", "/{ref}/act")
+async def act(w: Work, ref: int, body: docs.Act):
+    retail_core.exchange_access(w)
+    if not await w.db.fetchval("SELECT 1 FROM exchange WHERE doc = $1", ref):
+        raise Stop(404, "找不到这张兑换单")
+    res = await retail_core.change_exchange(w, ref, body.do)
+    out = await detail(w, ref)
+    return out | ({"repeated": True} if res.get("repeated") else {})
