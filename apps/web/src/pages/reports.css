@@ -1,0 +1,18 @@
+@media (max-width: 899px) {
+  .report-period .range.own {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+
+  .report-period .range.own .select { grid-column: 1 / -1; }
+
+  .report-period .range.own .input {
+    width: 100%;
+    min-width: 0;
+    padding-inline: 6px;
+  }
+}
+
+@media (max-width: 360px) {
+  .report-period .range.own .input { font-size: 14px; }
+}
