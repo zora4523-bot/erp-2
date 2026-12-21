@@ -2,7 +2,7 @@ import type { UseQueryResult } from '@tanstack/react-query'
 import { ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Search as SearchIcon, X } from 'lucide-react'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type InputHTMLAttributes, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Link, useNavigate, useSearchParams } from 'react-router'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { ApiError, refresh, useGet, type Params, type Row } from './api'
 import { range } from './format'
 
@@ -24,15 +24,16 @@ export function useLater<T>(value: T, ms = 250) {
 /** 筛选条件放在网址里：返回上一页时条件还在，也能把网址发给同事。 */
 export function useFilters<T extends Record<string, string>>(defaults: T) {
   const [params, setParams] = useSearchParams()
+  const { pathname } = useLocation()
   const now = Object.fromEntries(Object.entries(defaults).map(([k, v]) => [k, params.get(k) ?? v])) as T
   const set = useCallback((change: Partial<Record<keyof T | 'page', string>>) => {
-    setParams((old) => {
-      const next = new URLSearchParams(old)
-      if (!('page' in change)) next.delete('page')
-      for (const [k, v] of Object.entries(change)) (v as string) === (defaults[k] ?? '') ? next.delete(k) : next.set(k, v as string)
-      return next
-    }, { replace: true })
-  }, [setParams]) // eslint-disable-line
+    // BrowserRouter 已更新网址时，上一帧的筛选器可能仍在屏幕上。连续修改时只合并到最新条件。
+    if (window.location.pathname !== pathname) return
+    const next = new URLSearchParams(window.location.search)
+    if (!('page' in change)) next.delete('page')
+    for (const [k, v] of Object.entries(change)) (v as string) === (defaults[k] ?? '') ? next.delete(k) : next.set(k, v as string)
+    setParams(next, { replace: true })
+  }, [pathname, setParams]) // eslint-disable-line
   return [now, set, Number(params.get('page') ?? 1)] as const
 }
 
