@@ -30,7 +30,7 @@ cards:
       icon: fa-solid fa-receipt
       url: business/sale/
     - title: 调用接口
-      desc: 登录、开单、处理错误和断网重试，以及全部 76 个接口。
+      desc: 登录、开单、处理错误和断网重试，以及全部 77 个接口。
       icon: fa-solid fa-code
       url: api/
     - title: 跑测试
