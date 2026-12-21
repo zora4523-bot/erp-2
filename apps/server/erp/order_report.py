@@ -1,17 +1,158 @@
-"""销售和进货订单履约统计报表（X10/X11）。"""
+"""销售和进货订单履约统计报表与导出（X10/X11/W049/W050）。"""
 import datetime as dt
+from decimal import Decimal
 from typing import Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 
 from .auth import route
-from .catalog import Page, Size, words
-from .db import Args, Work
+from .catalog import Page, Size
+from .db import Args, Work, plain
 from .docs import DOC_HANDLERS
-from .report_scope import LINE_WAREHOUSE
-from .rules import Stop
+from .report_scope import DOC_MAKER, LINE_WAREHOUSE, SALES_STAFF
+from .rules import ZERO, Stop
 
 router = APIRouter(prefix="/api")
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+EXPORT_LIMIT = 20000
+EXPORT_PAGE_SIZE = 500
+
+
+def _gate(w: Work, side: Literal["sales", "purchases"]) -> str:
+    w.need("report.view")
+    if side == "sales":
+        w.need("sale.view")
+        return "sale_order"
+    w.need("buy.view")
+    w.need_cost()
+    return "purchase_order"
+
+
+def _like(token: str) -> str:
+    return "%" + token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def _words(a: Args, text: str, *cols: str, extra=None) -> list[str]:
+    out = []
+    for token in text.split()[:5]:
+        p = a(_like(token))
+        parts = [f"{c} ILIKE {p} ESCAPE '\\'" for c in cols]
+        if extra is not None:
+            parts.append(extra(p))
+        out.append("(" + " OR ".join(parts) + ")")
+    return out
+
+
+def _num(x: Decimal) -> Decimal:
+    return ZERO if x == 0 else x
+
+
+def _status_text(row: dict, open_label: str) -> str:
+    if row["closed"]:
+        return "已终止"
+    if row["open_qty"] == 0:
+        return "已完成"
+    if row["done_qty"] > 0:
+        return "部分完成"
+    return open_label
+
+
+def _build_export(
+    side: Literal["sales", "purchases"],
+    group: Literal["product", "party", "detail"],
+    open_only: bool,
+    see_stock: bool,
+    rows: list[dict],
+    summary: dict,
+) -> tuple[str, list[str], list[list]]:
+    sale = side == "sales"
+    side_label = "销售待交" if sale else "进货待收"
+    done_label = "已交" if sale else "已收"
+    open_label = "待交" if sale else "待收"
+    party_label = "客户" if sale else "供应商"
+    group_label = {"product": "按商品", "party": f"按{party_label}", "detail": "单行明细"}[group]
+    title = f"{side_label}-{group_label}"
+
+    metric_head = [
+        "原订数量", "原订金额",
+        f"{done_label}数量", f"{done_label}金额",
+        f"{open_label}数量", f"{open_label}金额",
+        *(["终止数量", "终止金额"] if not open_only else []),
+        *(["当前库存"] if see_stock else []),
+    ]
+
+    def metrics(x: dict) -> list:
+        return [
+            _num(x["order_qty"]), _num(x["order_amount"]),
+            _num(x["done_qty"]), _num(x["done_amount"]),
+            _num(x["open_qty"]), _num(x["open_amount"]),
+            *([_num(x["closed_qty"]), _num(x["closed_amount"])] if not open_only else []),
+            *([_num(x["stock"])] if see_stock else []),
+        ]
+
+    if group == "product":
+        head = ["商品编号", "商品名称", "规格", "类别", "品牌", "条码", "基本单位", "单数", f"{party_label}数", *metric_head]
+        body = [
+            [
+                str(x["code"] or ""),
+                str(x["name"] or ""),
+                str(x["spec"] or ""),
+                str(x["category_name"] or ""),
+                str(x["brand"] or ""),
+                str(x["barcode"] or ""),
+                str(x["unit"] or ""),
+                x["docs"],
+                x["parties"],
+                *metrics(x),
+            ]
+            for x in rows
+        ]
+        if rows:
+            body.append(["合计", f"共 {summary['count']} 种商品", "", "", "", "", "", summary["docs"], "", *metrics(summary)])
+        return title, head, body
+
+    if group == "party":
+        head = [party_label, "单数", "商品种数", *metric_head]
+        body = [[str(x["name"] or ""), x["docs"], x["products"], *metrics(x)] for x in rows]
+        if rows:
+            body.append(["合计", summary["docs"], "", *metrics(summary)])
+        return title, head, body
+
+    head = [
+        "订单号", "订单日期", "行号", "状态", party_label, "仓库", "制单人",
+        *(["销售业务员"] if sale else []),
+        "商品编号", "商品名称", "规格", "类别", "品牌", "条码", "基本单位",
+        *metric_head,
+    ]
+    body = [
+        [
+            str(x["no"] or ""),
+            x["date"].isoformat() if isinstance(x["date"], dt.date) else str(x["date"] or ""),
+            x["n"],
+            _status_text(x, open_label),
+            str(x["party_name"] or ""),
+            str(x["warehouse_name"] or ""),
+            str(x["maker_name"] or ""),
+            *([str(x["salesman_name"] or "")] if sale else []),
+            str(x["code"] or ""),
+            str(x["name"] or ""),
+            str(x["spec"] or ""),
+            str(x["category_name"] or ""),
+            str(x["brand"] or ""),
+            str(x["barcode"] or ""),
+            str(x["unit"] or ""),
+            *metrics(x),
+        ]
+        for x in rows
+    ]
+    if rows:
+        body.append([
+            "合计", f"共 {summary['count']} 行 / {summary['docs']} 张单", "", "", "", "", "",
+            *([""] if sale else []),
+            "", "", "", "", "", "", "",
+            *metrics(summary),
+        ])
+    return title, head, body
 
 
 @route(router, "GET", "/reports/orders", "report.view")
@@ -24,19 +165,20 @@ async def orders(
     warehouse: int | None = None,
     party: int | None = None,
     product: int | None = None,
+    category: int | None = None,
+    brand: str = "",
+    maker: int | None = None,
+    salesman: int | None = None,
+    maker_q: str = "",
+    salesman_q: str = "",
+    product_q: str = "",
     q: str = "",
     open_only: bool = False,
     page: Page = 1,
     size: Size = 50,
 ):
     """按订单日期统计销售待交或进货待收，支持按商品、往来单位和单行明细查看。"""
-    if side == "sales":
-        w.need("sale.view")
-        doc_type = "sale_order"
-    else:
-        w.need("buy.view")
-        w.need_cost()
-        doc_type = "purchase_order"
+    doc_type = _gate(w, side)
 
     if since and until and since > until:
         raise Stop(422, "开始日期不能晚于结束日期")
@@ -51,12 +193,30 @@ async def orders(
         where.append(f"d.date >= {a(since)}")
     if until is not None:
         where.append(f"d.date <= {a(until)}")
-    for col, val in ((LINE_WAREHOUSE, warehouse), ("d.party", party), ("l.product", product)):
+    for col, val in (
+        (LINE_WAREHOUSE, warehouse),
+        ("d.party", party),
+        ("l.product", product),
+        ("p.category", category),
+        (DOC_MAKER, maker),
+        ("d.salesman", salesman),
+    ):
         if val is not None:
             where.append(f"{col} = {a(val)}")
     if open_only:
         where.append("NOT d.closed AND l.done < l.base")
-    where += words(a, q, "p.name", "p.code", "p.spec", "p.barcode", "p.pinyin", "l.name", "t.name", "t.pinyin", "d.no", "d.note")
+
+    unit_barcode = lambda p: f"EXISTS (SELECT 1 FROM product_unit u WHERE u.product = p.id AND u.barcode ILIKE {p} ESCAPE '\\')"
+    where += _words(a, brand, "p.brand")
+    where += _words(a, maker_q, "coalesce(mk.name, '')")
+    where += _words(a, salesman_q, "coalesce(sm.name, '')")
+    where += _words(a, product_q, "p.code", "p.spec", "l.spec", "p.barcode", extra=unit_barcode)
+    where += _words(
+        a, q,
+        "p.name", "p.code", "p.spec", "p.barcode", "p.pinyin", "p.brand",
+        "l.name", "l.spec", "t.name", "t.pinyin", "d.no", "d.note",
+        extra=unit_barcode,
+    )
     if w.own:
         where.append(f"{a(w.account)} IN ({DOC_HANDLERS})")
     if order_warehouses is not None:
@@ -80,7 +240,10 @@ async def orders(
             d.id AS doc, d.no, d.date, d.closed,
             d.party, t.name AS party_name,
             {LINE_WAREHOUSE} AS warehouse, h.name AS warehouse_name,
-            l.n, l.product, p.code,
+            {DOC_MAKER} AS maker, mk.name AS maker_name,
+            d.salesman, sm.name AS salesman_name,
+            l.n, l.product, p.code, p.barcode, p.brand,
+            coalesce(cat.name, '') AS category_name,
             p.name AS product_name, p.spec AS product_spec,
             l.name AS line_name, l.spec AS line_spec, p.unit,
             l.base AS order_qty,
@@ -96,8 +259,11 @@ async def orders(
         FROM doc d
         JOIN doc_line l ON l.doc = d.id
         JOIN product p ON p.id = l.product
+        LEFT JOIN category cat ON cat.id = p.category
         JOIN party t ON t.id = d.party
         JOIN warehouse h ON h.id = {LINE_WAREHOUSE}
+        LEFT JOIN member mk ON mk.account = {DOC_MAKER}
+        LEFT JOIN {SALES_STAFF} sm ON sm.account = d.salesman
         WHERE {' AND '.join(where)}
     ), calc AS (
         SELECT
@@ -131,7 +297,9 @@ async def orders(
         sql = f"""{cte}
         SELECT
             c.product AS key, c.product,
-            max(c.code) AS code, max(c.product_name) AS name, max(c.product_spec) AS spec, max(c.unit) AS unit,
+            max(c.code) AS code, max(c.barcode) AS barcode,
+            max(c.category_name) AS category_name, max(c.brand) AS brand,
+            max(c.product_name) AS name, max(c.product_spec) AS spec, max(c.unit) AS unit,
             count(DISTINCT c.doc) AS docs, count(DISTINCT c.party) AS parties,
             sum(c.order_qty) AS order_qty, sum(c.done_qty) AS done_qty, sum(c.open_qty) AS open_qty, sum(c.closed_qty) AS closed_qty,
             sum(c.order_amount) AS order_amount, sum(c.done_amount) AS done_amount, sum(c.open_amount) AS open_amount, sum(c.closed_amount) AS closed_amount
@@ -165,7 +333,9 @@ async def orders(
         SELECT
             c.doc || '-' || c.n AS key, c.doc, c.no, c.date, c.closed, c.n,
             c.party, c.party_name, c.warehouse, c.warehouse_name,
-            c.product, c.code, c.line_name AS name, c.line_spec AS spec, c.unit,
+            c.maker, c.maker_name, c.salesman, c.salesman_name,
+            c.product, c.code, c.barcode, c.category_name, c.brand,
+            c.line_name AS name, c.line_spec AS spec, c.unit,
             c.order_qty, c.done_qty, c.open_qty, c.closed_qty,
             c.order_amount, c.done_amount, c.open_amount, c.closed_amount
             {', coalesce(i.qty, 0) AS stock' if see_stock else ''}
@@ -176,3 +346,88 @@ async def orders(
 
     rows = [dict(r) for r in await w.db.fetch(sql, *a.values)]
     return {"rows": rows, "page": page, "size": size, "side": side, "group": group, **dict(sums)}
+
+
+@route(
+    router,
+    "GET",
+    "/export/orders",
+    "report.view",
+    response_class=Response,
+    responses={
+        200: {
+            "description": "订单履约统计 Excel 工作簿",
+            "content": {XLSX: {"schema": {"type": "string", "format": "binary"}}},
+        }
+    },
+)
+async def export_orders(
+    w: Work,
+    side: Literal["sales", "purchases"] = "sales",
+    group: Literal["product", "party", "detail"] = "product",
+    since: dt.date | None = None,
+    until: dt.date | None = None,
+    warehouse: int | None = None,
+    party: int | None = None,
+    product: int | None = None,
+    category: int | None = None,
+    brand: str = "",
+    maker: int | None = None,
+    salesman: int | None = None,
+    maker_q: str = "",
+    salesman_q: str = "",
+    product_q: str = "",
+    q: str = "",
+    open_only: bool = False,
+):
+    """按当前筛选、分组和权限导出销售待交或进货待收统计 Excel 工作簿。"""
+    _gate(w, side)
+    from . import sheets
+
+    first: dict | None = None
+
+    async def read(page: int) -> dict:
+        nonlocal first
+        r = await orders(
+            w,
+            side=side,
+            group=group,
+            since=since,
+            until=until,
+            warehouse=warehouse,
+            party=party,
+            product=product,
+            category=category,
+            brand=brand,
+            maker=maker,
+            salesman=salesman,
+            maker_q=maker_q,
+            salesman_q=salesman_q,
+            product_q=product_q,
+            q=q,
+            open_only=open_only,
+            page=page,
+            size=EXPORT_PAGE_SIZE,
+        )
+        if first is None:
+            first = r
+        return r
+
+    rows = await sheets.everything(read, EXPORT_LIMIT)
+    assert first is not None
+    see_stock = w.can("stock.view")
+    title, head, body = _build_export(side, group, open_only, see_stock, rows, first)
+    company_title = w.settings.get("print_title") or w.me["tenant_name"]
+    if since and until:
+        period = f"{since} 至 {until}"
+    elif since:
+        period = f"{since} 起"
+    elif until:
+        period = f"截至 {until}"
+    else:
+        period = "全部日期"
+    scope_label = ("仅待交" if side == "sales" else "仅待收") if open_only else "全部订单"
+    parts = [title, company_title, period, scope_label, f"共 {first['count']} 条 / {first['docs']} 张单"]
+    if see_stock:
+        parts.append(f"当前授权库存（按商品去重）{plain(first['stock'])}")
+    return await sheets.sheet(title, head, body, "　".join(parts))
