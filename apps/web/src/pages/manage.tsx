@@ -72,12 +72,20 @@ function MemberForm({ d, m, onClose }: { d: Row; m?: Row; onClose: () => void })
 export function Settings() {
   const { settings, company, today } = useMe(), homes = useGet('/warehouses', { all: true }), [form, setForm] = useState<Row | 'new' | null>(null)
   const [f, setF] = useState({ name: company.name, print_title: settings.print_title ?? '', print_phone: settings.print_phone ?? '', print_address: settings.print_address ?? '', print_foot: settings.print_foot ?? '' }), [lock, setLock] = useState(settings.lock_date ?? '')
+  const [rate, setRate] = useState(String(settings.points_rate ?? '0'))
   const [save, busy] = useSubmit(async (x: Row) => (await put('/settings', x), await refresh(), toast('已保存')))
   return (
     <Page title="系统设置">
       <section className="card pad"><h2>开单规则</h2>
         <Toggle label="保存就生效" hint="打开：保存时直接审核，库存和欠款马上变。关闭：要有审核权限的人审核后才生效。" on={settings.auto_approve} disabled={busy} onChange={(auto_approve) => save({ auto_approve })} />
         <Toggle label="允许卖成负库存" hint="打开后库存不够也能出库，适合先卖后补进货单。" on={settings.allow_negative} disabled={busy} onChange={(allow_negative) => save({ allow_negative })} />
+        <form className="sum-line" onSubmit={(e) => { e.preventDefault(); save({ points_rate: rate }) }}>
+          <label htmlFor="points-rate">每元积多少分<small className="sub">按会员零售实收金额累计，填 0 关闭。退货按原单扣回。</small></label>
+          <span className="row" style={{ flexWrap: 'nowrap' }}>
+            <Text id="points-rate" type="number" required value={rate} min="0" max="10000" step="0.0001" onChange={setRate} style={{ width: 90 }} />
+            <button className="btn" disabled={busy || rate === String(settings.points_rate ?? '0')}>保存</button>
+          </span>
+        </form>
         <Toggle label="记住每个客户的上次成交价" hint="下次给同一个客户开单时自动填上次的价。" on={settings.price_memory} disabled={busy} onChange={(price_memory) => save({ price_memory })} />
         <div className="sum-line" style={{ marginTop: 12 }}><span style={{ color: 'inherit' }}><b style={{ fontWeight: 500 }}>结账日期</b><small className="sub">这一天和以前的单不能再改、不能再补。</small></span><span className="row" style={{ flexWrap: 'nowrap' }}><Text type="date" value={lock} max={today} onChange={setLock} aria-label="结账日期" style={{ width: 150 }} /><button className="btn" disabled={busy || lock === (settings.lock_date ?? '')} onClick={() => save({ lock_date: lock })}>保存</button></span></div>
       </section>

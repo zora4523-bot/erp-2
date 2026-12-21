@@ -1225,6 +1225,96 @@
     "title": "ProductIn",
     "type": "object"
    },
+   "ReturnIn": {
+    "properties": {
+     "key": {
+      "maxLength": 64,
+      "minLength": 8,
+      "title": "Key",
+      "type": "string"
+     },
+     "lines": {
+      "items": {
+       "$ref": "#/components/schemas/ReturnLine"
+      },
+      "maxItems": 500,
+      "minItems": 1,
+      "title": "Lines",
+      "type": "array"
+     },
+     "note": {
+      "default": "",
+      "maxLength": 500,
+      "title": "Note",
+      "type": "string"
+     },
+     "paid": {
+      "anyOf": [
+       {
+        "minimum": 0.0,
+        "type": "number"
+       },
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Paid"
+     },
+     "paid_fund": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Paid Fund"
+     },
+     "src": {
+      "title": "Src",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "key",
+     "src",
+     "lines"
+    ],
+    "title": "ReturnIn",
+    "type": "object"
+   },
+   "ReturnLine": {
+    "properties": {
+     "qty": {
+      "anyOf": [
+       {
+        "minimum": 0.0,
+        "type": "number"
+       },
+       {
+        "type": "string"
+       }
+      ],
+      "title": "Qty"
+     },
+     "src_line": {
+      "maximum": 500.0,
+      "minimum": 1.0,
+      "title": "Src Line",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "src_line",
+     "qty"
+    ],
+    "title": "ReturnLine",
+    "type": "object"
+   },
    "SettingsIn": {
     "properties": {
      "allow_negative": {
@@ -1277,6 +1367,22 @@
        }
       ],
       "title": "Name"
+     },
+     "points_rate": {
+      "anyOf": [
+       {
+        "maximum": 10000.0,
+        "minimum": 0.0,
+        "type": "number"
+       },
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Points Rate"
      },
      "price_memory": {
       "anyOf": [
@@ -5352,6 +5458,163 @@
     "summary": "销售统计",
     "tags": [
      "库存和报表"
+    ]
+   }
+  },
+  "/api/retail/checkout": {
+   "post": {
+    "operationId": "checkout_api_retail_checkout_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DocIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "零售收银并结清货款",
+    "tags": [
+     "登录和员工"
+    ]
+   }
+  },
+  "/api/retail/points/{party}": {
+   "get": {
+    "operationId": "available_points_api_retail_points__party__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "party",
+      "required": true,
+      "schema": {
+       "title": "Party",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "查看客户当前可用积分",
+    "tags": [
+     "登录和员工"
+    ]
+   }
+  },
+  "/api/retail/return": {
+   "post": {
+    "operationId": "return_sale_api_retail_return_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReturnIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "按零售小票退回商品、退款和扣回积分",
+    "tags": [
+     "登录和员工"
+    ]
+   }
+  },
+  "/api/retail/return/preview": {
+   "post": {
+    "operationId": "preview_return_api_retail_return_preview_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReturnIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "按小票计算本次退款和扣回积分",
+    "tags": [
+     "登录和员工"
     ]
    }
   },

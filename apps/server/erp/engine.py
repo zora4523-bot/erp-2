@@ -155,7 +155,7 @@ async def use_source(w: Work, d, lines, sign: int) -> dict[int, dict]:
     return rows
 
 
-async def approve(w: Work, ref: int):
+async def approve(w: Work, ref: int, *, retail_refunds=None):
     d = await lock_doc(w, ref)
     if d["status"] == "done":
         return d
@@ -169,6 +169,11 @@ async def approve(w: Work, ref: int):
     origin = await use_source(w, d, lines, 1) if d["src"] and d["type"] in SOURCE_TYPES else {}
     for x, net in zip(lines, spread(d["total"] - d["goods"], [x["amount"] or ZERO for x in lines])):
         x["net"] = x["amount"] + net
+    if retail_refunds is not None:
+        if d["type"] != "sale_return" or len(retail_refunds) != len(lines) or sum(retail_refunds) != d["total"]:
+            raise Stop(409, "退款与原单分摊金额不符")
+        for x, value in zip(lines, retail_refunds):
+            x["net"] = value
     total_cost = ZERO
     if k.stock or d["type"] in ("transfer", "count"):
         total_cost = await _stock(w, d, k, lines, origin)

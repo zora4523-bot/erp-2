@@ -149,7 +149,7 @@ async def origin_of(w: Work, b: DocIn, old) -> Origin:
 
 # ---------- 核对一张单 ----------
 
-async def build(w: Work, b: DocIn, old=None) -> tuple[dict, list[dict]]:
+async def build(w: Work, b: DocIn, old=None, *, retail_refunds=None) -> tuple[dict, list[dict]]:
     """核对一张单的内容，算出每行金额和合计。价格、单位都以服务器上的资料为准。old 是正在修改的草稿。"""
     k = DOCS[b.type]
     day = b.date or (old["date"] if old else w.today)
@@ -190,7 +190,10 @@ async def build(w: Work, b: DocIn, old=None) -> tuple[dict, list[dict]]:
     total = goods - discount + fee
     if total < 0:
         raise Stop(422, "优惠不能比货款还多")
-    if k.module == "sale":
+    if b.type == "sale_return" and b.src and retail_refunds is None:
+        if await w.db.fetchval("SELECT 1 FROM retail_ticket WHERE doc=$1 AND kind='sale'", b.src):
+            raise Stop(409, "这张单是零售小票，请到零售退货办理")
+    if k.module == "sale" and retail_refunds is None:
         check_discount(w, b, old, lines, goods, discount, fee, share)
     paid, fund = await check_paid(w, b, old, party, total)
     head = {"date": day, "party": b.party if k.party else None, "warehouse": b.warehouse, "to_warehouse": b.to_warehouse if b.type == "transfer" else None,
@@ -332,14 +335,22 @@ def open_type(type: str):
 
 @route(router, "POST", "/docs")
 async def create(w: Work, body: DocIn):
+    return await save_new(w, body)
+
+
+async def save_new(w: Work, body: DocIn, *, retail_refunds=None):
+    """按原单行核定的退款只能由零售服务传入，外部开单不能指定。"""
     k = open_type(body.type)
     w.need(k.module + ".edit")
     mark = digest(body)
     seen = await w.db.fetchrow("UPDATE doc SET key = key WHERE key = $1 RETURNING id, no, status, hash", body.key)      # 重试：单已经在了也写一笔，确保它真的保住了
     if seen:
         return again(seen, mark)
-    head, lines = await build(w, body)
+    head, lines = await build(w, body, retail_refunds=retail_refunds)
     ref = await w.db.fetchval("SELECT nextval('id_seq')")
+    # 收银和普通货单共用流水号。先锁往来单位，避免两种开单相互等待。
+    if body.approve and head["party"]:
+        await engine.lock_party(w, head["party"])
     no = await engine.next_no(w, body.type, k.prefix, head["date"])
     cols = list(head)
     made = await w.db.fetchval(f"INSERT INTO doc(company, id, type, no, key, hash, maker, {', '.join(cols)}) VALUES ($1, $2, $3, $4, $5, $6, $7, {', '.join(f'${i + 8}' for i in range(len(cols)))}) ON CONFLICT (company, key) DO NOTHING RETURNING id",
@@ -351,7 +362,7 @@ async def create(w: Work, body: DocIn):
     if body.approve:
         if not may_approve(w, body.type):
             raise Stop(403, "你没有审核的权限，请先存草稿")
-        await engine.approve(w, ref)
+        await engine.approve(w, ref, retail_refunds=retail_refunds)
     return {"id": ref, "no": no, "status": "done" if body.approve else "draft"}
 
 
@@ -362,6 +373,8 @@ async def update(w: Work, ref: int, body: DocIn):
     w.need(k.module + ".edit")
     if not mine(w, d):
         raise Stop(403, "这张单不是你经手的")
+    if await w.db.fetchval("SELECT 1 FROM retail_ticket WHERE doc=$1", ref):
+        raise Stop(409, "零售和兑换单据不能直接改，请作废后重新开单")
     if body.type != d["type"]:
         raise Stop(422, "单据种类不能改")
     mark = digest(body)
@@ -403,6 +416,12 @@ async def act(w: Work, ref: int, body: Act):
     w.need(k.module + (".view" if body.do == "printed" else ".edit"))
     if not mine(w, d):
         raise Stop(403, "这张单不是你经手的")
+    if body.do != "printed":
+        kind = await w.db.fetchval("SELECT kind FROM retail_ticket WHERE doc=$1", ref)
+        if kind == "exchange":
+            raise Stop(409, "请从积分兑换页操作这张单")
+        if kind and body.do != "void":
+            raise Stop(409, "零售已结清，要更正请先作废再重新收银")
     if body.do == "approve":
         if not may_approve(w, d["type"]):
             w.need(k.module + ".approve")

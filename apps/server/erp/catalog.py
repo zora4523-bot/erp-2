@@ -471,6 +471,7 @@ class SettingsIn(BaseModel):
     auto_approve: bool | None = None
     allow_negative: bool | None = None
     price_memory: bool | None = None
+    points_rate: Decimal | None = Field(None, ge=0, le=10000, decimal_places=4)
     lock_date: dt.date | Literal[""] | None = None
     print_title: str | None = Field(default=None, max_length=80)
     print_phone: str | None = Field(default=None, max_length=80)
@@ -486,7 +487,7 @@ async def save_settings(w: Work, body: SettingsIn):
         await w.db.execute("UPDATE tenant SET name = $2 WHERE id = $1", w.company, name.strip())
     if new:
         await w.db.execute("UPDATE tenant SET settings = settings || $2 WHERE id = $1", w.company, new)
-    labels = {"auto_approve": "保存就生效", "allow_negative": "允许负库存", "price_memory": "记住上次成交价", "lock_date": "结账日期"}
+    labels = {"auto_approve": "保存就生效", "allow_negative": "允许负库存", "price_memory": "记住上次成交价", "lock_date": "结账日期", "points_rate": "积分比例"}
     await w.log("修改设置", "", "，".join(f"{labels.get(k, k)}={v}" for k, v in new.items()))
     return {"ok": True}
 
