@@ -1,9 +1,10 @@
-import { Pencil, Plus, Tag, Trash2, UserPlus } from 'lucide-react'
-import { useState } from 'react'
+import { Pencil, Percent, Plus, Tag, Trash2, UserPlus } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { api, post, put, refresh, useGet, type Row } from '../api'
 import { big, half, plain, price as showPrice, qty as showQty } from '../format'
 import { useMe } from '../session'
 import { Badge, Combo, Empty, Field, FormSheet, List, Loading, Num, Page, Pick, Search, Text, toast, useFilters, useNarrow, useSubmit } from '../ui'
+import { TierBulkDiscountSheet, type BulkPickedProduct } from './customer-prices-bulk'
 
 const MODE_LABEL: Record<string, string> = { price: '单价', discounted: '折后单价' }
 const SOURCE_LABEL: Record<string, [string, string]> = {
@@ -44,10 +45,20 @@ function ManagePrices() {
   const [tierForm, setTierForm] = useState<Row | 'new' | null>(null)
   const [itemForm, setItemForm] = useState<Row | null>(null)
   const [assignOpen, setAssignOpen] = useState(false)
+  const [bulkOpen, setBulkOpen] = useState(false)
+  const [picked, setPicked] = useState<Record<number, BulkPickedProduct>>({})
 
   const tiers: Row[] = tiersQ.data?.rows ?? []
   const selectedId = f.tier && tiers.some((t) => String(t.id) === f.tier) ? Number(f.tier) : (tiers[0]?.id ?? null)
   const selectedTier = tiers.find((t) => t.id === selectedId) ?? null
+
+  useEffect(() => {
+    setPicked({})
+    setBulkOpen(false)
+  }, [selectedId])
+
+  const pickedList = Object.values(picked)
+  const pickedCount = pickedList.length
 
   const itemsQ = useGet(
     f.tab === 'items' && selectedId ? '/customer-prices/items' : null,
@@ -77,6 +88,45 @@ function ManagePrices() {
     toast(`已清除“${name}”的等级价`)
     await refresh()
   })
+
+  const pageRows: Row[] = itemsQ.data?.rows ?? []
+  const allPagePicked = pageRows.length > 0 && pageRows.every((r) => Boolean(picked[r.product]))
+
+  const togglePick = (r: Row) => {
+    setPicked((old) => {
+      if (old[r.product]) {
+        const next = { ...old }
+        delete next[r.product]
+        return next
+      }
+      if (Object.keys(old).length >= 200) {
+        toast('一次最多选择 200 个商品', 'bad')
+        return old
+      }
+      return { ...old, [r.product]: { product: r.product, name: r.name, spec: r.spec, code: r.code, unit: r.unit } }
+    })
+  }
+
+  const togglePagePick = () => {
+    setPicked((old) => {
+      const next = { ...old }
+      if (allPagePicked) {
+        for (const r of pageRows) delete next[r.product]
+        return next
+      }
+      let limited = false
+      for (const r of pageRows) {
+        if (next[r.product]) continue
+        if (Object.keys(next).length >= 200) {
+          limited = true
+          break
+        }
+        next[r.product] = { product: r.product, name: r.name, spec: r.spec, code: r.code, unit: r.unit }
+      }
+      if (limited) toast('一次最多选择 200 个商品，已选满上限', 'bad')
+      return next
+    })
+  }
 
   if (tiersQ.error) {
     return (
@@ -138,6 +188,16 @@ function ManagePrices() {
                 {selectedTier && (
                   <span className="row" style={{ gap: 6 }}>
                     <Badge tone={selectedTier.active ? 'ok' : ''}>{selectedTier.active ? '启用中' : '已停用（自动回退默认价）'}</Badge>
+                    {f.tab === 'items' && (
+                      <button
+                        className="btn tiny main"
+                        disabled={!selectedTier.active}
+                        title={selectedTier.active ? '按基本单位零售价或批发价百分比批量更新选中商品' : '已停用等级不能按比例更新折扣'}
+                        onClick={() => setBulkOpen(true)}
+                      >
+                        <Percent size={14} />{small ? '按比例更新' : '按比例更新折扣'}{pickedCount > 0 ? ` (${pickedCount})` : ''}
+                      </button>
+                    )}
                     {f.tab === 'customers' && selectedTier.active && (
                       <button className="btn tiny main" onClick={() => setAssignOpen(true)}>
                         <UserPlus size={14} />分配客户
@@ -164,11 +224,23 @@ function ManagePrices() {
                     </div>
                   </div>
                   {itemsQ.data && (
-                    <div className="sums">
+                    <div className="sums" style={{ alignItems: 'center' }}>
                       <span>当前等级 <b>{selectedTier.name}</b></span>
                       <span>共 <b>{itemsQ.data.count}</b> 种商品</span>
                       <span>已定价 <b>{itemsQ.data.configured_count}</b> 种</span>
                       {selectedTier.note && <span className="mute">{selectedTier.note}</span>}
+                      <span className="push" />
+                      {pageRows.length > 0 && (
+                        <button type="button" className="btn tiny" onClick={togglePagePick}>
+                          {allPagePicked ? '取消本页' : '全选本页'}
+                        </button>
+                      )}
+                      {pickedCount > 0 && (
+                        <>
+                          <span>已选 <b>{pickedCount}</b> 项</span>
+                          <button type="button" className="btn tiny" onClick={() => setPicked({})}>清空选择</button>
+                        </>
+                      )}
                     </div>
                   )}
                   <List
@@ -177,6 +249,20 @@ function ManagePrices() {
                     onPage={(n) => set({ page: String(n) })}
                     empty={f.q || f.category || f.only ? '没有找到符合条件的商品' : '还没有商品'}
                     columns={[
+                      {
+                        title: '选',
+                        width: 44,
+                        show: (r) => (
+                          <label className="check" style={{ minHeight: 24, justifyContent: 'center' }} onClick={(e) => e.stopPropagation()}>
+                            <input
+                              type="checkbox"
+                              aria-label={`选择 ${r.name}`}
+                              checked={Boolean(picked[r.product])}
+                              onChange={() => togglePick(r)}
+                            />
+                          </label>
+                        ),
+                      },
                       {
                         title: '商品',
                         show: (r) => (
@@ -243,7 +329,17 @@ function ManagePrices() {
                     card={(r) => (
                       <>
                         <div className="line">
-                          <b className="ell">{r.name}</b>
+                          <span className="row" style={{ gap: 6, flexWrap: 'nowrap', minWidth: 0 }}>
+                            <label className="check" style={{ minHeight: 24 }} onClick={(e) => e.stopPropagation()}>
+                              <input
+                                type="checkbox"
+                                aria-label={`选择 ${r.name}`}
+                                checked={Boolean(picked[r.product])}
+                                onChange={() => togglePick(r)}
+                              />
+                            </label>
+                            <b className="ell">{r.name}</b>
+                          </span>
                           {r.price ? (
                             <span className={`amount ${r.below_min ? 'bad-text' : ''}`}>{showPrice(r.price)}/{r.unit}</span>
                           ) : (
@@ -374,6 +470,14 @@ function ManagePrices() {
       )}
       {assignOpen && selectedTier && (
         <AssignCustomerSheet tier={selectedTier} onClose={() => setAssignOpen(false)} />
+      )}
+      {bulkOpen && selectedTier && (
+        <TierBulkDiscountSheet
+          tier={selectedTier}
+          initialProducts={pickedList}
+          onClose={() => setBulkOpen(false)}
+          onDone={() => setPicked({})}
+        />
       )}
     </Page>
   )
