@@ -131,6 +131,7 @@ NAMES = {
     "GET /api/exchanges": "按客户和日期查看兑换明细与实收积分",
     "GET /api/exchanges/{ref}": "查看兑换商品和积分明细",
     "POST /api/exchanges/{ref}/act": "审核、反审核或作废积分兑换单",
+    "GET /api/retail/picks": "查询收银台热销、已建档客户常购及全部商品",
 }
 GROUPS = [  # 按路径开头分组，先写的先匹配
     ("/api/retail", "零售和积分"),

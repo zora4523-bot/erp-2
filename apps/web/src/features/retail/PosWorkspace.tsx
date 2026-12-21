@@ -9,6 +9,7 @@ import {
   type CartLine, type CheckoutResult, type HeldTicket, type PriceResolver, type PricingContext,
 } from './model'
 import { useScanQueue } from '../useScanQueue'
+import QuickGoods from './QuickGoods'
 import { KitPicker, kitGroups, scanKit, withoutItem, type KitItem } from '../KitPicker'
 import { TicketDetail } from './TicketDetail'
 
@@ -404,6 +405,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
               onPick={(p) => addProduct(p)}
               onEnter={scan}
             />
+            {!!warehouse && <QuickGoods warehouse={warehouse} party={party} disabled={busy || resuming || scanning} onPick={(p) => addProduct(p)} />}
             <KitPicker warehouse={warehouse} mode="retail" retailOnly add={addKit} />
           </div>
 

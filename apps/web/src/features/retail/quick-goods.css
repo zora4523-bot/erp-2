@@ -1,0 +1,280 @@
+.qg-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.qg-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.qg-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.qg-modes {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.qg-modes .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.qg-search {
+  flex: 1 1 220px;
+  min-width: 180px;
+}
+
+.qg-search .search {
+  width: 100%;
+}
+
+.qg-cats {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+
+.qg-cats::-webkit-scrollbar {
+  display: none;
+}
+
+.qg-cats .chip {
+  flex: none;
+}
+
+.qg-basis {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink-2);
+  background: #f7f9fc;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r);
+  padding: 6px 10px;
+}
+
+.qg-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.qg-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  text-align: left;
+  transition: border-color .12s, background .12s, box-shadow .12s;
+}
+
+.qg-card:hover:not(:disabled) {
+  border-color: var(--main);
+  background: #f9fbff;
+  box-shadow: 0 2px 8px rgb(27 98 201 / .08);
+}
+
+.qg-card:active:not(:disabled) {
+  background: var(--main-l);
+}
+
+.qg-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+}
+
+.qg-thumb {
+  width: 40px;
+  height: 40px;
+  border-radius: 7px;
+  object-fit: cover;
+  background: var(--line-2);
+  display: grid;
+  place-items: center;
+  color: #9aa3b2;
+  flex: none;
+}
+
+.qg-card-main {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.qg-card-name {
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.qg-card-sub {
+  font-size: 12px;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qg-card-plus {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--main);
+}
+
+.qg-card-stat {
+  font-size: 12px;
+  color: var(--main-d);
+  background: var(--main-l);
+  border-radius: 6px;
+  padding: 2px 7px;
+  width: fit-content;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.qg-card-foot {
+  margin-top: auto;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.qg-price {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.qg-price b {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.qg-price small {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.qg-stock {
+  font-size: 12.5px;
+  white-space: nowrap;
+  flex: none;
+}
+
+.qg-warn-text {
+  color: var(--warn);
+}
+
+.qg-foot {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.qg-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.qg-foot-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.sheet footer .qg-foot-actions .btn {
+  flex: none;
+}
+
+@media (max-width: 899px) {
+  .qg-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .qg-search {
+    flex: 1 1 100%;
+  }
+
+  .qg-modes {
+    width: 100%;
+  }
+
+  .qg-modes .chip {
+    flex: 1;
+    justify-content: center;
+    padding-inline: 8px;
+  }
+
+  .qg-foot {
+    gap: 8px;
+  }
+
+  .qg-foot-actions {
+    width: 100%;
+    justify-content: space-between;
+    margin-left: 0;
+  }
+
+  .qg-foot-actions .btn {
+    min-width: 96px;
+  }
+}
+
+@media (max-width: 560px) {
+  .qg-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .qg-card {
+    padding: 12px;
+  }
+
+  .qg-pager {
+    width: 100%;
+    justify-content: center;
+  }
+}
