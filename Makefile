@@ -20,6 +20,7 @@ SUITES += bundles
 SUITES += sales_activity
 SUITES += return_import
 SUITES += report_snapshot
+SUITES += ticket_info
 PORT ?= 1313
 HOST ?= 127.0.0.1
 APP_PORT ?= 8000
