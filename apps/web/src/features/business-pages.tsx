@@ -1,0 +1,28 @@
+import { Tags, type LucideIcon } from 'lucide-react'
+import { lazy, Suspense, type ComponentType } from 'react'
+import { useMe } from '../session'
+import { Empty, Loading } from '../ui'
+
+type BusinessPage = {
+  section: string
+  name: string
+  to: string
+  icon: LucideIcon
+  allowed: (me: ReturnType<typeof useMe>) => boolean
+  Screen: ComponentType
+}
+
+/** 电脑菜单、手机“更多”和直接访问页面使用同一份权限条件。 */
+export const businessPages: BusinessPage[] = [
+  {
+    section: '管理', name: '客户等级价', to: '/customer-prices', icon: Tags,
+    allowed: m => m.can('customer.edit') && m.can('price.edit') && !m.own && !m.company.warehouses,
+    Screen: lazy(() => import('../pages/customer-prices')),
+  },
+]
+
+export function BusinessScreen({ page }: { page: BusinessPage }) {
+  const me = useMe()
+  if (!page.allowed(me)) return <Empty text="你没有查看这个页面的权限" />
+  return <Suspense fallback={<Loading />}><page.Screen /></Suspense>
+}

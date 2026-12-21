@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from . import engine
 from .auth import route
+from .customer_prices import tier_prices_for_doc
 from .db import Args, Work
 from .rules import CASHES, CENT, DOCS, STOCK_IN_REASONS, STOCK_OUT_REASONS, TURNS, ZERO, Stop, cents
 
@@ -158,7 +159,7 @@ async def build(w: Work, b: DocIn, old=None) -> tuple[dict, list[dict]]:
     engine.check_day(w, day)
     party = None
     if k.party:
-        party = await w.db.fetchrow("SELECT id, kind, name, active, salesman, is_default FROM party WHERE id = $1", b.party)
+        party = await w.db.fetchrow("SELECT id, kind, name, active, salesman, is_default, level FROM party WHERE id = $1", b.party)
         if party is None or party["kind"] != k.party:
             raise Stop(422, "请选择" + ("客户" if k.party == "customer" else "供应商"))
         if not party["active"]:
@@ -178,7 +179,7 @@ async def build(w: Work, b: DocIn, old=None) -> tuple[dict, list[dict]]:
         raise Stop(422, "请选择出入库类型")
 
     origin = await origin_of(w, b, old)
-    lines = await build_lines(w, b, old, origin)
+    lines = await build_lines(w, b, old, origin, party)
     goods, share = sum((x["amount"] for x in lines), ZERO), origin.share(lines)
     if not k.party:
         discount = fee = ZERO
@@ -200,13 +201,14 @@ async def build(w: Work, b: DocIn, old=None) -> tuple[dict, list[dict]]:
     return head, lines
 
 
-async def build_lines(w: Work, b: DocIn, old, origin: Origin) -> list[dict]:
+async def build_lines(w: Work, b: DocIn, old, origin: Origin, party=None) -> list[dict]:
     k, ids = DOCS[b.type], sorted({x.product for x in b.lines})
     goods = {r["id"]: r for r in await w.db.fetch("SELECT * FROM product WHERE id = ANY($1)", ids)}
     units = {(r["product"], r["name"]): r for r in await w.db.fetch("SELECT * FROM product_unit WHERE product = ANY($1)", ids)}
     last = {(r["product"], r["unit"]): r["price"] for r in await last_prices(w, "sale", b.party, ids)} if k.module == "sale" and not w.can("price.edit") else {}
+    tiers = await tier_prices_for_doc(w, party, goods, units) if k.module == "sale" and not w.can("price.edit") else {}
     drafted = defaultdict(list)          # 草稿里原来的价：改数量的人没有改价权限，就沿用它
-    for r in await w.db.fetch("SELECT product, unit, factor, price, rate, gift, base FROM doc_line WHERE doc = $1 ORDER BY n", old["id"]) if old else []:
+    for r in await w.db.fetch("SELECT product, unit, factor, price, rate, gift, base FROM doc_line WHERE doc = $1 ORDER BY n", old["id"]) if old and (k.module != "sale" or old["party"] == b.party) else []:
         drafted[r["product"], r["gift"]].append(r)
     if b.type == "count" and len(ids) != len(b.lines):
         raise Stop(422, "盘点单里同一个商品只能有一行")
@@ -230,7 +232,7 @@ async def build_lines(w: Work, b: DocIn, old, origin: Origin) -> list[dict]:
         same = drafted[x.product, x.gift]
         was = next((r for r in same if r["unit"] == unit), same[0] if same else None)
         base = (x.qty * factor).quantize(Decimal("0.000001"), ROUND_HALF_UP)
-        price, rate, floor = price_of(w, b, x, p, u, factor, base, o, was, last.get((x.product, unit)))
+        price, rate, floor = price_of(w, b, x, p, u, factor, base, o, was, last.get((x.product, unit)), tiers.get((x.product, unit)))
         out.append({"n": n, "product": x.product, "name": p["name"], "spec": p["spec"], "unit": unit, "factor": factor, "qty": x.qty, "base": base, "price": price, "rate": rate,
                     "amount": cents(x.qty * price * rate / 100), "gift": x.gift, "book": None, "counted_at": None, "src_line": x.src_line if origin.lines else None, "note": x.note, "floor": floor * x.qty})
     if b.type == "count":
@@ -243,7 +245,7 @@ async def build_lines(w: Work, b: DocIn, old, origin: Origin) -> list[dict]:
     return out
 
 
-def price_of(w: Work, b: DocIn, x: LineIn, p, u, factor: Decimal, base: Decimal, o, was, last) -> tuple[Decimal, Decimal, Decimal]:
+def price_of(w: Work, b: DocIn, x: LineIn, p, u, factor: Decimal, base: Decimal, o, was, last, tier=None) -> tuple[Decimal, Decimal, Decimal]:
     """这一行按什么价、打几折，以及单价最低能到多少。o 是原单的那一行，was 是草稿里原来的那一行。"""
     if b.type in ("transfer", "stock_out", "count"):
         return ZERO, FULL, ZERO
@@ -259,9 +261,14 @@ def price_of(w: Work, b: DocIn, x: LineIn, p, u, factor: Decimal, base: Decimal,
         return ZERO, FULL, ZERO
     agreed = [(price_like(r, factor), r["rate"]) for r in (o, was) if r and not r["gift"]]        # 原单和草稿上的价，是有权限的人定过的
     listed = [v for f in ("trade_price", "retail_price") if (v := unit_price(p, u, f))]
-    usual = agreed[:1] if back and o else agreed + [(v, FULL) for v in (*listed, last)]           # 按原单退货，只能按当时卖的价退
-    if not free and (listed or o) and (x.price, x.rate) not in usual:
-        raise Stop(403, f"{p['name']} 的价格和{'原单' if back and o else '资料里'}不一样，你没有改价的权限")
+    if back and o:
+        usual = agreed[:1]                                                                        # 按原单退货，只能按当时卖的价退
+    elif tier is not None:
+        usual = agreed + [(tier["price"], tier["rate"])]
+    else:
+        usual = agreed + [(v, FULL) for v in (*listed, last)]
+    if not free and (listed or o or tier is not None) and (x.price, x.rate) not in usual:
+        raise Stop(403, f"{p['name']} 的价格和{'原单' if back and o else '客户等级价' if tier is not None else '资料里'}不一样，你没有改价的权限")
     floor = ZERO
     if p["min_price"] and not back and not w.can("price.low"):
         floor = min([p["min_price"] * factor, *(v * r / 100 for v, r in agreed)])
