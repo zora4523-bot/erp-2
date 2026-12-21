@@ -8,6 +8,8 @@ from fastapi import APIRouter, Response
 from .auth import route
 from .catalog import Page, Size, words
 from .db import Args, Work
+from .docs import DOC_HANDLERS
+from .report_scope import DOC_MAKER, SALES_STAFF
 from .rules import DOCS, ZERO, Stop
 
 router = APIRouter(prefix="/api")
@@ -52,6 +54,63 @@ def _num(x: Decimal) -> Decimal:
     return ZERO if x == 0 else x
 
 
+def _like(token: str) -> str:
+    return "%" + token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def _doc_vis(w: Work, a: Args, *, move_alias: str = "m2", doc_alias: str = "d2") -> str:
+    """复用 reports.moves 的原单可见口径，防止按制单人或单据备注反推无权查看的单据。"""
+    doc_kinds = [k for k, v in DOCS.items() if w.can(v.module + ".view")]
+    vis_parts = [f"{doc_alias}.no IS NOT NULL", f"{move_alias}.kind = ANY({a(doc_kinds)}::text[])"]
+    if w.own:
+        handlers = DOC_HANDLERS.replace("d.", f"{doc_alias}.")
+        vis_parts.append(f"coalesce({a(w.account)} IN ({handlers}), false)")
+    return "(" + " AND ".join(vis_parts) + ")"
+
+
+def _doc_exists(
+    w: Work,
+    a: Args,
+    *,
+    whs: list[int] | None,
+    warehouse: int | None,
+    empty_scope: bool,
+    maker: int | None,
+    note_tokens: list[str],
+) -> str:
+    """按同仓可见、本期内同一张有效可见单据的制单人与备注组合筛选命中商品。"""
+    if empty_scope:
+        return "false"
+    doc_where = [
+        "m2.date >= $1",
+        "m2.date <= $2",
+        "m2.warehouse IS NOT NULL",
+        "d2.status = 'done'",
+        "d2.date = m2.date",
+        _doc_vis(w, a, move_alias="m2", doc_alias="d2"),
+    ]
+    if whs is not None:
+        doc_where.append(f"m2.warehouse = ANY({a(whs)}::bigint[])")
+    if w.warehouses is not None and w.warehouses != whs:
+        doc_where.append(f"m2.warehouse = ANY({a(w.warehouses)}::bigint[])")
+    if warehouse is not None:
+        doc_where.append(f"m2.warehouse = {a(warehouse)}")
+    if maker is not None:
+        doc_maker = DOC_MAKER.replace("d.", "d2.")
+        doc_where.append(f"{doc_maker} = {a(maker)}")
+    for tok in note_tokens:
+        doc_where.append(f"d2.note ILIKE {a(_like(tok))} ESCAPE '\\'")
+    # 先按商品和单据汇出有效发生，避免在外层的每条历史流水上重算一遍整段期间。
+    return (
+        "p.id IN ("
+        "SELECT m2.product FROM stock_move m2 JOIN doc d2 ON d2.id = m2.doc "
+        f"WHERE {' AND '.join(doc_where)} "
+        "GROUP BY m2.product, m2.doc "
+        "HAVING sum(CASE WHEN m2.undo THEN -1 ELSE 1 END) > 0"
+        ")"
+    )
+
+
 def _gate(w: Work, since: dt.date, until: dt.date):
     w.need("report.view", "stock.view")
     if w.own:
@@ -94,6 +153,8 @@ async def inventory(
     product: int | None = None,
     category: int | None = None,
     brand: str = "",
+    maker: int | None = None,
+    note: str = "",
     group: Literal["product", "kind", "matrix"] = "product",
     show_all: bool = False,
     page: Page = 1,
@@ -104,6 +165,7 @@ async def inventory(
     whs, include_fix, empty_scope = await _warehouse_scope(w, warehouse)
 
     brand_clean = brand.strip()
+    note_tokens = note.split()[:5]
     a = Args(since, until)
     prod_where = []
     if product is not None:
@@ -113,6 +175,18 @@ async def inventory(
     if brand_clean:
         prod_where.append(f"p.brand = {a(brand_clean)}")
     prod_where += words(a, q, "p.name", "p.code", "p.spec", "p.barcode", "p.pinyin", "p.brand")
+    if maker is not None or note_tokens:
+        prod_where.append(
+            _doc_exists(
+                w,
+                a,
+                whs=whs,
+                warehouse=warehouse,
+                empty_scope=empty_scope,
+                maker=maker,
+                note_tokens=note_tokens,
+            )
+        )
     prod_cond = " AND ".join(prod_where) if prod_where else "true"
 
     move_where = ["m.date <= $2"]
@@ -150,7 +224,7 @@ async def inventory(
 
     if group in ("product", "matrix"):
         join_kind = "LEFT JOIN" if show_all else "JOIN"
-        inner = f"""SELECT p.id, p.code, p.barcode, p.name, p.spec, p.unit, p.brand,
+        inner = f"""SELECT p.id, p.code, p.barcode, p.name, p.spec, p.unit, p.brand, p.image,
                 coalesce(c.name, '') AS category_name, p.active,
                 coalesce(sum(m.qty) FILTER (WHERE m.date < $1), 0) AS open_qty,
                 coalesce(sum(m.qty) FILTER (WHERE m.date >= $1 AND {IS_IN}), 0) AS in_qty,
@@ -166,7 +240,7 @@ async def inventory(
             LEFT JOIN category c ON c.id = p.category
             {join_kind} stock_move m ON m.product = p.id AND {move_cond}
             WHERE {prod_cond}
-            GROUP BY p.id, p.code, p.barcode, p.name, p.spec, p.unit, p.brand, c.name, p.active"""
+            GROUP BY p.id, p.code, p.barcode, p.name, p.spec, p.unit, p.brand, p.image, c.name, p.active"""
         nonzero = "open_qty <> 0 OR in_qty <> 0 OR out_qty <> 0 OR adjust_qty <> 0 OR close_qty <> 0"
         if w.cost:
             nonzero += " OR open_amount <> 0 OR in_amount <> 0 OR out_amount <> 0 OR adjust_amount <> 0 OR close_amount <> 0"
@@ -318,6 +392,8 @@ async def export_inventory(
     product: int | None = None,
     category: int | None = None,
     brand: str = "",
+    maker: int | None = None,
+    note: str = "",
     group: Literal["product", "kind", "matrix"] = "product",
     show_all: bool = False,
 ):
@@ -337,6 +413,8 @@ async def export_inventory(
             product=product,
             category=category,
             brand=brand,
+            maker=maker,
+            note=note,
             group=group,
             show_all=show_all,
             page=page,
@@ -349,6 +427,9 @@ async def export_inventory(
     rows = await sheets.everything(read_page, EXPORT_LIMIT)
 
     whs, _, empty_scope = await _warehouse_scope(w, warehouse)
+    note_tokens = note.split()[:5]
+    note_clean = " ".join(note_tokens)
+    has_doc_filter = maker is not None or bool(note_tokens)
     title_map = {"product": "商品收发汇总", "kind": "商品收发来源汇总", "matrix": "商品分来源收发汇总"}
     sheet_title = title_map[group]
     company_title = w.settings.get("print_title") or w.me["tenant_name"]
@@ -374,11 +455,18 @@ async def export_inventory(
             parts.append(f"商品：{prod_name}")
     if q.strip():
         parts.append(f"关键词：{q.strip()}")
+    if maker is not None:
+        maker_name = await w.db.fetchval(f"SELECT s.name FROM {SALES_STAFF} s WHERE s.account = $1", maker) if rows else None
+        parts.append(f"制单人：{maker_name}" if maker_name else "制单人：已筛选")
+    if note_clean:
+        parts.append(f"单据备注：{note_clean}")
+    if has_doc_filter:
+        parts.append("按本期可见单据筛选商品，展示所选仓库的完整结存")
     if show_all and group != "kind":
-        parts.append("全量显示（含零库存无发生在用商品）")
+        parts.append("全量显示（仅限命中商品）" if has_doc_filter else "全量显示（含零库存无发生在用商品）")
     if w.cost:
         parts.append("全部仓库金额含企业成本尾差" if meta.get("includes_fix") else "按仓口径：不含企业级成本尾差")
-    note = "　".join(parts)
+    book_note = "　".join(parts)
 
     cost = w.cost
     if group == "product":
@@ -516,4 +604,4 @@ async def export_inventory(
                 ),
             ])
 
-    return await sheets.sheet(sheet_title, head, data, note)
+    return await sheets.sheet(sheet_title, head, data, book_note)
