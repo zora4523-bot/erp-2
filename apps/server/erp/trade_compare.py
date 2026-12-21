@@ -163,6 +163,15 @@ async def compare(
 
     if since > until:
         raise Stop(422, "开始日期不能晚于结束日期")
+    trade_warehouses = list(w.warehouses) if w.warehouses is not None else None
+    raw_stock_wh = getattr(w, "stock_warehouses", w.warehouses)
+    stock_warehouses = list(raw_stock_wh) if raw_stock_wh is not None else None
+    # 无权看的库存不能标成零。未选仓时，各自采用交易与库存授权范围。
+    see_stock = group == "product" and w.can("stock.view") and all(
+        scope is None or (bool(scope) and (warehouse is None or warehouse in scope))
+        for scope in (stock_warehouses, trade_warehouses)
+    )
+
     key, name, code, spec, brand_col, unit = GROUPS[group]
     a = Args(list(TYPES), since, until)
     where = ["d.status = 'done'", "d.type = ANY($1::text[])", "d.date BETWEEN $2 AND $3"]
@@ -177,8 +186,8 @@ async def compare(
     where += words(a, q, "p.name", "p.code", "p.spec", "p.barcode", "p.pinyin", "p.brand")
     if w.own:
         where.append(f"{a(w.account)} IN ({DOC_HANDLERS})")
-    if w.warehouses is not None:
-        where.append(f"{LINE_WAREHOUSE} = ANY({a(w.warehouses)}::bigint[])")
+    if trade_warehouses is not None:
+        where.append(f"{LINE_WAREHOUSE} = ANY({a(trade_warehouses)}::bigint[])")
     cond = " AND ".join(where)
 
     aggs = """count(DISTINCT d.id) FILTER (WHERE d.type = 'purchase') AS buy_docs,
@@ -194,8 +203,12 @@ async def compare(
         coalesce(sum(CASE d.type WHEN 'sale' THEN l.cost WHEN 'sale_return' THEN -l.cost ELSE 0 END), 0) AS sale_cost"""
     join = "FROM doc d JOIN doc_line l ON l.doc = d.id JOIN product p ON p.id = l.product"
 
-    sums = await w.db.fetchrow(f"SELECT count(DISTINCT {key}) AS count, {aggs} {join} WHERE {cond}", *a.values)
-    inner = f"SELECT {key} AS key, {name} AS name, {code} AS code, {spec} AS spec, {brand_col} AS brand, {unit} AS unit, {aggs} {join} WHERE {cond} GROUP BY {key}"
+    filter_vals = list(a.values)
+    sums = await w.db.fetchrow(f"SELECT count(DISTINCT {key}) AS count, {aggs} {join} WHERE {cond}", *filter_vals)
+    if see_stock and warehouse is not None and not sums["count"]:
+        see_stock = bool(await w.db.fetchval("SELECT 1 FROM warehouse WHERE id=$1", warehouse))
+    img_col = ", max(p.image) AS image" if group == "product" else ""
+    inner = f"SELECT {key} AS key, {name} AS name, {code} AS code, {spec} AS spec, {brand_col} AS brand, {unit} AS unit{img_col}, {aggs} {join} WHERE {cond} GROUP BY {key}"
     order = (
         "key DESC"
         if group in ("day", "month")
@@ -205,11 +218,63 @@ async def compare(
         f"SELECT * FROM ({inner}) t ORDER BY {order} LIMIT {a(size)} OFFSET {a((page - 1) * size)}",
         *a.values,
     )
-    out = [
-        {"key": r["key"], "name": r["name"], "code": r["code"], "spec": r["spec"], "brand": r["brand"], "unit": r["unit"], **_metrics(r)}
-        for r in rows
-    ]
-    return {"rows": out, "totals": _metrics(sums), "basis": BASIS, "page": page, "size": size, "count": sums["count"], "group": group}
+    stock_by_product: dict[int, Decimal] = {}
+    stock_total = ZERO
+    if see_stock:
+        if sums["count"] > len(rows):
+            sa = Args(*filter_vals)
+            wh_p = sa(warehouse)
+            swh_p = sa(stock_warehouses)
+            stock_total = _num(
+                await w.db.fetchval(
+                    f"""SELECT coalesce(sum(s.qty), 0)
+                        FROM stock s
+                        WHERE s.product IN (SELECT DISTINCT l.product {join} WHERE {cond})
+                          AND ({wh_p}::bigint IS NULL OR s.warehouse = {wh_p})
+                          AND ({swh_p}::bigint[] IS NULL OR s.warehouse = ANY({swh_p}::bigint[]))""",
+                    *sa.values,
+                )
+            )
+        pids = [r["key"] for r in rows]
+        if pids:
+            srows = await w.db.fetch(
+                """SELECT s.product, coalesce(sum(s.qty), 0) AS qty
+                   FROM stock s
+                   WHERE s.product = ANY($1::bigint[])
+                     AND ($2::bigint IS NULL OR s.warehouse = $2)
+                     AND ($3::bigint[] IS NULL OR s.warehouse = ANY($3::bigint[]))
+                   GROUP BY s.product""",
+                pids,
+                warehouse,
+                stock_warehouses,
+            )
+            stock_by_product = {sr["product"]: _num(sr["qty"]) for sr in srows}
+            if sums["count"] == len(rows):
+                stock_total = _num(sum(stock_by_product.values(), ZERO))
+    if group == "product":
+        out = [
+            {
+                "key": r["key"],
+                "name": r["name"],
+                "code": r["code"],
+                "spec": r["spec"],
+                "brand": r["brand"],
+                "unit": r["unit"],
+                "image": r["image"],
+                **_metrics(r),
+                **({"stock": stock_by_product.get(r["key"], ZERO)} if see_stock else {}),
+            }
+            for r in rows
+        ]
+    else:
+        out = [
+            {"key": r["key"], "name": r["name"], "code": r["code"], "spec": r["spec"], "brand": r["brand"], "unit": r["unit"], **_metrics(r)}
+            for r in rows
+        ]
+    res = {"rows": out, "totals": _metrics(sums), "basis": BASIS, "page": page, "size": size, "count": sums["count"], "group": group}
+    if see_stock:
+        res["stock"] = stock_total
+    return res
 
 
 @route(
@@ -266,11 +331,15 @@ async def export_compare(
     assert first is not None
     totals = first["totals"]
     count = first["count"]
+    see_stock = "stock" in first
 
     if group == "product":
-        head = ["商品编号", "商品名称", "品牌", "规格", "基本单位", *METRIC_HEADS]
-        body = [[r["code"], r["name"], r["brand"], r["spec"], r["unit"], *_metric_cells(r)] for r in rows]
-        body.append([f"合计（{count} 项）", "", "", "", "", *_metric_cells(totals)])
+        head = ["商品编号", "商品名称", "品牌", "规格", "基本单位", *METRIC_HEADS, *(["当前库存"] if see_stock else [])]
+        body = [
+            [r["code"], r["name"], r["brand"], r["spec"], r["unit"], *_metric_cells(r), *([r["stock"]] if see_stock else [])]
+            for r in rows
+        ]
+        body.append([f"合计（{count} 项）", "", "", "", "", *_metric_cells(totals), *([first["stock"]] if see_stock else [])])
     else:
         dim = "日期" if group == "day" else "月份"
         head = [dim, *METRIC_HEADS]
@@ -301,5 +370,6 @@ async def export_compare(
     summary = f"进销对比分析　{title}　{since} 至 {until}　{GROUP_LABELS[group]}（共 {count} 项）"
     if filters:
         summary += "　" + "，".join(filters)
-    note_text = f"{summary}\n口径：数量按商品基本单位汇总；退货率=退货量/原量，均价=原单额/原量，毛利率=毛利/销售净额；比率单位为 %（如 25 表示 25%）；分母不大于零时均价与比率留空，不计作 0。"
+    stock_note = "当前库存为所选仓与有权库存仓交集的最新基本单位结存，不随统计日期区间回溯。" if see_stock else ""
+    note_text = f"{summary}\n口径：数量按商品基本单位汇总；退货率=退货量/原量，均价=原单额/原量，毛利率=毛利/销售净额；比率单位为 %（如 25 表示 25%）；分母不大于零时均价与比率留空，不计作 0。{stock_note}"
     return await sheets.sheet("进销对比分析", head, body, note_text)

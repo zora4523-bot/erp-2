@@ -26,6 +26,7 @@ SUITES += order_product
 SUITES += exchange_import
 SUITES += inventory_finder
 SUITES += move_notes
+SUITES += compare_stock
 PORT ?= 1313
 HOST ?= 127.0.0.1
 APP_PORT ?= 8000
