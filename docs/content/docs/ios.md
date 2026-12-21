@@ -51,7 +51,7 @@ flowchart TB
 | 系统要求 | iOS 16 及以上 | | Capacitor 9 的最低要求 |
 | 开发工具 | Xcode | 27.3 | 模拟器是 iOS 27.3 |
 | 原生代码 | Swift | | 只写外壳和插件不够用的地方 |
-| 扫码 | @capacitor-mlkit/barcode-scanning | 9.0.0 | 用摄像头扫商品条码 |
+| 扫码 | AVFoundation | 系统自带 | 仅在用户点扫码时请求相机权限。取消时不添加商品 |
 | 蓝牙小票打印 | @capacitor-community/bluetooth-le | 9.0.0 | 小票指令（ESC/POS）自己生成 |
 | A4、三联单打印 | @capgo/capacitor-printer | 9.0.2 | 走 iPhone 自带的 AirPrint |
 | 导出 Excel | @capacitor/filesystem、@capacitor/share | 9.0.0、9.0.2 | 存到手机，或分享到微信 |
