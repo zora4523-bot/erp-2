@@ -1,4 +1,4 @@
-import { BadgePercent, ChartNoAxesCombined, ClipboardList, FileText, PackageOpen, ReceiptText, ScanBarcode, Tags, Warehouse, type LucideIcon } from 'lucide-react'
+import { BadgePercent, ChartNoAxesCombined, ClipboardList, FileText, Gift, PackageOpen, ReceiptText, ScanBarcode, Tags, Warehouse, type LucideIcon } from 'lucide-react'
 import { lazy, Suspense, type ComponentType } from 'react'
 import { useMe } from '../session'
 import { Empty, Loading } from '../ui'
@@ -23,6 +23,11 @@ export const businessPages: BusinessPage[] = [
     section: '销售', name: '零售退货', to: '/retail/returns', icon: ReceiptText,
     allowed: m => m.can('sale.view'),
     Screen: lazy(() => import('../pages/retail').then(m => ({ default: m.RetailReturns }))),
+  },
+  {
+    section: '销售', name: '积分兑换', to: '/exchange', icon: Gift,
+    allowed: m => m.can('sale.view') && m.can('sale.edit') && m.can('stock.view') && m.can('stock.edit'),
+    Screen: lazy(() => import('../pages/exchange')),
   },
   {
     section: '商品和库存', name: '商品套餐', to: '/product-kits', icon: PackageOpen,

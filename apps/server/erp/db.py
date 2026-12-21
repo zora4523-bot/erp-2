@@ -158,7 +158,12 @@ async def upgrade_keys(conn, sql: str):
           AND c.conname='business_link_' || a.attname ORDER BY c.conrelid, c.conname""")
     for link in links:
         await conn.execute(link["drop_sql"])
+    exchange = await conn.fetchval("SELECT to_regprocedure('link_exchange_lines()') IS NOT NULL")
+    if exchange:
+        await conn.execute("ALTER TABLE exchange_line DROP CONSTRAINT exchange_doc_line")
     await conn.execute(sql)
+    if exchange:
+        await conn.execute("SELECT link_exchange_lines()")
     for link in links:
         await conn.execute("SELECT link_business_row($1::text::regclass,$2::name,$3::text::regclass)",
                            link["child"], link["field"], link["parent"])
