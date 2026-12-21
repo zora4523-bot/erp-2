@@ -2,6 +2,8 @@ import { Ban, Barcode, Check, Copy, Download, Plus, Trash2, Undo2, X } from 'luc
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { api, ApiError, download, newKey, post, query, refresh, useGet, type Row } from '../api'
+import ExchangeImport from '../features/exchange/ExchangeImport'
+import { mergeImportedLines, type ExchangePreviewRow } from '../features/exchange/import-model'
 import {
   buildCopyPlan,
   createScanController,
@@ -365,6 +367,7 @@ function ExchangeForm({ initial, onClose, onSaved }: { initial?: ExchangeDraftSe
   }
 
   const whId = Number(wh || home?.id || 0)
+  const selectedHome = homes.find((w) => w.id === whId) ?? null
   const ctxRef = useRef({ party: who?.id ?? 0, wh: whId })
   useEffect(() => {
     const nextParty = who?.id ?? 0
@@ -412,6 +415,24 @@ function ExchangeForm({ initial, onClose, onSaved }: { initial?: ExchangeDraftSe
       stock: r.stock ?? '0',
       active: r.active,
     })
+  }
+
+  const applyImportedRows = (rows: ExchangePreviewRow[], opts: { resetManualPoints: boolean }) => {
+    const merged = mergeImportedLines(live.current, rows)
+    if (!merged.ok) throw new Error(merged.error)
+    dirty.current = true
+    live.current = merged.lines
+    showLines(merged.lines)
+    const hadManual = actualIn.trim() !== '' || paidIn.trim() !== ''
+    if (opts.resetManualPoints || hadManual) {
+      setActualIn('')
+      setPaidIn('')
+    }
+    toast(
+      hadManual
+        ? `已带入 ${merged.addedCount} 行商品，并已清空原手工实际/实收积分`
+        : `已带入 ${merged.addedCount} 行商品`,
+    )
   }
 
   const scanBarcode = (raw: string, opts: { silentNotFound?: boolean } = {}): Promise<boolean> => {
@@ -602,6 +623,16 @@ function ExchangeForm({ initial, onClose, onSaved }: { initial?: ExchangeDraftSe
             show={(r) => <span className="opt"><span>{r.name}{r.spec && <small>{r.spec}</small>}</span><span className="side-info">库存 {qty(r.stock)} {r.unit}</span></span>}
             onPick={addProduct}
             onEnter={(code) => scanBarcode(code, { silentNotFound: !/^\d{8,}$/.test(code) })} />
+          <ExchangeImport
+            party={who}
+            warehouse={selectedHome ? { id: selectedHome.id, name: selectedHome.name } : null}
+            existingLines={lines}
+            availablePoints={avail ? avail.toString() : null}
+            manualActualPoints={actualIn}
+            manualPaidPoints={paidIn}
+            disabled={submitDisabled}
+            onApply={applyImportedRows}
+          />
         </div>
         <LineRows lines={lines} stockById={stockById} small={small} onEdit={(u, x) => (dirty.current = true, setLines((all) => all.map((l) => (l.uid === u ? { ...l, ...x } : l))))}
           onDrop={(u) => (dirty.current = true, setLines((all) => all.filter((l) => l.uid !== u)))} />

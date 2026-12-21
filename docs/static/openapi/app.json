@@ -5010,6 +5010,96 @@
     ]
    }
   },
+  "/api/exchange-import/preview": {
+   "post": {
+    "description": "只读核对上传的积分兑换 Excel：校验权限、限仓、限本人、已建档客户、基本单位、数量与积分，不写库不泄露成本。",
+    "operationId": "preview_api_exchange_import_preview_post",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "party",
+      "required": true,
+      "schema": {
+       "title": "Party",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "warehouse",
+      "required": true,
+      "schema": {
+       "title": "Warehouse",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "remaining",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "maximum": 500,
+         "minimum": 0,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Remaining"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "核对客户、仓库、兑换商品、数量与积分，不创建兑换单",
+    "tags": [
+     "开单导入"
+    ]
+   }
+  },
+  "/api/exchange-import/template": {
+   "get": {
+    "operationId": "template_api_exchange_import_template_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+        "schema": {
+         "format": "binary",
+         "type": "string"
+        }
+       }
+      },
+      "description": "积分兑换商品导入模板"
+     }
+    },
+    "summary": "下载积分兑换商品行模板",
+    "tags": [
+     "开单导入"
+    ]
+   }
+  },
   "/api/exchanges": {
    "get": {
     "operationId": "listing_api_exchanges_get",

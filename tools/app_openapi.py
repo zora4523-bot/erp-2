@@ -153,10 +153,13 @@ NAMES = {
     "POST /api/customer-prices/tiers/{tier}/discount/apply": "核对商品和原配置后一次性更新所选等级商品价",
     "GET /api/line-import/template": "按单据类型与权限下载商品行 Excel 模板",
     "POST /api/line-import/preview": "只读核对开单商品行、数量、单位、价格和权限",
+    "GET /api/exchange-import/template": "下载积分兑换商品行模板",
+    "POST /api/exchange-import/preview": "核对客户、仓库、兑换商品、数量与积分，不创建兑换单",
 }
 GROUPS = [  # 按路径开头分组，先写的先匹配
     ("/api/transfers", "收付款和收支"),
     ("/api/line-import", "开单导入"),
+    ("/api/exchange-import", "开单导入"),
     ("/api/retail", "零售和积分"),
     ("/api/customer-prices", "客户和供应商"),
     ("/api/commission", "库存和报表"),
