@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { api, ApiError, newKey, post, put, query, refresh, useGet, type Row } from '../api'
 import { amount, big, half, money, packed, plain, price as showPrice, qty as showQty } from '../format'
+import LineImport, { type ImportRow } from '../features/line-import'
 import { useScanQueue } from '../features/useScanQueue'
 import { KitPicker, kitGroups, markSavedKits, scanKit, withoutItem, type KitItem, type KitTag } from '../features/KitPicker'
 import { KINDS, REASONS } from '../kinds'
@@ -187,6 +188,28 @@ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; 
     setLines((all) => [...all, l])
     if (o.move) jump(l.uid, 'qty')
   }
+  // 原单履约和按原单退货必须保留行号与可退上限，不允许通过新表格绕开。
+  const allowImport = !start.src && can(k.module + '.edit')
+    && ['sale_order', 'sale', 'sale_return', 'purchase_order', 'purchase', 'purchase_return', 'stock_in', 'stock_out', 'transfer', 'count'].includes(type)
+  const importRows = (rows: ImportRow[]) => {
+    const current = live.current
+    if (!rows.length || current.length + rows.length > 500) throw new Error('请重新核对导入行数，每单最多 500 行')
+    const seenAt = Date.now()
+    const additions = rows.map(({ product: p, unit, qty, price, note }): Line => {
+      if (current.some(l => l.product === p.id && (count || l.unit === unit))) {
+        throw new Error(`“${p.name}”已经在当前单据中，请先移除重复项。本次没有导入任何行。`)
+      }
+      const custom = priced && price !== undefined
+      const quote = custom ? { price, rate: '100' } : linePriceOf(p, unit)
+      return {
+        uid: uid(), product: p.id, name: p.name, spec: p.spec, unit, qty, ...quote, note,
+        gift: false, touched: custom, ...(count ? { at: seenAt, book: p.stock } : {}),
+      }
+    })
+    setSeen(prev => ({ ...prev, ...Object.fromEntries(rows.map(r => [r.product.id, r.product])) }))
+    setShort([])
+    setLines([...current, ...additions])
+  }
   const allowKit = type === 'sale' && !start.src && can('sale.view')
   const kitMode = level === 'retail' ? 'retail' : 'trade'
   const addKit = (items: KitItem[]) => {
@@ -365,7 +388,12 @@ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; 
               ))}</tbody>
             </table></div>
           )}
-          <div className="add-line">{picker}{allowKit && <KitPicker warehouse={head.warehouse} mode={kitMode} add={addKit} />}{count && <button className="btn" onClick={() => fill[0]()} disabled={fill[1]}>列出这个仓库的全部商品</button>}{linked.length > 1 && <button type="button" className="btn" onClick={flip}>{none ? '按原单填满' : '数量全部清空'}</button>}<span className="soft">{none && linked.length > 0 ? '只填这次要处理的，没填的不算' : count && pieces.eq(0) ? '可以边卖边盘：数完一种马上填，之后卖掉的不会算成盘亏' : lines.length > 0 && <>共 {new Set(lines.map((l) => l.product)).size} 种，{showQty(pieces.toString())} 件</>}</span></div>
+          <div className="add-line">{picker}
+            {allowImport && <LineImport
+              type={type} warehouse={head.warehouse} party={head.party}
+              disabled={busy || scanning || fill[1]} remaining={500 - lines.length} onApply={importRows}
+            />}
+            {allowKit && <KitPicker warehouse={head.warehouse} mode={kitMode} add={addKit} />}{count && <button className="btn" onClick={() => fill[0]()} disabled={fill[1]}>列出这个仓库的全部商品</button>}{linked.length > 1 && <button type="button" className="btn" onClick={flip}>{none ? '按原单填满' : '数量全部清空'}</button>}<span className="soft">{none && linked.length > 0 ? '只填这次要处理的，没填的不算' : count && pieces.eq(0) ? '可以边卖边盘：数完一种马上填，之后卖掉的不会算成盘亏' : lines.length > 0 && <>共 {new Set(lines.map((l) => l.product)).size} 种，{showQty(pieces.toString())} 件</>}</span></div>
         </div>
 
         <div className="card"><div className="totals">

@@ -8628,6 +8628,134 @@
     ]
    }
   },
+  "/api/line-import/preview": {
+   "post": {
+    "description": "只读取并核对上传的 Excel 商品行，校验权限、仓库、客户、商品、单位、数量、单价和上限，不改库。",
+    "operationId": "preview_api_line_import_preview_post",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "type",
+      "required": true,
+      "schema": {
+       "title": "Type",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "warehouse",
+      "required": true,
+      "schema": {
+       "title": "Warehouse",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "party",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Party"
+      }
+     },
+     {
+      "in": "query",
+      "name": "remaining",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "maximum": 500,
+         "minimum": 0,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Remaining"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "只读核对开单商品行、数量、单位、价格和权限",
+    "tags": [
+     "开单导入"
+    ]
+   }
+  },
+  "/api/line-import/template": {
+   "get": {
+    "operationId": "template_api_line_import_template_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "type",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Type",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+        "schema": {
+         "format": "binary",
+         "type": "string"
+        }
+       }
+      },
+      "description": "开单商品行导入模板"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "按单据类型与权限下载商品行 Excel 模板",
+    "tags": [
+     "开单导入"
+    ]
+   }
+  },
   "/api/login": {
    "post": {
     "operationId": "login_api_login_post",
@@ -13470,6 +13598,9 @@
  "tags": [
   {
    "name": "收付款和收支"
+  },
+  {
+   "name": "开单导入"
   },
   {
    "name": "零售和积分"
