@@ -134,8 +134,12 @@ NAMES = {
     "POST /api/exchanges/{ref}/act": "审核、反审核或作废积分兑换单",
     "GET /api/export/orders": "按筛选和分组导出销售待交或进货待收订单",
     "GET /api/retail/picks": "查询收银台热销、已建档客户常购及全部商品",
+    "GET /api/transfers": "按调出、调入账户和状态核对调拨记录",
+    "GET /api/transfers/{ref}": "查看资金调拨详情及对应的两笔账户流水",
+    "GET /api/export/transfers": "导出资金调拨记录和冲回后的有效金额",
 }
 GROUPS = [  # 按路径开头分组，先写的先匹配
+    ("/api/transfers", "收付款和收支"),
     ("/api/retail", "零售和积分"),
     ("/api/customer-prices", "客户和供应商"),
     ("/api/commission", "库存和报表"),

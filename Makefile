@@ -4,6 +4,7 @@ SUITES := flow fund_transfer people queries load sheets move profit_export retai
 SUITES += commission_tools
 SUITES += order_tools
 SUITES += retail_picks
+SUITES += transfer_log
 PORT ?= 1313
 HOST ?= 127.0.0.1
 APP_PORT ?= 8000
