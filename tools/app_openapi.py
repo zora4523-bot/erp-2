@@ -131,8 +131,11 @@ NAMES = {
     "GET /api/exchanges": "按客户和日期查看兑换明细与实收积分",
     "GET /api/exchanges/{ref}": "查看兑换商品和积分明细",
     "POST /api/exchanges/{ref}/act": "审核、反审核或作废积分兑换单",
+    "GET /api/line-import/template": "按单据类型与权限下载商品行 Excel 模板",
+    "POST /api/line-import/preview": "只读核对开单商品行、数量、单位、价格和权限",
 }
 GROUPS = [  # 按路径开头分组，先写的先匹配
+    ("/api/line-import", "开单导入"),
     ("/api/retail", "零售和积分"),
     ("/api/customer-prices", "客户和供应商"),
     ("/api/commission", "库存和报表"),
