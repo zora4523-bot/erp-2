@@ -1,9 +1,10 @@
 """收银、原单退款和兑换共用的积分口径。"""
+import asyncio
 import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from .support import D, Fail, Shop, check, rows
+from .support import D, DB, Fail, Shop, check, rows
 
 
 class RetailCore(unittest.TestCase):
@@ -59,6 +60,7 @@ class RetailCore(unittest.TestCase):
         with self.assertRaises(Fail):
             shop2.get(f"/retail/points/{self.customer}")
         normal = s.doc("sale", [(self.p, 1, 3)], party=self.customer)
+        before = self.points()  # 其他销售已有的积分不能跟着零售小票一起冲回
         with self.assertRaises(Fail):
             s.post("/retail/return", self.back(normal))
         ref = s.post("/retail/checkout", self.sale)["id"]
@@ -69,7 +71,7 @@ class RetailCore(unittest.TestCase):
         with self.assertRaises(Fail):
             s.act(ref, "unapprove")
         s.act(ref, "void")
-        self.assertEqual(self.points(), 0)
+        self.assertEqual(self.points(), before)
         self.assertEqual(s.fund(), 0)
         check(self, s.id)
 
@@ -87,3 +89,37 @@ class RetailCore(unittest.TestCase):
         self.assertEqual((s.stock(self.p)[0], s.fund()), (10, 0))
         self.assertEqual(rows("SELECT sum(points) FROM retail_ticket WHERE company=$1", s.id)[0][0], 0)
         check(self, s.id)
+
+    def test_ticket_edition_and_move(self):
+        """搬库保留小票，退货和恢复要能读到同一份积分。"""
+        import asyncpg
+        from erp.move import copy, move, restore
+        s = self.s
+        ref = s.post("/retail/checkout", self.sale)["id"]
+        asyncio.run(move(s.id, "biz1"))
+        self.assertEqual(self.points(), D("2.50"))
+        async def backup():
+            source = await asyncpg.connect(DB.url("erp_owner", "biz1"))
+            target = await asyncpg.connect(DB.url("erp_owner", "biz0"))
+            try:
+                await copy(source, target, s.id)
+            finally:
+                await source.close()
+                await target.close()
+
+        asyncio.run(backup())
+        s.post("/retail/return", self.back(ref, 3))
+        self.assertEqual(self.points(), 0)
+        self.assertEqual(s.stock(self.p)[0], 10)
+        asyncio.run(restore(s.id, DB.url("erp_owner", "biz0"), lambda _: True))
+        self.assertEqual(self.points(), D("2.50"))
+        self.assertEqual(s.stock(self.p)[0], 7)
+        company = s.get("/me")["company"]
+        if "generation" in company:
+            with self.assertRaises(Fail) as stale:
+                s.post("/retail/return", self.back(ref, 3))
+            self.assertEqual(stale.exception.body["code"], "book_changed")
+            s.http.headers["X-ERP-Book"] = str(company["generation"])
+        s.post("/retail/return", self.back(ref, 3))
+        self.assertEqual(self.points(), 0)
+        self.assertEqual(s.fund(), 0)

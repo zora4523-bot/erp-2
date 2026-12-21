@@ -96,8 +96,14 @@ NAMES = {
     "GET /api/vendor/companies/{ref}": "厂商后台：一家企业的情况",
     "PUT /api/vendor/companies/{ref}": "厂商后台：续期、改账号数、暂停",
     "POST /api/vendor/password": "厂商后台：替客户重设密码",
+    "POST /api/exchanges": "新开积分兑换单并按需审核出库",
+    "GET /api/exchanges": "按客户和日期查看兑换明细与实收积分",
+    "GET /api/exchanges/{ref}": "查看兑换商品和积分明细",
+    "POST /api/exchanges/{ref}/act": "审核、反审核或作废积分兑换单",
 }
 GROUPS = [  # 按路径开头分组，先写的先匹配
+    ("/api/retail", "零售和积分"),
+    ("/api/exchanges", "零售和积分"),
     ("/api/vendor", "厂商后台"), ("/api/export", "Excel"), ("/api/products/import", "Excel"), ("/api/parties/import", "Excel"),
     ("/api/products/template", "Excel"), ("/api/parties/template", "Excel"), ("/api/products", "商品"), ("/api/categories", "商品"),
     ("/api/files", "商品"), ("/api/parties", "客户和供应商"), ("/api/warehouses", "仓库"), ("/api/docs", "货单"),

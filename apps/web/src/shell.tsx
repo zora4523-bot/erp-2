@@ -2,6 +2,7 @@ import { ArrowLeftRight, Boxes, ChartColumn, ChevronDown, ClipboardCheck, HandCo
 import { useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router'
 import { client, post } from './api'
+import { businessPages } from './features/business-pages'
 import { useMe } from './session'
 import { Badge, Field, FormSheet, Menu, Page, Sheet, Text, toast, useNarrow } from './ui'
 
@@ -48,9 +49,13 @@ const NAV: { title?: string; items: Item[] }[] = [
 
 /** 报表和管理要全部满足，其他的有一项就显示 */
 function useNav() {
-  const { can, cost, own, company } = useMe()
+  const me = useMe(), { can, cost, own, company } = me
   const ok = (p: string) => (p === 'cost' ? cost : p === 'all' ? !own : p === 'whole' ? !own && !company.warehouses : can(p))
-  return NAV.map((g) => ({ ...g, items: g.items.filter((i) => !i.perm || (g.title === '报表' ? i.perm.every(ok) : i.perm.some(ok))) })).filter((g) => g.items.length)
+  return NAV.map(g => {
+    const items = g.items.filter(i => !i.perm || (g.title === '报表' ? i.perm.every(ok) : i.perm.some(ok)))
+    const extra = businessPages.filter(p => p.section === g.title && p.allowed(me))
+    return { ...g, items: [...items, ...extra] }
+  }).filter(g => g.items.length)
 }
 
 export const CREATE: [string, string, LucideIcon, string][] = [
@@ -86,7 +91,7 @@ export function Shell() {
               : <Link className="brand" to="/" style={{ color: 'inherit' }}><img src="/icon.svg" alt="" /><span className="ell">{company.name}</span></Link>}
             <CreateMenu />
           </div>
-          <nav>{nav.map((g, i) => <div key={i}>{g.title && <h3>{g.title}</h3>}{g.items.map((x) => <NavLink key={x.to} to={x.to} end={x.to === '/' || x.to === '/stock'}><x.icon size={17} />{x.name}</NavLink>)}</div>)}</nav>
+          <nav>{nav.map((g, i) => <div key={i}>{g.title && <h3>{g.title}</h3>}{g.items.map((x) => <NavLink key={x.to} to={x.to} end={x.to === '/' || x.to === '/stock' || x.to === '/retail'}><x.icon size={17} />{x.name}</NavLink>)}</div>)}</nav>
           <div className="side-foot">
             <Menu className="who" button={<><span className="face">{company.member.name.slice(0, 1)}</span><span className="ell">{company.member.name}<small>{company.member.role_name}</small></span></>}>
               {(close) => <><button onClick={() => (close(), setPass(true))}><KeyRound size={16} />修改密码</button>{account.vendor && <a href="/vendor"><Store size={16} />厂商后台</a>}<button onClick={leave}><LogOut size={16} />退出登录</button></>}
