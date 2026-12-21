@@ -92,8 +92,15 @@ NAMES = {
     "GET /api/vendor/companies/{ref}": "厂商后台：一家企业的情况",
     "PUT /api/vendor/companies/{ref}": "厂商后台：续期、改账号数、暂停",
     "POST /api/vendor/password": "厂商后台：替客户重设密码",
+    "GET /api/invoices/summary": "按客户或供应商核对已开和未开发票金额",
+    "GET /api/invoices/docs": "按往来单位查看可登记发票的已审核货单",
+    "GET /api/invoices": "查询销售或进货发票登记记录",
+    "POST /api/invoices": "为选中的货单批量登记发票",
+    "POST /api/invoices/void": "批量撤销内部发票登记",
+    "GET /api/invoices/{ref}": "查看发票登记记录与关联货单",
 }
 GROUPS = [  # 按路径开头分组，先写的先匹配
+    ("/api/invoices", "开票登记"),
     ("/api/vendor", "厂商后台"), ("/api/export", "Excel"), ("/api/products/import", "Excel"), ("/api/parties/import", "Excel"),
     ("/api/products/template", "Excel"), ("/api/parties/template", "Excel"), ("/api/products", "商品"), ("/api/categories", "商品"),
     ("/api/files", "商品"), ("/api/parties", "客户和供应商"), ("/api/warehouses", "仓库"), ("/api/docs", "货单"),

@@ -265,6 +265,9 @@ async def unapprove(w: Work, ref: int):
     child = await w.db.fetchrow("SELECT type, no FROM doc WHERE src = $1 AND status = 'done' AND id <> $1 LIMIT 1", ref)
     if child:
         raise Stop(409, f"已经有后续的{DOCS[child['type']].name} {child['no']}，要先处理它")
+    if d["type"] in ("sale", "purchase"):
+        from .invoices import ensure_doc_not_invoiced
+        await ensure_doc_not_invoiced(w, ref)
     lines = [dict(x) for x in await w.db.fetch("SELECT * FROM doc_line WHERE doc = $1 ORDER BY n", ref)]
     if d["src"] and d["type"] in SOURCE_TYPES:
         await use_source(w, d, lines, -1)
