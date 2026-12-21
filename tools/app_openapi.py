@@ -147,6 +147,7 @@ NAMES = {
     "GET /api/export/fund-moves": "按账户和日期导出资金流水",
     "GET /api/export/funds": "导出收款账户状态及有权查看的余额",
     "GET /api/export/compare": "按品牌、制单人、备注等条件导出进销对比分析",
+    "GET /api/reports/profit/sources": "按经营利润项目分页核对单据或流水、项目金额和对利润的影响",
 }
 GROUPS = [  # 按路径开头分组，先写的先匹配
     ("/api/transfers", "收付款和收支"),

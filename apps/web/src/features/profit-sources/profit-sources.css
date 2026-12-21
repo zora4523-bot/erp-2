@@ -1,0 +1,265 @@
+.ps-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ps-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.ps-period {
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.ps-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  border-radius: var(--r);
+  background: var(--warn-l);
+  color: var(--warn);
+  font-size: 13px;
+}
+
+.ps-notice .btn {
+  color: var(--ink);
+}
+
+.ps-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+}
+
+.ps-stat {
+  background: #fafbfc;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  padding: 9px 12px;
+  min-width: 0;
+}
+
+.ps-stat span {
+  display: block;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.ps-stat b {
+  display: block;
+  font-size: 17px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.ps-stat small {
+  display: block;
+  font-size: 12px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.ps-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ps-chips .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ps-chips .chip small {
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+  font-weight: 400;
+}
+
+.ps-chips .chip.on small {
+  color: var(--main-d);
+}
+
+.ps-panel {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  overflow: hidden;
+}
+
+.ps-link {
+  color: var(--main);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ps-link:hover {
+  text-decoration: underline;
+}
+
+.ps-no {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.ps-table th,
+.ps-table td {
+  padding: 8px 10px;
+}
+
+.ps-table tfoot td {
+  font-variant-numeric: tabular-nums;
+}
+
+.ps-card {
+  display: block;
+  padding: 11px 13px;
+  border-bottom: 1px solid var(--line-2);
+  color: inherit;
+}
+
+.ps-card:last-child {
+  border-bottom: 0;
+}
+
+.ps-card.tap {
+  cursor: pointer;
+}
+
+.ps-card.tap:hover {
+  background: #f7f9fc;
+}
+
+.ps-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ps-card-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.ps-card-amount {
+  font-weight: 600;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
+}
+
+.ps-card-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.ps-card-row > span:first-child {
+  min-width: 0;
+}
+
+.ps-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.ps-card-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--main);
+  white-space: nowrap;
+  flex: none;
+}
+
+.ps-foot {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ps-foot-sum {
+  font-size: 13px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.ps-foot-sum b {
+  color: var(--ink);
+}
+
+@media (max-width: 899px) {
+  .ps-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .ps-stat {
+    padding: 8px 10px;
+  }
+
+  .ps-stat:nth-child(3):last-child {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .ps-stat:nth-child(3) b {
+    margin-left: auto;
+  }
+
+  .ps-stat b {
+    font-size: 16px;
+  }
+
+  .ps-chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+
+  .ps-foot {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .ps-foot .btn {
+    width: 100%;
+  }
+}
