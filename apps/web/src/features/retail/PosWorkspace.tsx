@@ -1,5 +1,6 @@
+import { useIsFetching } from '@tanstack/react-query'
 import { Barcode, Check, Gift, Minus, Pause, Play, Plus, Printer, Trash2, X } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiError, newKey, post, query, refresh, useGet, type Row } from '../../api'
 import { big, half, money, packed, plain, price as showPrice, qty as showQty } from '../../format'
 import { useMe } from '../../session'
@@ -8,6 +9,11 @@ import {
   canApproveSale, MAX_HOLDS, holdTotal, lineAmount, loadHolds, resolveRetailPrice, roundDownDiscount, saveHolds, uid, unitFactor,
   type CartLine, type CheckoutResult, type HeldTicket, type PriceResolver, type PricingContext,
 } from './model'
+import {
+  createScannerGuard, exitFullscreenIfActive, hasOpenModal, isComboboxExpanded, isEditableTarget, isFullscreenActive,
+  isInteractiveTarget, isWorkspaceActive, openModalCount, resolvePosHotkey, toggleFullscreen, type PosHotkeyAction,
+} from './hotkeys'
+import { PosCheckoutConfirmSheet, PosKeysBar, PosKeysHelpSheet } from './PosKeys'
 import { useScanQueue } from '../useScanQueue'
 import { KitPicker, kitGroups, scanKit, withoutItem, type KitItem } from '../KitPicker'
 import { TicketDetail } from './TicketDetail'
@@ -47,12 +53,26 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
   const [seen, setSeen] = useState<Record<number, Row>>({})
   const [holds, setHolds] = useState<HeldTicket[]>(() => loadHolds(me.company.id, me.account.id, book))
   const [holdsOpen, setHoldsOpen] = useState(false)
+  const [helpOpen, setHelpOpen] = useState(false)
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [fullscreen, setFullscreen] = useState(() => isFullscreenActive(typeof document !== 'undefined' ? document : null))
   const [receipt, setReceipt] = useState<(CheckoutResult & { partyName: string; walkin: boolean }) | null>(null)
   const [viewDoc, setViewDoc] = useState<{ id: number; points?: string } | null>(null)
 
   const live = useRef(lines)
   const setLines = (x: CartLine[] | ((all: CartLine[]) => CartLine[])) => showLines((live.current = typeof x === 'function' ? x(live.current) : x))
+  const rootRef = useRef<HTMLDivElement>(null)
   const scanRef = useRef<HTMLInputElement>(null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const partyInputRef = useRef<HTMLInputElement>(null)
+  const partyBoxRef = useRef<HTMLDivElement>(null)
+  const noteBoxRef = useRef<HTMLDivElement>(null)
+  const discountBoxRef = useRef<HTMLDivElement>(null)
+  const scannerGuard = useMemo(() => createScannerGuard(), [])
+  const fsOwnedRef = useRef(false)
+  const fsBusyRef = useRef(false)
+  const fetchingProducts = useIsFetching({ queryKey: ['/products'] })
+  const fetchingParties = useIsFetching({ queryKey: ['/parties'] })
   const { enqueue, scanning } = useScanQueue()
   const same = useSame<Row>()
 
@@ -330,6 +350,312 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
 
   const updating = busy || resuming || scanning
   const canSettle = canCheckout && !updating && lines.length > 0 && !!got.data && !!party && lastParty.current === party.id
+  const scanDirty = scanText.trim().length > 0
+  const pricePending = lines.length > 0 && (!got.data || !party || lastParty.current !== party.id)
+  const productQueryPending = fetchingProducts > 0 || fetchingParties > 0 || got.isFetching || pricePending
+  const canConfirmCheckout = canSettle && !productQueryPending && !scanDirty
+
+  const badQtyLine = lines.find((l) => l.qty === '' || big(l.qty).lte(0))
+  const confirmWarning = !canCheckout
+    ? '当前账号无零售结账权限'
+    : badQtyLine
+      ? `“${badQtyLine.name}”的数量要大于 0`
+      : discBig.lt(0)
+        ? '优惠不能为负数'
+        : total.lt(0)
+          ? '优惠不能超过货款'
+          : !canPrice && discBig.gt(maxRound)
+            ? '没有改价权限，整单优惠只能抹掉不到 1 元的零头'
+            : total.gt(0) && !paidFund
+              ? '请选择收款账户'
+              : null
+
+  const syncFullscreenAttr = useCallback((active: boolean) => {
+    if (typeof document === 'undefined') return
+    if (active && isWorkspaceActive(rootRef.current, document)) {
+      document.documentElement.setAttribute('data-pos-fullscreen', '1')
+    } else {
+      document.documentElement.removeAttribute('data-pos-fullscreen')
+    }
+  }, [])
+
+  const handleToggleFullscreen = useCallback(async () => {
+    if (fsBusyRef.current || typeof document === 'undefined') return
+    fsBusyRef.current = true
+    try {
+      const entering = !isFullscreenActive(document)
+      const res = await toggleFullscreen(document, document.documentElement)
+      if (!res.ok) {
+        toast(res.message, 'bad')
+        setFullscreen(res.active)
+        syncFullscreenAttr(res.active)
+        return
+      }
+      fsOwnedRef.current = entering && res.active
+      setFullscreen(res.active)
+      syncFullscreenAttr(res.active)
+    } finally {
+      fsBusyRef.current = false
+    }
+  }, [syncFullscreenAttr])
+
+  const isConfirmWorkspaceActive = useCallback(
+    () => typeof document !== 'undefined' && isWorkspaceActive(rootRef.current, document) && openModalCount(document) === 1,
+    [],
+  )
+
+  // 原生按钮也会响应回车和空格。键盘先进入确认页，点击仍沿用收银员的直接结算动作。
+  const onCheckoutKey = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return
+    event.preventDefault()
+    if (!event.repeat && !event.nativeEvent.isComposing && canConfirmCheckout) setConfirmOpen(true)
+  }
+
+  const handleConfirmCheckout = useCallback(() => {
+    if (!canConfirmCheckout || confirmWarning || busy) return
+    setConfirmOpen(false)
+    void checkout()
+  }, [busy, canConfirmCheckout, checkout, confirmWarning])
+
+  useEffect(() => {
+    if (confirmOpen && !canConfirmCheckout) setConfirmOpen(false)
+  }, [confirmOpen, canConfirmCheckout])
+
+  const workspaceReady = Boolean(homesQ.data && fundsQ.data && custsQ.data && mine.length > 0 && !homesQ.error && !fundsQ.error && !custsQ.error)
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || !workspaceReady) return
+    const onFsChange = () => {
+      const active = isFullscreenActive(document)
+      if (!active) fsOwnedRef.current = false
+      setFullscreen(active)
+      syncFullscreenAttr(active)
+    }
+    const onHiddenOrBlur = () => {
+      scannerGuard.reset()
+      setConfirmOpen(false)
+    }
+    const onVisibility = () => {
+      if (document.hidden) onHiddenOrBlur()
+    }
+    document.addEventListener('fullscreenchange', onFsChange)
+    document.addEventListener('webkitfullscreenchange', onFsChange)
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('blur', onHiddenOrBlur)
+
+    const observer = typeof MutationObserver !== 'undefined'
+      ? new MutationObserver(() => {
+        if (rootRef.current && !isWorkspaceActive(rootRef.current, document)) {
+          scannerGuard.reset()
+          setConfirmOpen(false)
+          setHelpOpen(false)
+          document.documentElement.removeAttribute('data-pos-fullscreen')
+          if (fsOwnedRef.current && isFullscreenActive(document)) {
+            fsOwnedRef.current = false
+            void exitFullscreenIfActive(document)
+          }
+        }
+      })
+      : null
+    if (observer && rootRef.current) {
+      let cur: HTMLElement | null = rootRef.current.parentElement
+      while (cur && cur !== document.body) {
+        observer.observe(cur, { attributes: true, attributeFilter: ['hidden', 'style', 'class'] })
+        cur = cur.parentElement
+      }
+    }
+
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange)
+      document.removeEventListener('webkitfullscreenchange', onFsChange)
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('blur', onHiddenOrBlur)
+      observer?.disconnect()
+      document.documentElement.removeAttribute('data-pos-fullscreen')
+      if (fsOwnedRef.current && isFullscreenActive(document)) {
+        fsOwnedRef.current = false
+        void exitFullscreenIfActive(document)
+      }
+    }
+  }, [workspaceReady, scannerGuard, syncFullscreenAttr])
+
+  const hotkeyCtxRef = useRef<{
+    busy: boolean
+    scanning: boolean
+    scanDirty: boolean
+    productQueryPending: boolean
+    readOnly: boolean
+    holdsOpen: boolean
+    viewDoc: boolean
+    helpOpen: boolean
+    confirmOpen: boolean
+    canSettle: boolean
+    canRoundDown: boolean
+    hasLines: boolean
+    run: (action: PosHotkeyAction) => void
+  } | null>(null)
+
+  const focusEl = (el: HTMLElement | null | undefined, select = false) => {
+    if (!el || (el as HTMLInputElement | HTMLButtonElement).disabled) return
+    el.focus()
+    if (select && 'select' in el && typeof (el as HTMLInputElement).select === 'function') {
+      ;(el as HTMLInputElement).select()
+    }
+  }
+
+  hotkeyCtxRef.current = {
+    busy: busy || resuming,
+    scanning,
+    scanDirty,
+    productQueryPending,
+    readOnly: !canCheckout,
+    holdsOpen,
+    viewDoc: Boolean(viewDoc),
+    helpOpen,
+    confirmOpen,
+    canSettle,
+    canRoundDown: maxRound.gt(0),
+    hasLines: lines.length > 0,
+    run(action) {
+      switch (action) {
+        case 'help':
+          setHelpOpen((open) => !open)
+          break
+        case 'fullscreen':
+          void handleToggleFullscreen()
+          break
+        case 'focusScan':
+          focusEl(scanRef.current, true)
+          break
+        case 'focusNote':
+          focusEl(noteBoxRef.current?.querySelector<HTMLInputElement>('input:not(:disabled)'))
+          break
+        case 'focusParty':
+          focusEl(
+            partyInputRef.current
+            ?? partyBoxRef.current?.querySelector<HTMLElement>('input:not(:disabled), button:not(:disabled)'),
+          )
+          break
+        case 'focusDiscount':
+          focusEl(discountBoxRef.current?.querySelector<HTMLInputElement>('input:not(:disabled)'), true)
+          break
+        case 'roundDown':
+          if (!maxRound.gt(0)) return
+          setDiscount(plain(maxRound.toString()))
+          toast(`已抹零 ¥${money(maxRound.toString())}`)
+          break
+        case 'hold':
+          holdCurrent()
+          break
+        case 'resume':
+          setHoldsOpen(true)
+          break
+        case 'checkout':
+          setConfirmOpen(true)
+          break
+      }
+    },
+  }
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return
+    let composing = false
+    const onCompStart = () => { composing = true }
+    const onCompEnd = () => { composing = false }
+    const onObserveKey = (e: KeyboardEvent) => {
+      if (!isWorkspaceActive(rootRef.current, document)) return
+      scannerGuard.observe(
+        {
+          key: e.key,
+          code: e.code,
+          altKey: e.altKey,
+          ctrlKey: e.ctrlKey,
+          metaKey: e.metaKey,
+          shiftKey: e.shiftKey,
+          repeat: e.repeat,
+        },
+        performance.now(),
+      )
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      const ctx = hotkeyCtxRef.current
+      if (!ctx) return
+      const now = performance.now()
+      const active = isWorkspaceActive(rootRef.current, document)
+      const target = (e.target ?? document.activeElement) as HTMLElement | null
+      const inEditable = isEditableTarget(target)
+      const inInteractive = isInteractiveTarget(target)
+      const scanBurst = scannerGuard.isBursting(now)
+      const inIdleScanInput = Boolean(
+        scanRef.current && target === scanRef.current && !ctx.scanDirty && !ctx.scanning && !scanBurst,
+      )
+      const searchEl = searchInputRef.current
+      const partyEl = partyInputRef.current
+      const productSearchPending = ctx.productQueryPending
+        || isComboboxExpanded(searchEl)
+        || Boolean(searchEl && searchEl.value.trim().length > 0)
+        || isComboboxExpanded(partyEl)
+      const domModal = hasOpenModal(document)
+      const modalOpen = domModal || ctx.holdsOpen || ctx.viewDoc || ctx.helpOpen || ctx.confirmOpen
+      const soleHelpOpen = ctx.helpOpen && !ctx.holdsOpen && !ctx.viewDoc && !ctx.confirmOpen && openModalCount(document) <= 1
+
+      const decision = resolvePosHotkey(
+        {
+          key: e.key,
+          code: e.code,
+          altKey: e.altKey,
+          ctrlKey: e.ctrlKey,
+          metaKey: e.metaKey,
+          shiftKey: e.shiftKey,
+          repeat: e.repeat,
+          isComposing: e.isComposing,
+          keyCode: e.keyCode,
+          defaultPrevented: e.defaultPrevented,
+        },
+        {
+          active,
+          busy: ctx.busy,
+          scanning: ctx.scanning,
+          scanDirty: ctx.scanDirty,
+          scanBurst,
+          productSearchPending,
+          readOnly: ctx.readOnly,
+          modalOpen,
+          helpOpen: soleHelpOpen,
+          confirmOpen: ctx.confirmOpen,
+          composing,
+          inEditable,
+          inIdleScanInput,
+          inInteractive,
+          canSettle: ctx.canSettle,
+          canRoundDown: ctx.canRoundDown,
+          hasLines: ctx.hasLines,
+        },
+      )
+
+      if (decision.kind === 'blur_editable') {
+        ;(document.activeElement as HTMLElement | null)?.blur?.()
+        return
+      }
+      if (decision.kind === 'ignore') {
+        if (decision.preventDefault) e.preventDefault()
+        return
+      }
+      e.preventDefault()
+      ctx.run(decision.action)
+    }
+
+    window.addEventListener('compositionstart', onCompStart, true)
+    window.addEventListener('compositionend', onCompEnd, true)
+    window.addEventListener('keydown', onObserveKey, true)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('compositionstart', onCompStart, true)
+      window.removeEventListener('compositionend', onCompEnd, true)
+      window.removeEventListener('keydown', onObserveKey, true)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [scannerGuard])
   if (homesQ.error || fundsQ.error || custsQ.error) {
     const err = (homesQ.error ?? fundsQ.error ?? custsQ.error)!
     return <Empty text={err.message}><button className="btn" onClick={() => (homesQ.refetch(), fundsQ.refetch(), custsQ.refetch())}>重试</button></Empty>
@@ -348,8 +674,11 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
     </span>
   )
 
+  const currentWarehouseName = mine.find((w) => w.id === warehouse)?.name ?? ''
+  const currentFundName = activeFunds.find((f) => f.id === paidFund)?.name ?? null
+
   return (
-    <div>
+    <div ref={rootRef}>
       {!canCheckout && (
         <div className="retail-warn">
           当前账号仅可查看，不能结账（需要“开销售单”且具备“审核销售单”权限，或开启系统设置“保存就生效”）。
@@ -369,6 +698,13 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
           <button type="button" className="icon-btn" aria-label="关闭提示" onClick={() => setReceipt(null)}><X size={16} /></button>
         </div>
       )}
+
+      <PosKeysBar
+        fullscreen={fullscreen}
+        disabled={updating}
+        onHelp={() => setHelpOpen(true)}
+        onToggleFullscreen={() => void handleToggleFullscreen()}
+      />
 
       <div className="retail-pos" inert={busy || resuming}>
         <div className="card">
@@ -394,6 +730,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
               {scanText && <button type="button" aria-label="清空条码" onClick={() => setScanText('')}><X size={14} /></button>}
             </span>
             <Combo
+              inputRef={searchInputRef}
               text=""
               keep
               title="查找商品"
@@ -495,16 +832,19 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
 
         <div className="card retail-side">
           <div className="retail-meta">
-            <Field label="客户">
-              <Combo
-                disabled={scanning}
-                text={party?.name ?? ''}
-                placeholder="选择客户（默认散客）"
-                load={(q, more) => ['/parties', { kind: 'customer', q, size: more.size, hot: true }]}
-                show={(r) => <span className="opt"><span>{r.name}<small>{r.phone}</small></span>{r.is_default && <Badge>散客</Badge>}</span>}
-                onPick={(r) => setParty({ id: r.id, name: r.name, walkin: !!r.is_default, level: r.level ?? 'retail' })}
-              />
-            </Field>
+            <div ref={partyBoxRef}>
+              <Field label="客户">
+                <Combo
+                  inputRef={partyInputRef}
+                  disabled={scanning}
+                  text={party?.name ?? ''}
+                  placeholder="选择客户（默认散客）"
+                  load={(q, more) => ['/parties', { kind: 'customer', q, size: more.size, hot: true }]}
+                  show={(r) => <span className="opt"><span>{r.name}<small>{r.phone}</small></span>{r.is_default && <Badge>散客</Badge>}</span>}
+                  onPick={(r) => setParty({ id: r.id, name: r.name, walkin: !!r.is_default, level: r.level ?? 'retail' })}
+                />
+              </Field>
+            </div>
             {party && !party.walkin && (
               <div className="retail-points">
                 <span>可用积分</span>
@@ -523,14 +863,16 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
                 ))}
               </div>
             </Field>
-            <Field label="备注">
-              <Text value={note} maxLength={500} placeholder="小票备注（可选）" onChange={setNote} />
-            </Field>
+            <div ref={noteBoxRef}>
+              <Field label="备注">
+                <Text value={note} maxLength={500} placeholder="小票备注（可选）" onChange={setNote} />
+              </Field>
+            </div>
           </div>
 
           <div className="retail-total">
             <div className="sum-line"><span>货款合计</span><span className="n strong">¥{money(goods.toString())}</span></div>
-            <div className="sum-line">
+            <div className="sum-line" ref={discountBoxRef}>
               <span>
                 整单优惠
                 {maxRound.gt(0) && (
@@ -544,7 +886,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
             {!canPrice && discBig.gt(maxRound) && <small className="bad-text">无改价权限，整单优惠不能超过抹零 {money(maxRound.toString())}</small>}
             <div className="sum-line total"><span>实收</span><b>¥{money(total.toString())}</b></div>
             {estPoints.gt(0) && <div className="sum-line"><span>预计本单积分</span><span className="ok-text strong">+{showQty(estPoints.toString())}</span></div>}
-            <button type="button" className="btn main big block" disabled={!canSettle} onClick={() => checkout()}>
+            <button type="button" className="btn main big block" disabled={!canConfirmCheckout} onKeyDown={onCheckoutKey} onClick={() => checkout()}>
               {busy ? '结算中…' : `结算 ¥${money(total.toString())}`}
             </button>
           </div>
@@ -556,7 +898,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
           <span className="amount">实收 ¥{money(total.toString())}</span>
           <span className="push" />
           <button type="button" className="btn" disabled={updating} onClick={holdCurrent}>挂单</button>
-          <button type="button" className="btn main" disabled={!canSettle} onClick={() => checkout()}>
+          <button type="button" className="btn main" disabled={!canConfirmCheckout} onKeyDown={onCheckoutKey} onClick={() => checkout()}>
             {busy ? '结算中…' : '结算'}
           </button>
         </div>
@@ -593,6 +935,30 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
             </div>
           )}
         </Sheet>
+      )}
+
+      {helpOpen && <PosKeysHelpSheet onClose={() => setHelpOpen(false)} />}
+
+      {confirmOpen && party && (
+        <PosCheckoutConfirmSheet
+          partyName={party.name}
+          walkin={party.walkin}
+          warehouseName={currentWarehouseName}
+          fundName={currentFundName}
+          kindCount={new Set(lines.map((l) => l.product)).size}
+          pieceText={showQty(pieces.toString())}
+          goodsText={money(goods.toString())}
+          discountText={discBig.gt(0) ? money(discBig.toString()) : null}
+          totalText={money(total.toString())}
+          pointsText={estPoints.gt(0) ? showQty(estPoints.toString()) : null}
+          note={note}
+          warning={confirmWarning}
+          busy={busy}
+          canConfirm={canConfirmCheckout && !confirmWarning}
+          isActive={isConfirmWorkspaceActive}
+          onConfirm={handleConfirmCheckout}
+          onCancel={() => setConfirmOpen(false)}
+        />
       )}
 
       {viewDoc && <TicketDetail id={viewDoc.id} points={viewDoc.points} onClose={() => setViewDoc(null)} onReturn={onReturn} />}
