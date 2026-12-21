@@ -8,7 +8,7 @@ APP_PORT ?= 8000
 .PHONY: help app app-setup web test test-app api api-check docs serve verify
 
 help:
-	@printf '%s\n' 'make app-setup           安装进销存要用的东西（只要一次）' 'make app                 打开进销存，带示例数据' 'make -j5 test-app        进销存的全部测试' 'make web                 改过页面以后重新打包' 'make api                 改过接口以后重新导出接口说明' 'make serve               本地文档站' 'make docs / make verify  生成文档站 / 测试、核对接口说明并检查文档'
+	@printf '%s\n' 'make app-setup           安装进销存要用的东西（只要一次）' 'make app                 打开进销存，带示例数据' 'make -j6 test-app        进销存的全部测试' 'make web                 改过页面以后重新打包' 'make api                 改过接口以后重新导出接口说明' 'make serve               本地文档站' 'make docs / make verify  生成文档站 / 测试、核对接口说明并检查文档'
 
 app-setup:
 	"$(PYTHON)" -m venv .venv-app

@@ -5766,7 +5766,7 @@
     ]
    },
    "put": {
-    "description": "平台库和业务库各记一份。中途断了再点一次保存就一致了。",
+    "description": "只记在平台库，下一次点击就生效。",
     "operationId": "edit_api_vendor_companies__ref__put",
     "parameters": [
      {

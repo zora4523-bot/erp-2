@@ -2,7 +2,7 @@
 
 ERP 2 的源代码归相应贡献者所有。数据库、依赖和文档主题通过各自渠道获取，不随仓库分发。
 
-- 进销存程序运行时从 PyPI 和 npm 安装依赖，版本固定在 [requirements.txt](apps/server/requirements.txt) 和 [package-lock.json](apps/web/package-lock.json)，仓库不附带它们的代码。服务器依赖为 FastAPI、Starlette、Pydantic、uvicorn、uvloop、httptools、asyncpg、openpyxl、pypinyin 和 tzdata，使用 MIT、BSD-3-Clause 或 Apache-2.0 许可。页面打包后含有 React、React Router、TanStack Query、big.js 和 Lucide 图标，分发打包结果时应保留各自的 MIT 或 ISC 声明。
+- 进销存程序运行时从 PyPI 和 npm 安装依赖，版本固定在 [requirements.txt](apps/server/requirements.txt) 和 [package-lock.json](apps/web/package-lock.json)，仓库不附带它们的代码。服务器依赖为 FastAPI、Starlette、Pydantic、uvicorn、uvloop、httptools、boto3、asyncpg、openpyxl、pypinyin 和 tzdata，使用 MIT、BSD-3-Clause 或 Apache-2.0 许可。页面打包后含有 React、React Router、TanStack Query、big.js 和 Lucide 图标，分发打包结果时应保留各自的 MIT 或 ISC 声明。
 - [PostgreSQL](https://www.postgresql.org/) 与 [Pigsty](https://github.com/pgsty/pigsty) 分别获取。仓库不捆绑数据库或运维镜像。
 - 本站使用 [OINK v1.9.1](https://github.com/pgsty/oink/tree/v1.9.1) Hugo 模块，基于 Docsy 开发。上游 [NOTICE](https://github.com/pgsty/oink/blob/v1.9.1/NOTICE)、[Apache License 2.0](https://github.com/pgsty/oink/blob/v1.9.1/LICENSE) 及 [浏览器组件清单](https://github.com/pgsty/oink/blob/v1.9.1/VENDOR.json) 单独适用。再次分发生成站点时应保留适用声明。
 

@@ -9,7 +9,7 @@
 
 ## 验证
 
-- 改了服务器跑 `make -j5 test-app`，它会自己起临时数据库，不碰 `.lab/` 里的数据。改了页面先 `make web`，再在电脑和手机宽度下各看一遍。
+- 改了服务器跑 `make -j6 test-app`，它会自己起临时数据库，不碰 `.lab/` 里的数据。改了页面先 `make web`，再在电脑和手机宽度下各看一遍。
 - 改了接口跑 `make api`，重新导出 `docs/static/openapi/app.json`，并给新接口在 `tools/app_openapi.py` 里写一句中文说明。
 - 行为变了就同步 `docs/content` 里对应的页面。提交前跑 `make verify`：测试、核对接口说明、生成文档站并检查链接。
 - 文档站使用 [OINK](https://oink.pgsty.com/docs/start/) Hugo 模块。站点自有部分为 `docs/hugo.yml`、`docs/data`、`docs/content`、`docs/static`、`docs/assets` 与 `tools/` 里的脚本。优先用内置组件和 Markdown，不直接编辑依赖缓存或生成目录。站点预览只绑定本机。

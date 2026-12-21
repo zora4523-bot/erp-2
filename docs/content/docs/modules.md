@@ -10,7 +10,7 @@ type: docs
 | 文件 | 负责什么 |
 |---|---|
 | `local.py` | 本机一键启动：起一个自己的 PostgreSQL，建表、放示例数据，再启动程序 |
-| `erp/__main__.py` | 命令行：`migrate` 建表升级，`vendor` 建厂商账号，`demo` 放示例数据 |
+| `erp/__main__.py` | 命令行：`migrate` 建表升级，`vendor` 建厂商账号，`demo` 放示例数据，`move` 搬家，`restore` 从备份找回一家 |
 | `erp/config.py` | 所有配置，都从环境变量读 |
 | `erp/main.py` | 程序入口：挂上各组接口，统一错误提示，安全响应头，发网页文件 |
 | `erp/db.py` | 连接池、每个请求的事务、`Work`（谁、哪家企业、能做什么）、建表升级 |
@@ -23,6 +23,8 @@ type: docs
 | `erp/sheets.py` | Excel 模板、导入和导出 |
 | `erp/auth.py` | 登录、注册、切换企业、加入码、员工管理、开通企业 |
 | `erp/vendor.py` | 厂商后台：开通企业、续期、改账号数、暂停、替客户重设密码 |
+| `erp/move.py` | 把一家企业整个拷到另一个业务库，或从备份库拷回来 |
+| `erp/storage.py` | 图片存取：对象存储，或本机文件夹 |
 | `erp/demo.py` | 示例企业和示例单据 |
 | `erp/migrations/` | 平台库和业务库的建表脚本，按编号执行 |
 
@@ -49,6 +51,7 @@ type: docs
 | `test_people.py` | 谁能看什么、能做什么；几家企业之间互相看不见 |
 | `test_queries.py` | 所有查询接口的所有筛选条件都试一遍，新接口会自动加入 |
 | `test_load.py` | 很多人同时用：不超卖、不重复开单、不卡死，账始终对得上 |
+| `test_move.py` | 搬家、从备份找回一家、图片放对象存储 |
 | `test_sheets.py` | Excel 导入导出，以及算钱用的小函数 |
 
 ## 工具和文档
