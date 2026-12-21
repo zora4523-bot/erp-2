@@ -12598,6 +12598,93 @@
     ]
    }
   },
+  "/api/return-import/preview": {
+   "post": {
+    "description": "只读核对上传的原单退货 .xlsx，整批校验票号、原单行号、单位、商品信息与剩余可退余量，绝不写库或锁原单。",
+    "operationId": "preview_api_return_import_preview_post",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "src",
+      "required": true,
+      "schema": {
+       "exclusiveMinimum": 0,
+       "title": "Src",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "按原小票逐行核对本次退货数量，不退款或记账",
+    "tags": [
+     "开单导入"
+    ]
+   }
+  },
+  "/api/return-import/template": {
+   "get": {
+    "description": "导出已选原零售小票的可退商品模板，仅列当前可退行，不含任何金额和成本。",
+    "operationId": "template_api_return_import_template_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "src",
+      "required": true,
+      "schema": {
+       "exclusiveMinimum": 0,
+       "title": "Src",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+        "schema": {
+         "format": "binary",
+         "type": "string"
+        }
+       }
+      },
+      "description": "原单退货商品导入模板 Excel 工作簿"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "下载指定原小票可退行的 Excel 模板",
+    "tags": [
+     "开单导入"
+    ]
+   }
+  },
   "/api/settings": {
    "put": {
     "operationId": "save_settings_api_settings_put",

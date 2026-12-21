@@ -5,6 +5,8 @@ import { big, money, plain, price, qty } from '../../format'
 import { useMe } from '../../session'
 import { Badge, Empty, Field, Loading, Num, Sheet, Text, toast, useNarrow, useSubmit } from '../../ui'
 import { canApproveSale, maxReturnQty, type CheckoutResult, type ReturnPreview } from './model'
+import { applyImportToReturnState, returnDocSignature, type ReturnImportRow } from './return-import'
+import { ReturnImport } from './ReturnImport'
 import {
   applyCandidateToReturnState,
   applyFillAllToReturnState,
@@ -51,6 +53,7 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
   const [ambiguousCode, setAmbiguousCode] = useState<string | null>(null)
   const [scanFeedback, setScanFeedback] = useState<ScanFeedback | null>(null)
   const [highlightedLine, setHighlightedLine] = useState<number | null>(null)
+  const [importBusy, setImportBusy] = useState(false)
 
   const modalBodyRef = useRef<HTMLDivElement>(null)
   const scanInputRef = useRef<HTMLInputElement>(null)
@@ -60,8 +63,10 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
   const noteRef = useRef(note)
   const previewingLockRef = useRef(false)
   const submittingLockRef = useRef(false)
+  const importBusyRef = useRef(false)
   fundRef.current = fund
   noteRef.current = note
+  importBusyRef.current = importBusy
 
   const activeFunds: Row[] = (fundsQ.data?.rows ?? []).filter((f: Row) => f.active)
 
@@ -181,10 +186,12 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
     selectedCount: selected.length,
   })
   const busy = !guard.canScan
+  const actionBusy = busy || importBusy
+  const docSig = returnDocSignature(d)
 
   const canScanRef = useRef(guard.canScan)
   canScanRef.current = guard.canScan
-  const isActionAllowed = () => canScanRef.current && !previewingLockRef.current && !submittingLockRef.current
+  const isActionAllowed = () => canScanRef.current && !previewingLockRef.current && !submittingLockRef.current && !importBusyRef.current
 
   const shortcutCtxRef = useRef({
     loading: loadingDoc,
@@ -219,7 +226,7 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
         done: ctx.done,
         canApproveReturn: ctx.canApproveReturn,
         doc: ctx.doc,
-        previewing: ctx.previewing || previewingLockRef.current,
+        previewing: ctx.previewing || previewingLockRef.current || importBusyRef.current,
         submitting: ctx.submitting || submittingLockRef.current,
         selectedCount: selectedReturnLines(linesRef.current, formRef.current.qtys).length,
       })
@@ -319,6 +326,22 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
     commitForm(applyStepQtyToReturnState(linesRef.current, formRef.current, lineNo, delta, newKey))
   }
 
+  const handleApplyImport = (rows: ReturnImportRow[]) => {
+    if (!canScanRef.current || previewingLockRef.current || submittingLockRef.current) {
+      return { ok: false as const, reason: 'empty' as const, message: '当前状态不可带入退货数量，请稍后重试' }
+    }
+    const res = applyImportToReturnState(linesRef.current, formRef.current, rows, newKey)
+    if (!res.ok) return res
+    commitForm(res.state)
+    setAmbiguousCode(null)
+    setHighlightedLine(null)
+    setScanFeedback({
+      tone: 'ok',
+      text: `已从表格带入 ${res.appliedCount} 行退货数量${res.replacedExisting ? '（已替换原有数量）' : ''}，请点击“核算退款与扣分”后确认退款`,
+    })
+    return res
+  }
+
   const activeAmbiguity = (() => {
     if (!ambiguousCode || !guard.editable) return null
     const resolved = resolveReturnScan(lines, qtys, ambiguousCode)
@@ -334,18 +357,18 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
     </>
   ) : guard.editable ? (
     <>
-      <button className="btn" disabled={submitting} onClick={onClose}>取消</button>
+      <button className="btn" disabled={submitting || importBusy} onClick={onClose}>取消</button>
       <span className="push" />
       <button
         className="btn"
         title="快捷键 Ctrl+Q：仅核算应退金额与扣回积分，不自动提交退款"
-        disabled={!guard.canPreview}
+        disabled={!guard.canPreview || importBusy}
         onClick={() => runPreview()}
       >
         {previewing ? '核算中…' : preview ? '重新核算' : '核算退款与扣分'}
         {!small && !previewing && <span className="mute" aria-hidden="true" style={{ fontSize: 12 }}>Ctrl+Q</span>}
       </button>
-      <button className="btn main" disabled={!preview || submitting || previewing} onClick={() => runSubmit()}>
+      <button className="btn main" disabled={!preview || submitting || previewing || importBusy} onClick={() => runSubmit()}>
         <RotateCcw size={15} />{submitting ? '提交中…' : '确认退款并提交'}
       </button>
     </>
@@ -384,7 +407,7 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
 
           <ReturnScan
             key={scanResetCount}
-            disabled={busy}
+            disabled={actionBusy}
             small={small}
             inputRef={scanInputRef}
             ambiguity={activeAmbiguity}
@@ -398,11 +421,28 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
             }}
           />
 
-          <div className="row">
+          <div className="ri-toolbar">
             <span className="soft">只填本次要退的数量，留空的商品不退。</span>
             <span className="push" />
-            <button type="button" className="btn tiny" disabled={busy} onClick={() => fillAll(true)}>全部退清</button>
-            <button type="button" className="btn tiny" disabled={busy} onClick={() => fillAll(false)}>清空数量</button>
+            <div className="ri-actions">
+              <ReturnImport
+                src={d.id}
+                ticketNo={d.no}
+                docVersion={d.version}
+                docSig={docSig}
+                lines={lines}
+                currentQtys={qtys}
+                hasPreview={Boolean(preview)}
+                disabled={busy}
+                fetching={doc.isFetching || fundsQ.isFetching}
+                small={small}
+                onBusyChange={setImportBusy}
+                onStaleDoc={() => { void doc.refetch() }}
+                onApply={handleApplyImport}
+              />
+              <button type="button" className="btn tiny" disabled={actionBusy} onClick={() => fillAll(true)}>全部退清</button>
+              <button type="button" className="btn tiny" disabled={actionBusy} onClick={() => fillAll(false)}>清空数量</button>
+            </div>
           </div>
 
           {small ? (
@@ -442,9 +482,9 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
                     {m.gt(0) && (
                       <div className="row" style={{ marginTop: 8 }}>
                         <span className="stepper">
-                          <button type="button" disabled={busy} aria-label="减少" onClick={() => stepQty(l.n, -1)}><Minus size={15} /></button>
-                          <Num places={6} disabled={busy} data-return-line={String(l.n)} aria-label={`${l.name} 退货数量`} value={v} placeholder="0" onChange={(nv) => setManualQty(l.n, nv)} />
-                          <button type="button" disabled={busy} aria-label="增加" onClick={() => stepQty(l.n, 1)}><Plus size={15} /></button>
+                          <button type="button" disabled={actionBusy} aria-label="减少" onClick={() => stepQty(l.n, -1)}><Minus size={15} /></button>
+                          <Num places={6} disabled={actionBusy} data-return-line={String(l.n)} aria-label={`${l.name} 退货数量`} value={v} placeholder="0" onChange={(nv) => setManualQty(l.n, nv)} />
+                          <button type="button" disabled={actionBusy} aria-label="增加" onClick={() => stepQty(l.n, 1)}><Plus size={15} /></button>
                         </span>
                         <span>{l.unit}</span>
                       </div>
@@ -495,9 +535,9 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
                         <td className="r">
                           {m.gt(0) && (
                             <span className="stepper">
-                              <button type="button" disabled={busy} aria-label="减少" onClick={() => stepQty(l.n, -1)}><Minus size={14} /></button>
-                              <Num places={6} disabled={busy} data-return-line={String(l.n)} aria-label={`${l.name} 退货数量`} value={v} placeholder="0" onChange={(nv) => setManualQty(l.n, nv)} />
-                              <button type="button" disabled={busy} aria-label="增加" onClick={() => stepQty(l.n, 1)}><Plus size={14} /></button>
+                              <button type="button" disabled={actionBusy} aria-label="减少" onClick={() => stepQty(l.n, -1)}><Minus size={14} /></button>
+                              <Num places={6} disabled={actionBusy} data-return-line={String(l.n)} aria-label={`${l.name} 退货数量`} value={v} placeholder="0" onChange={(nv) => setManualQty(l.n, nv)} />
+                              <button type="button" disabled={actionBusy} aria-label="增加" onClick={() => stepQty(l.n, 1)}><Plus size={14} /></button>
                             </span>
                           )}
                         </td>
@@ -517,7 +557,7 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
                   <button
                     type="button"
                     key={f.id}
-                    disabled={busy}
+                    disabled={actionBusy}
                     className={`chip ${fund === f.id ? 'on' : ''}`}
                     onClick={() => mutateMeta(() => { fundRef.current = f.id; setFund(f.id) })}
                   >
@@ -529,7 +569,7 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
             <Field label="退货备注">
               <Text
                 value={note}
-                disabled={busy}
+                disabled={actionBusy}
                 maxLength={500}
                 placeholder="可选"
                 onChange={(v) => mutateMeta(() => { noteRef.current = v; setNote(v) })}
