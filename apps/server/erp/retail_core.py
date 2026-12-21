@@ -67,6 +67,8 @@ async def checkout(w: Work, body: docs.DocIn):
     w.need("sale.view", "sale.edit")
     if body.type != "sale" or not body.party or body.src or body.fee or body.to_warehouse or body.salesman:
         raise Stop(422, "零售收银请选择客户和仓库，不支持转单、额外费用或代开")
+    if any(g.price_type != "retail" for g in body.kits):
+        raise Stop(422, "零售收银请使用套餐零售价")
     if any(getattr(x, "warehouse", None) not in (None, body.warehouse) for x in body.lines):
         raise Stop(422, "同一张零售小票请使用同一仓库")
     if any(x.src_line for x in body.lines) or getattr(body, "redeem", 0) or getattr(body, "expenses", None):

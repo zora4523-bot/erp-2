@@ -238,7 +238,7 @@ export default function Commission() {
             )}
           </div>
           <p className="mute" style={{ marginTop: 12 }}>
-            仅统计已审核的销售单与销售退货单（草稿和作废不计）；原单退货按原业绩人及原单生效方案冲回；按单四舍五入至分（半入），汇总与合计按全期间数据库累计；未设方案按 0 计提；仅计算展示，不生成工资或资金流水。
+            只统计已审核单据，每单提成四舍五入到分。退货按原单归属人和方案冲回。未设方案的单据按 0 计算。此表仅供核对。
           </p>
         </>
       ) : (
@@ -272,7 +272,7 @@ export default function Commission() {
             />
           </div>
           <p className="mute" style={{ marginTop: 12 }}>
-            提成方案按生效日期版本化管理：新增方案只能使用更晚的生效日期，不会篡改旧期间数据；指定员工方案优先于全公司默认方案。
+            员工方案优先于公司默认方案。新版本的生效日须晚于上一版本。
           </p>
         </>
       )}
@@ -359,11 +359,11 @@ function DisablePlanForm({ plan, today, onClose }: { plan: Row; today: string; o
         <button type="button" className={`chip ${mode === 'now' ? 'on' : ''}`} onClick={() => setMode('now')}>立即停用该版本</button>
       </div>
       {mode === 'until' ? (
-        <Field label="有效截止日期（含当日）" wide must hint={`该日及之前仍按本方案计提，次日起不再适用；不能早于 ${minDay}`}>
+        <Field label="有效截止日期（含当日）" wide must hint={`含截止日，日期须在以下日期当天或之后  ${minDay}`}>
           <input className="input" type="date" min={minDay} value={effectiveTo} onChange={(e) => setEffectiveTo(e.target.value)} />
         </Field>
       ) : (
-        <p className="wide soft">立即停用后，本版本（生效 {minDay}，{plan.rate}%）将不再参与任何期间的提成计算；如该范围存在更早的生效版本或默认方案，将按其余生效方案计算。</p>
+        <p className="wide soft">立即停用会重算历史提成。原先按 {minDay} 生效的 {plan.rate}% 方案计算的单据，将改用当时有效的其他方案。</p>
       )}
     </FormSheet>
   )

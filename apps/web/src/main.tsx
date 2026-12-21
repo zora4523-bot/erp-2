@@ -1,11 +1,10 @@
 import { QueryClientProvider } from '@tanstack/react-query'
-import { StrictMode } from 'react'
+import { lazy, StrictMode, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 import { client } from './api'
 import { businessPages, BusinessScreen } from './features/business-pages'
 import { Cash, Funds } from './pages/cash'
-import { DocEdit } from './pages/doc-edit'
 import { DocView } from './pages/doc-view'
 import { Docs } from './pages/docs'
 import { Home } from './pages/home'
@@ -20,7 +19,12 @@ import { Vendor } from './pages/vendor'
 import { Session } from './session'
 import { More, Shell } from './shell'
 import './style.css'
-import { Empty, Overlays } from './ui'
+import { Empty, Loading, Overlays } from './ui'
+
+const Editor = lazy(() => import('./pages/doc-edit').then(({ DocEdit }) => ({ default: DocEdit })))
+function DocEdit() {
+  return <Suspense fallback={<Loading />}><Editor /></Suspense>
+}
 
 function App() {
   return (

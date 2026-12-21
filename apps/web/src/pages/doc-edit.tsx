@@ -3,13 +3,14 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { api, ApiError, newKey, post, put, query, refresh, useGet, type Row } from '../api'
 import { amount, big, half, money, packed, plain, price as showPrice, qty as showQty } from '../format'
+import { KitPicker, kitGroups, markSavedKits, scanKit, withoutItem, type KitItem, type KitTag } from '../features/KitPicker'
 import { KINDS, REASONS } from '../kinds'
 import { useMe } from '../session'
 import { ask, Badge, Combo, Empty, Field, Loading, Num, Page, Pick, Text, toast, useNarrow, useSame, useSubmit } from '../ui'
 import { PartyForm } from './parties'
 import { ProductForm } from './products'
 
-type Line = { uid: string; product: number; name: string; spec: string; unit: string; qty: string; price: string; rate: string; gift: boolean; note: string; touched?: boolean; src_line?: number
+type Line = { kit?: KitTag; uid: string; product: number; name: string; spec: string; unit: string; qty: string; price: string; rate: string; gift: boolean; note: string; touched?: boolean; src_line?: number
   at?: number; book?: string }      // 盘点：什么时候数的，那时账上多少
 type Head = { party: number | null; party_name: string; level: string; walkin: boolean; warehouse: number; to_warehouse: number | null; salesman: number | null; fee: string; paid: string; full: boolean; paid_fund: number | null; reason: string; address: string; note: string
   date: string | null               // 没选过就是空的，表示今天。页面开着过了零点，也不会记成昨天
@@ -86,7 +87,7 @@ function Open() {
     date: null, party: p?.id ?? null, party_name: p?.name ?? '', level: p?.level ?? 'trade', walkin: !!p?.is_default, warehouse: (mine.find((w: Row) => w.is_default) ?? mine[0])?.id, to_warehouse: null,
     salesman: null, discount: '', fee: '', paid: '', full: !!p?.is_default && !!k.owe, paid_fund: null, reason: Object.keys(REASONS[type] ?? {}).at(type === 'stock_in' ? -1 : 0) ?? '', address: '', note: '',
   }
-  const store = `draft:${me.company.id}:${me.account.id}:${type}`
+  const store = `draft:${me.company.id}:${me.account.id}:${type}` + (me.company.generation ? `:${me.company.generation}` : "")
   let start: Start = { key: newKey(), head: blank, lines: [] }
   if (id || copy || src) {
     const o: Row | undefined = src ? d : root.data, from = o && { no: o.src_no, lines: o.lines, discount: o.discount ?? '0', worth: o.worth ?? '0', open: o.open ?? '0', deposit: o.deposit ?? '0' }, walkin = !!(d.walkin ?? d.party_default)
@@ -94,6 +95,7 @@ function Open() {
       uid: uid(), product: x.product, name: x.name, spec: x.spec, unit: x.unit, qty: plain(x.qty), price: plain(x.price), rate: plain(x.rate ?? 100), gift: x.gift, note: x.note ?? '', touched: !copy, src_line: copy ? undefined : x.src_line ?? undefined,
       ...(id && x.ago !== undefined && x.ago !== null ? { at: now - x.ago * 1000, book: x.book } : {}),
     }))
+    if (type === 'sale' && !src && d.kits) markSavedKits(lines, d.kits)
     const share = shareOf(from, lines, (l) => big(d.lines[lines.indexOf(l)].factor))
     start = {
       key: newKey(), version: id ? d.version : undefined, src: src ? Number(src) : id ? d.src ?? undefined : undefined, src_no: d.src_no, from,
@@ -137,7 +139,7 @@ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; 
     if (!got.data || got.isPlaceholderData || lastParty.current === head.party || whoIs.isLoading) return
     lastParty.current = head.party
     const now = Object.fromEntries(got.data.rows.map((p: Row) => [p.id, p]))
-    setLines((all) => all.map((l) => (l.touched || l.src_line || !now[l.product] ? l : { ...l, ...linePriceOf(now[l.product], l.unit) })))
+    setLines((all) => all.map((l) => (l.kit || l.touched || l.src_line || !now[l.product] ? l : { ...l, ...linePriceOf(now[l.product], l.unit) })))
   }, [got.data, got.isPlaceholderData, head.party, whoIs.isLoading]) // eslint-disable-line
 
   useEffect(() => {
@@ -173,7 +175,7 @@ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; 
     // 从原单转来的单：先算在原单的行上，原单的够了才另起一行。退货只能退原单里的
     const r = linked.sort((a, b) => Number(a.gift) - Number(b.gift)).find((r) => sum(live.current.filter((l) => l.src_line === r.src_line).map((l) => big(l.qty).times(factor(l)))).plus(one(r)).lte(r.max))
     if (start.src && back && !r) return toast(linked.length ? `${p.name} 能退的都已经在单上了` : `原单里没有 ${p.name}。要退别的货，请另开一张退货单`, 'bad')
-    const same = live.current.find((l) => l.product === p.id && l.unit === unit && l.gift === !!r?.gift && l.src_line === r?.src_line)
+    const same = live.current.find((l) => !l.kit && l.product === p.id && l.unit === unit && l.gift === !!r?.gift && l.src_line === r?.src_line)
     if (same && count && o.move) return jump(same.uid, 'qty')
     if (same) {
       tally(same, big(same.qty).plus(1).toString(), p.stock)
@@ -184,12 +186,20 @@ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; 
     setLines((all) => [...all, l])
     if (o.move) jump(l.uid, 'qty')
   }
+  const allowKit = type === 'sale' && !start.src && can('sale.view')
+  const kitMode = level === 'retail' ? 'retail' : 'trade'
+  const addKit = (items: KitItem[]) => {
+    if (live.current.length + items.length > 500) throw new Error('加入套餐后将超过每单 500 行的上限')
+    setShort([])
+    setLines((all) => [...all, ...items])
+  }
   /** 扫码枪：扫到就加一行，再扫一次数量加 1，光标不动，可以连续扫；扫得快就排队一个个查 */
   const queue = useRef<Promise<unknown>>(Promise.resolve())
   const scan = (code: string, sure = /^\d{8,}$/.test(code)) => (queue.current = queue.current.then(() => look(code, sure), () => look(code, sure))) as Promise<boolean>
   const look = async (code: string, sure: boolean) => {
     const r = await api('GET', '/products' + query({ code, size: 2, ...ctx })).catch((e: Error) => (toast(`${code} 没加上：${e.message}`, 'bad'), null))
     if (!r) return true
+    if (allowKit && !r.rows.length && await scanKit(code, { warehouse: head.warehouse, mode: kitMode, add: addKit })) return true
     if (r.rows.length !== 1) {
       if (sure) toast(`没有条码是 ${code} 的商品`, 'bad')
       return sure
@@ -249,6 +259,7 @@ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; 
     const body = same([head, lines, approve], () => ({
       key, type, approve, version: start.version, date: head.date, party: head.party, warehouse: head.warehouse, to_warehouse: head.to_warehouse, salesman: head.salesman, src: start.src, reason: head.reason, address: head.address, note: head.note,
       discount: discount.toString(), fee: plain(head.fee), paid: plain(k.pay && !hidden ? paid.toString() : 0), paid_fund: head.paid_fund ?? funds.find((f) => f.is_default)?.id ?? funds[0]?.id ?? null,
+      kits: kitGroups(rows),
       lines: rows.map((l) => ({ product: l.product, unit: l.unit, qty: plain(l.qty), price: plain(l.price), rate: plain(l.rate || 100), gift: l.gift, note: l.note, src_line: l.src_line ?? null,
         ago: l.at ? { toJSON: () => Math.max(0, (Date.now() - l.at!) / 1000) } : 0 })),      // 多久以前数的，每次发出去那一刻才算，断网重试也不会差
     }))
@@ -276,7 +287,7 @@ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; 
   const approve = settings.auto_approve || can(k.module + '.approve')
   // 没有改价权限的销售员：价格按资料，从原单转来的按原单；不能送赠品，整单只能抹掉零头
   const free = !sale || can('price.edit'), gifts = priced && (free || (back && !start.src))
-  const locked = (l: Line) => !free && (l.src_line !== undefined || (!!info[l.product] && (!!info[l.product].tier_price?.[l.unit] || big(info[l.product].trade_price).gt(0) || big(info[l.product].retail_price).gt(0))))
+  const locked = (l: Line) => !!l.kit || !free && (l.src_line !== undefined || (!!info[l.product] && (!!info[l.product].tier_price?.[l.unit] || big(info[l.product].trade_price).gt(0) || big(info[l.product].retail_price).gt(0))))
   const units = (l: Line) => [...new Set([info[l.product]?.unit ?? l.unit, ...((info[l.product]?.units ?? []) as Row[]).map((u) => u.name), l.unit])]
   const turnUnit = (l: Line, unit: string) => edit(l.uid, { unit, ...(count && l.qty !== '' ? { at: Date.now(), book: info[l.product]?.stock } : {}), ...(l.touched && info[l.product] ? { price: half(big(l.price).div(factor(l)).times(sizeOf(info[l.product], unit, rootOf(from, l))), 4).toString() } : info[l.product] ? linePriceOf(info[l.product], unit) : { price: l.price, rate: l.rate }) })
   const left = (l: Line) => {
@@ -320,15 +331,15 @@ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; 
         <div className="card" ref={table}>
           {small ? lines.map((l, i) => (
             <div key={l.uid} className={`m-line ${short.includes(l.product) || (lacks(l) && !settings.allow_negative && !order) ? 'short' : ''}`}>
-              <div className="line"><b>{i + 1}. {l.name}<small className="mute"> {l.spec}</small></b>{priced && <span className="amount">{l.gift ? '赠品' : money(sums[i].toString())}</span>}</div>
+              <div className="line"><b>{i + 1}. {l.name}<small className="mute"> {l.spec}</small>{l.kit && <small className="sub">{l.kit.label}</small>}</b>{priced && <span className="amount">{l.gift ? '赠品' : money(sums[i].toString())}</span>}</div>
               <div className="line mute"><small>{left(l)}</small><small>{count ? diff(l) : null}</small></div>
               <div className="row">
-                <span className="stepper"><button type="button" aria-label="减少" onClick={() => tally(l, big(l.qty).gt(1) ? big(l.qty).minus(1).toString() : count ? '0' : '1')}><Minus size={16} /></button><Num places={6} aria-label="数量" data-cell={`${l.uid}:qty`} value={l.qty} onChange={(qty) => tally(l, qty)} /><button type="button" aria-label="增加" onClick={() => tally(l, big(l.qty).plus(1).toString())}><Plus size={16} /></button></span>
-                {units(l).length > 1 ? <Pick aria-label="单位" value={l.unit} onChange={(u) => turnUnit(l, u)} options={units(l).map((u) => [u, u])} /> : <span>{l.unit}</span>}
+                <span className="stepper"><button type="button" disabled={!!l.kit} aria-label="减少" onClick={() => tally(l, big(l.qty).gt(1) ? big(l.qty).minus(1).toString() : count ? '0' : '1')}><Minus size={16} /></button><Num places={6} disabled={!!l.kit} aria-label="数量" data-cell={`${l.uid}:qty`} value={l.qty} onChange={(qty) => tally(l, qty)} /><button type="button" disabled={!!l.kit} aria-label="增加" onClick={() => tally(l, big(l.qty).plus(1).toString())}><Plus size={16} /></button></span>
+                {units(l).length > 1 ? <Pick disabled={!!l.kit} aria-label="单位" value={l.unit} onChange={(u) => turnUnit(l, u)} options={units(l).map((u) => [u, u])} /> : <span>{l.unit}</span>}
                 {priced && !l.gift && <><Num places={4} aria-label="单价" value={l.price} disabled={locked(l)} onChange={(price) => edit(l.uid, { price, touched: true })} />{big(l.rate).lt(100) && <small className="mute nw">{plain(l.rate)}%</small>}</>}
                 <span className="push" />
-                {gifts && <button type="button" className="icon-btn" aria-label="赠品" style={l.gift ? { color: 'var(--main)' } : undefined} onClick={() => edit(l.uid, { gift: !l.gift })}><Gift size={18} /></button>}
-                <button type="button" className="icon-btn" aria-label="删除" onClick={() => setLines(lines.filter((x) => x !== l))}><Trash2 size={18} /></button>
+                {gifts && !l.kit && <button type="button" className="icon-btn" aria-label="赠品" style={l.gift ? { color: 'var(--main)' } : undefined} onClick={() => edit(l.uid, { gift: !l.gift })}><Gift size={18} /></button>}
+                <button type="button" className="icon-btn" aria-label={l.kit ? "移除整套" : "删除"} onClick={() => setLines(withoutItem(lines, l))}><Trash2 size={18} /></button>
               </div>
             </div>
           )) : lines.length > 0 && (
@@ -337,22 +348,22 @@ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; 
               <tbody>{lines.map((l, i) => (
                 <tr key={l.uid} className={short.includes(l.product) || (lacks(l) && !settings.allow_negative && !order) ? 'short' : ''}>
                   <td>{i + 1}</td>
-                  <td className="c-name">{l.name}{l.gift && <> <Badge tone="main">赠品</Badge></>}<span className={`sub ${lacks(l) ? 'bad-text' : ''}`}>{[l.spec, left(l)].filter(Boolean).join(' · ')}</span></td>
-                  <td className="c-qty"><Num places={6} aria-label={`${l.name} 数量`} {...cell(l, 'qty', priced && !l.gift && !locked(l) ? 'price' : undefined)} onChange={(qty) => tally(l, qty)} /></td>
-                  <td className="c-unit">{units(l).length > 1 ? <Pick aria-label="单位" value={l.unit} onChange={(u) => turnUnit(l, u)} options={units(l).map((u) => [u, u])} /> : l.unit}</td>
+                  <td className="c-name">{l.name}{l.kit && <span className="sub">{l.kit.label}</span>}{l.gift && <> <Badge tone="main">赠品</Badge></>}<span className={`sub ${lacks(l) ? 'bad-text' : ''}`}>{[l.spec, left(l)].filter(Boolean).join(' · ')}</span></td>
+                  <td className="c-qty"><Num places={6} disabled={!!l.kit} aria-label={`${l.name} 数量`} {...cell(l, 'qty', priced && !l.gift && !locked(l) ? 'price' : undefined)} onChange={(qty) => tally(l, qty)} /></td>
+                  <td className="c-unit">{units(l).length > 1 ? <Pick disabled={!!l.kit} aria-label="单位" value={l.unit} onChange={(u) => turnUnit(l, u)} options={units(l).map((u) => [u, u])} /> : l.unit}</td>
                   {priced && <>
                     <td className="c-price"><Num places={4} aria-label={`${l.name} 单价`} {...cell(l, 'price')} value={l.gift ? '0' : l.price} disabled={l.gift || locked(l)} onChange={(price) => edit(l.uid, { price, touched: true })} /></td>
                     {k.party && <td className="c-rate"><Num places={4} aria-label={`${l.name} 折扣`} {...cell(l, 'rate')} disabled={l.gift || locked(l)} onChange={(rate) => edit(l.uid, { rate: big(rate).gt(100) ? '100' : rate, touched: true })} /></td>}
                     <td className="c-sum r strong">{money(sums[i].toString())}</td>
                   </>}
                   {count && <td>{diff(l)}</td>}
-                  <td className="c-note"><Text value={l.note} maxLength={200} aria-label={`${l.name} 备注`} onChange={(note) => edit(l.uid, { note })} /></td>
-                  <td className="c-x"><span className="row" style={{ flexWrap: 'nowrap', gap: 0 }}>{gifts && <button type="button" className="icon-btn" title={l.gift ? '取消赠品' : '设为赠品'} aria-label="赠品" style={l.gift ? { color: 'var(--main)' } : undefined} onClick={() => edit(l.uid, { gift: !l.gift })}><Gift size={16} /></button>}<button type="button" className="icon-btn" title="删除这一行" aria-label={`删除 ${l.name}`} onClick={() => setLines(lines.filter((x) => x !== l))}><Trash2 size={16} /></button></span></td>
+                  <td className="c-note"><Text disabled={!!l.kit} value={l.note} maxLength={200} aria-label={`${l.name} 备注`} onChange={(note) => edit(l.uid, { note })} /></td>
+                  <td className="c-x"><span className="row" style={{ flexWrap: 'nowrap', gap: 0 }}>{gifts && !l.kit && <button type="button" className="icon-btn" title={l.gift ? '取消赠品' : '设为赠品'} aria-label="赠品" style={l.gift ? { color: 'var(--main)' } : undefined} onClick={() => edit(l.uid, { gift: !l.gift })}><Gift size={16} /></button>}<button type="button" className="icon-btn" title={l.kit ? "移除整套" : "删除这一行"} aria-label={l.kit ? `移除整套 ${l.kit.label}` : `删除 ${l.name}`} onClick={() => setLines(withoutItem(lines, l))}><Trash2 size={16} /></button></span></td>
                 </tr>
               ))}</tbody>
             </table></div>
           )}
-          <div className="add-line">{picker}{count && <button className="btn" onClick={() => fill[0]()} disabled={fill[1]}>列出这个仓库的全部商品</button>}{linked.length > 1 && <button type="button" className="btn" onClick={flip}>{none ? '按原单填满' : '数量全部清空'}</button>}<span className="soft">{none && linked.length > 0 ? '只填这次要处理的，没填的不算' : count && pieces.eq(0) ? '可以边卖边盘：数完一种马上填，之后卖掉的不会算成盘亏' : lines.length > 0 && <>共 {lines.length} 种，{showQty(pieces.toString())} 件</>}</span></div>
+          <div className="add-line">{picker}{allowKit && <KitPicker warehouse={head.warehouse} mode={kitMode} add={addKit} />}{count && <button className="btn" onClick={() => fill[0]()} disabled={fill[1]}>列出这个仓库的全部商品</button>}{linked.length > 1 && <button type="button" className="btn" onClick={flip}>{none ? '按原单填满' : '数量全部清空'}</button>}<span className="soft">{none && linked.length > 0 ? '只填这次要处理的，没填的不算' : count && pieces.eq(0) ? '可以边卖边盘：数完一种马上填，之后卖掉的不会算成盘亏' : lines.length > 0 && <>共 {new Set(lines.map((l) => l.product)).size} 种，{showQty(pieces.toString())} 件</>}</span></div>
         </div>
 
         <div className="card"><div className="totals">

@@ -372,7 +372,7 @@ class ProductKits(unittest.TestCase):
         self.assertEqual([(D(x["qty"]), D(x["price"]), D(x["amount"])) for x in exp["items"]],
                          [(D(4), D("9"), D("36")), (D(6), D("18"), D("108")), (D(2), D("13.5"), D("27"))])
 
-        # 无改价权销售直接提交折后展开行到 /docs 会被原销售改价规则拒绝（后续由集成方接整套认证）
+        # 无改价权销售直接提交折后展开行到 /docs 会被原销售改价规则拒绝（未附整套信息）
         self.refused(403, "改价", s.doc, "sale", exp["lines"], who=sales, party=s.buyer)
 
         # 有授权店长直接把展开结果作为 lines 提交开单出库
@@ -411,6 +411,49 @@ class ProductKits(unittest.TestCase):
         self.assertEqual(s.stock(s.a)[0], D("98"))
         self.assertEqual(s.stock(s.b)[0], D("97"))
         self.assertEqual(s.stock(s.c)[0], D("99"))
+        check(self, s.id)
+
+    def test_checked_kit_price_and_no_loose_component_discount(self):
+        s = self.setup_goods()
+        seller = s.staff("sales", own_only=False, perms=["sale.view", "sale.edit", "sale.approve"])
+        s.put("/settings", {"price_memory": True, "points_rate": "1"})
+        kit = s.post("/product-kits", self.kit_body([(s.a, 2), (s.b, 1)]))["id"]
+        quoted = seller.post(f"/product-kits/{kit}/expand", {"price_type": "trade", "sets": "1"})
+        group = dict(kit=kit, version=quoted["kit"]["version"], sets="1", price_type="trade", first_line=1, last_line=2)
+        offer = dict(key=uuid.uuid4().hex, type="sale", approve=True, warehouse=s.wh, party=s.buyer,
+                     lines=quoted["lines"], kits=[group])
+        self.refused(422, "完整", seller.post, "/docs", offer | {"lines": quoted["lines"][:1]})
+        self.refused(422, "重叠", seller.post, "/docs", offer | {"kits": [group, group]})
+        for change in ({"price": "8.9"}, {"qty": "3"}, {"rate": "50"}, {"gift": True}, {"unit": "箱"}):
+            changed = [quoted["lines"][0] | change, quoted["lines"][1]]
+            self.refused(409, "套餐", seller.post, "/docs", offer | {"lines": changed})
+        self.refused(422, "零售价", seller.post, "/retail/checkout", offer)
+        doc = seller.post("/docs", offer)
+        self.assertEqual(doc["id"], seller.post("/docs", offer)["id"])
+        view = s.get(f"/docs/{doc['id']}")
+        self.assertEqual(D(view["total"]), 36)
+        self.assertEqual(view["kits"][0]["kit"], kit)
+        self.assertEqual((s.stock(s.a)[0], s.stock(s.b)[0]), (98, 99))
+        # 历史记忆及原草稿都不能向单独销售的子商品授予套餐分摊价。
+        self.refused(403, "改价", s.doc, "sale", quoted["lines"][:1], party=s.buyer, who=seller)
+        draft = seller.post("/docs", offer | {"approve": False, "key": uuid.uuid4().hex})
+        path = f"/docs/{draft['id']}"
+        self.refused(403, "改价", seller.put, path, offer | {"lines": quoted["lines"][:1], "kits": [], "key": uuid.uuid4().hex})
+        seller.put(path, offer | {"approve": False, "key": uuid.uuid4().hex, "note": "保留原套餐"})
+        self.assertEqual(s.get(path)["kits"][0]["last_line"], 2)
+
+        retail = seller.post(f"/product-kits/{kit}/expand", {"price_type": "retail", "sets": "1"})
+        req = offer | {"key": uuid.uuid4().hex, "kits": [group | {"price_type": "retail"}],
+                       "lines": retail["lines"], "paid": "43.2", "paid_fund": s.funds["现金"]}
+        receipt = seller.post("/retail/checkout", req)
+        self.assertEqual(D(receipt["points"]), D("43.2"))
+        self.assertEqual(seller.post("/retail/checkout", req)["id"], receipt["id"])
+        ret = seller.post("/retail/return", dict(key=uuid.uuid4().hex, src=receipt["id"], lines=[dict(src_line=1, qty=1)]))
+        self.assertEqual((D(ret["paid"]), D(ret["points"])), (D("10.8"), D("-10.8")))
+        self.assertEqual((s.stock(s.a)[0], s.stock(s.b)[0]), (97, 98))
+        s.post(f"/product-kits/{kit}/status", {"active": False})
+        self.refused(409, "重新选择", seller.post, "/docs", offer | {"key": uuid.uuid4().hex})
+        self.assertTrue(seller.post("/retail/checkout", req)["repeated"])
         check(self, s.id)
 
     def test_idempotency_concurrency_isolation_and_move(self):
@@ -481,10 +524,17 @@ class ProductKits(unittest.TestCase):
 
         # 搬库与单企业恢复验证：product_kit 和 product_kit_item 随企业完整迁移与还原
         before = s1.get(f"/product-kits/{r1['id']}")
+        offer = s1.post(f"/product-kits/{r1['id']}/expand", {"price_type": "trade", "sets": "1"})
+        group = dict(kit=r1["id"], version=before["version"], sets="1", price_type="trade", first_line=1, last_line=2)
+        sold = s1.doc("sale", offer["lines"], party=s1.buyer, kits=[group])
+        before = s1.get(f"/product-kits/{r1['id']}")
+        self.assertEqual([D(x["stock"]) for x in before["items"]], [98, 99])
         asyncio.run(move(s1.id, "biz1"))
+        self.assertEqual(s1.get(f"/docs/{sold}")["kits"][0]["kit"], r1["id"])
         self.assertEqual(s1.get(f"/product-kits/{r1['id']}"), before)
         self.assertEqual(D(s1.post(f"/product-kits/{r1['id']}/expand", {"price_type": "trade", "sets": "1"})["total"]), D("36"))
         asyncio.run(move(s1.id, "biz0"))
+        self.assertEqual(s1.get(f"/docs/{sold}")["kits"][0]["kit"], r1["id"])
         self.assertEqual(s1.get(f"/product-kits/{r1['id']}"), before)
 
         # 用 biz1 充当备份库做单企业恢复验证
@@ -499,6 +549,7 @@ class ProductKits(unittest.TestCase):
         s1.post(f"/product-kits/{r1['id']}/status", {"active": False})
         self.assertFalse(s1.get(f"/product-kits/{r1['id']}")["active"])
         asyncio.run(restore(s1.id, DB.url("erp_owner", "biz1"), lambda _: True))
+        self.assertEqual(s1.get(f"/docs/{sold}")["kits"][0]["kit"], r1["id"])
         self.assertTrue(s1.get(f"/product-kits/{r1['id']}")["active"])
         self.assertEqual(s2.get(f"/product-kits/{r_s2['id']}")["code"], "KIT-SAME")
         check(self, s1.id)

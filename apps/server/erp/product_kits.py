@@ -344,7 +344,7 @@ async def expand_kit_lines(
         kit, kit["items"], price_type=price_type, sets=sets_dec, allow_low=w.can("price.low"),
     )
     meta = {
-        "kit": {"id": kit["id"], "code": kit["code"], "name": kit["name"], "barcode": kit["barcode"]},
+        "kit": {"id": kit["id"], "version": kit["version"], "code": kit["code"], "name": kit["name"], "barcode": kit["barcode"]},
         "price_type": price_type,
         "sets": sets_dec,
         "unit_price": kit["trade_price"] if price_type == "trade" else kit["retail_price"],

@@ -330,6 +330,14 @@
       "title": "Key",
       "type": "string"
      },
+     "kits": {
+      "items": {
+       "$ref": "#/components/schemas/KitGroup"
+      },
+      "maxItems": 500,
+      "title": "Kits",
+      "type": "array"
+     },
      "lines": {
       "items": {
        "$ref": "#/components/schemas/LineIn"
@@ -779,6 +787,62 @@
      }
     },
     "title": "KitExpandIn",
+    "type": "object"
+   },
+   "KitGroup": {
+    "properties": {
+     "first_line": {
+      "maximum": 500.0,
+      "minimum": 1.0,
+      "title": "First Line",
+      "type": "integer"
+     },
+     "kit": {
+      "exclusiveMinimum": 0.0,
+      "title": "Kit",
+      "type": "integer"
+     },
+     "last_line": {
+      "maximum": 500.0,
+      "minimum": 1.0,
+      "title": "Last Line",
+      "type": "integer"
+     },
+     "price_type": {
+      "enum": [
+       "trade",
+       "retail"
+      ],
+      "title": "Price Type",
+      "type": "string"
+     },
+     "sets": {
+      "anyOf": [
+       {
+        "exclusiveMinimum": 0.0,
+        "type": "number"
+       },
+       {
+        "type": "string"
+       }
+      ],
+      "title": "Sets"
+     },
+     "version": {
+      "exclusiveMinimum": 0.0,
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "kit",
+     "version",
+     "sets",
+     "price_type",
+     "first_line",
+     "last_line"
+    ],
+    "title": "KitGroup",
     "type": "object"
    },
    "KitIn": {

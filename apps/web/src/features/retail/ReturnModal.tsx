@@ -23,7 +23,8 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
   const [fund, setFund] = useState<number | null>(null)
   const [note, setNote] = useState('')
   const [key, setKey] = useState(() => newKey())
-  const [preview, setPreview] = useState<ReturnPreview | null>(null)
+  const [quote, setPreview] = useState<(ReturnPreview & { key: string }) | null>(null)
+  const preview = quote?.key === key ? quote : null
   const [done, setDone] = useState<CheckoutResult | null>(null)
   const [inited, setInited] = useState<string>('')
 
@@ -34,12 +35,7 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
     const sig = `${d.id}:${d.version}:${d.lines?.map((x: Row) => x.done).join(',')}`
     if (sig === inited) return
     setInited(sig)
-    const next: Record<number, string> = {}
-    for (const l of (d.lines ?? []) as Row[]) {
-      const m = maxReturnQty(l.base, l.done, l.factor)
-      next[l.n] = m.gt(0) ? plain(m.toString()) : ''
-    }
-    setQtys(next)
+    setQtys({})
     const origOk = activeFunds.some((f) => f.id === d.paid_fund)
     setFund(origOk ? d.paid_fund : (activeFunds.find((f) => f.is_default)?.id ?? activeFunds[0]?.id ?? null))
     setPreview(null)
@@ -74,7 +70,7 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
 
   const [runPreview, previewing] = useSubmit(async () => {
     const res = await post<ReturnPreview>('/retail/return/preview', buildPayload())
-    setPreview(res)
+    setPreview({ ...res, key })
   })
 
   const [runSubmit, submitting] = useSubmit(async () => {
@@ -160,7 +156,7 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
           </dl>
 
           <div className="row">
-            <span className="soft">按原单剩余可退数量填写本次退货：</span>
+            <span className="soft">只填本次要退的数量，留空的商品不退。</span>
             <span className="push" />
             <button type="button" className="btn tiny" onClick={() => fillAll(true)}>全部退清</button>
             <button type="button" className="btn tiny" onClick={() => fillAll(false)}>清空数量</button>
@@ -257,7 +253,7 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
                 <span>本次扣回积分</span>
                 <b className={big(preview.points).lt(0) ? 'bad-text' : ''}>{qty(preview.points)}</b>
               </div>
-              <small className="soft">确认无误后点击“确认退款并提交”，若网络异常重试将复用同一提交编号，不会重复退款。</small>
+              <small className="soft">请核对所选商品、退款账户和积分变动。</small>
             </div>
           )}
         </div>

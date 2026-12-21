@@ -10,6 +10,7 @@ from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
 from . import engine
+from . import kit_sales
 from .auth import route
 from .customer_prices import tier_prices_for_doc
 from .db import Args, Work
@@ -45,6 +46,7 @@ class DocIn(BaseModel):
     to_warehouse: int | None = None
     salesman: int | None = None
     lines: list[LineIn] = Field(min_length=1, max_length=500)
+    kits: list[kit_sales.KitGroup] = Field(default_factory=list, max_length=500)
     discount: Money = ZERO
     fee: Money = ZERO
     paid: Money = ZERO
@@ -59,7 +61,10 @@ class DocIn(BaseModel):
 
 def digest(body: BaseModel) -> str:
     """内容摘要，用来分清是网络断了重试，还是改过内容又提交。"""
-    return hashlib.blake2b(body.model_dump_json(exclude={"key": True, "lines": {"__all__": {"ago"}}}).encode(), digest_size=8).hexdigest()
+    exclude = {"key": True, "lines": {"__all__": {"ago"}}}
+    if not getattr(body, "kits", None):
+        exclude["kits"] = True  # 保持无套餐的原有货单和小票摘要不变
+    return hashlib.blake2b(body.model_dump_json(exclude=exclude).encode(), digest_size=8).hexdigest()
 
 
 def again(seen, mark: str) -> dict:
@@ -105,6 +110,7 @@ async def last_prices(w: Work, type: str, party: int | None, products: list[int]
         FROM (SELECT id FROM doc WHERE party = $1 AND type = $2 AND status = 'done' ORDER BY date DESC LIMIT 1000) d
         CROSS JOIN LATERAL (SELECT * FROM doc_line WHERE doc = d.id AND product = ANY($3) AND NOT gift AND price > 0 AND rate > 0 OFFSET 0) l      -- OFFSET 0：一张单一张单地查明细，别去扫整张明细表
         LEFT JOIN product_unit u ON u.product = l.product AND u.name = l.unit WHERE l.factor = coalesce(u.factor, 1)
+        AND NOT EXISTS (SELECT 1 FROM doc_kit k WHERE k.doc=d.id AND l.n BETWEEN k.first_line AND k.last_line)
         ORDER BY l.product, l.unit, d.id DESC""", party, type, products)
 
 
@@ -209,9 +215,11 @@ async def build_lines(w: Work, b: DocIn, old, origin: Origin, party=None) -> lis
     goods = {r["id"]: r for r in await w.db.fetch("SELECT * FROM product WHERE id = ANY($1)", ids)}
     units = {(r["product"], r["name"]): r for r in await w.db.fetch("SELECT * FROM product_unit WHERE product = ANY($1)", ids)}
     last = {(r["product"], r["unit"]): r["price"] for r in await last_prices(w, "sale", b.party, ids)} if k.module == "sale" and not w.can("price.edit") else {}
+    verified = await kit_sales.validate(w, b)
     tiers = await tier_prices_for_doc(w, party, goods, units) if k.module == "sale" and not w.can("price.edit") else {}
     drafted = defaultdict(list)          # 草稿里原来的价：改数量的人没有改价权限，就沿用它
-    for r in await w.db.fetch("SELECT product, unit, factor, price, rate, gift, base FROM doc_line WHERE doc = $1 ORDER BY n", old["id"]) if old and (k.module != "sale" or old["party"] == b.party) else []:
+    for r in await w.db.fetch("SELECT product, unit, factor, price, rate, gift, base FROM doc_line l WHERE doc = $1 "
+                              "AND NOT EXISTS (SELECT 1 FROM doc_kit k WHERE k.doc=$1 AND l.n BETWEEN k.first_line AND k.last_line) ORDER BY n", old["id"]) if old and (k.module != "sale" or old["party"] == b.party) else []:
         drafted[r["product"], r["gift"]].append(r)
     if b.type == "count" and len(ids) != len(b.lines):
         raise Stop(422, "盘点单里同一个商品只能有一行")
@@ -235,9 +243,9 @@ async def build_lines(w: Work, b: DocIn, old, origin: Origin, party=None) -> lis
         same = drafted[x.product, x.gift]
         was = next((r for r in same if r["unit"] == unit), same[0] if same else None)
         base = (x.qty * factor).quantize(Decimal("0.000001"), ROUND_HALF_UP)
-        price, rate, floor = price_of(w, b, x, p, u, factor, base, o, was, last.get((x.product, unit)), tiers.get((x.product, unit)))
+        price, rate, floor = price_of(w, b, x, p, u, factor, base, o, was, last.get((x.product, unit)), tiers.get((x.product, unit)), in_kit=n in verified)
         out.append({"n": n, "product": x.product, "name": p["name"], "spec": p["spec"], "unit": unit, "factor": factor, "qty": x.qty, "base": base, "price": price, "rate": rate,
-                    "amount": cents(x.qty * price * rate / 100), "gift": x.gift, "book": None, "counted_at": None, "src_line": x.src_line if origin.lines else None, "note": x.note, "floor": floor * x.qty})
+                    "amount": cents(x.qty * price * rate / 100), "gift": x.gift, "book": None, "counted_at": None, "src_line": x.src_line if origin.lines else None, "note": verified.get(n, x.note), "floor": floor * x.qty})
     if b.type == "count":
         now = await w.db.fetchval("SELECT now()")
         for x, i in zip(out, b.lines):
@@ -248,7 +256,7 @@ async def build_lines(w: Work, b: DocIn, old, origin: Origin, party=None) -> lis
     return out
 
 
-def price_of(w: Work, b: DocIn, x: LineIn, p, u, factor: Decimal, base: Decimal, o, was, last, tier=None) -> tuple[Decimal, Decimal, Decimal]:
+def price_of(w: Work, b: DocIn, x: LineIn, p, u, factor: Decimal, base: Decimal, o, was, last, tier=None, *, in_kit=False) -> tuple[Decimal, Decimal, Decimal]:
     """这一行按什么价、打几折，以及单价最低能到多少。o 是原单的那一行，was 是草稿里原来的那一行。"""
     if b.type in ("transfer", "stock_out", "count"):
         return ZERO, FULL, ZERO
@@ -264,7 +272,9 @@ def price_of(w: Work, b: DocIn, x: LineIn, p, u, factor: Decimal, base: Decimal,
         return ZERO, FULL, ZERO
     agreed = [(price_like(r, factor), r["rate"]) for r in (o, was) if r and not r["gift"]]        # 原单和草稿上的价，是有权限的人定过的
     listed = [v for f in ("trade_price", "retail_price") if (v := unit_price(p, u, f))]
-    if back and o:
+    if in_kit:
+        usual = [(x.price, x.rate)]  # 整套已通过服务端重新分摊，仍检查最低售价和整单优惠
+    elif back and o:
         usual = agreed[:1]                                                                        # 按原单退货，只能按当时卖的价退
     elif tier is not None:
         usual = agreed + [(tier["price"], tier["rate"])]
@@ -365,6 +375,8 @@ async def save_new(w: Work, body: DocIn, *, retail_refunds=None):
     if made is None:          # 同一个编号两次请求同时到，另一次先写好了
         return again(await w.db.fetchrow("UPDATE doc SET key = key WHERE key = $1 RETURNING id, no, status, hash", body.key), mark)
     await put_lines(w, ref, lines)
+    if body.kits:
+        await kit_sales.save(w, ref, body.kits)
     await w.log("新开" + k.name, no, f"合计 {engine.yuan(head['total'])}" if k.party else "", secret(body.type))
     if body.approve:
         if not may_approve(w, body.type):
@@ -398,6 +410,8 @@ async def update(w: Work, ref: int, body: DocIn):
     await w.db.execute(f"UPDATE doc SET {sets}, version = version + 1 WHERE id = $1", ref, *head.values())
     await w.db.execute("DELETE FROM doc_line WHERE doc = $1", ref)
     await put_lines(w, ref, lines)
+    if body.type == "sale":
+        await kit_sales.save(w, ref, body.kits, replacing=True)
     await w.log("修改" + k.name, d["no"], f"合计 {engine.yuan(d['total'])} → {engine.yuan(head['total'])}" if d["total"] != head["total"] else "", secret(d["type"]))
     if body.approve:
         if not may_approve(w, d["type"]):
@@ -488,6 +502,8 @@ async def detail(w: Work, ref: int) -> dict:
     if not w.debts(d["party_kind"]):
         out.pop("party_balance")
     ours = d["type"] != "debt" and (w.warehouses is None or d["warehouse"] in w.warehouses)        # 调入方能看到调拨单，但不能改
+    if d["type"] == "sale":
+        out["kits"] = await kit_sales.saved(w, ref)
     out["can"] = {"edit": ours and d["status"] == "draft" and w.can(k.module + ".edit"), "approve": ours and d["status"] == "draft" and may_approve(w, d["type"]),
                   "unapprove": ours and d["status"] == "done" and w.can(k.module + ".approve"), "void": ours and d["status"] != "void" and w.can(k.module + (".approve" if d["status"] == "done" else ".edit")),
                   "turn": [t for t in TURNS.get(d["type"], ()) if d["status"] == "done" and not d["closed"] and w.can(k.module + ".edit") and any(x["done"] < x["base"] for x in lines)]}

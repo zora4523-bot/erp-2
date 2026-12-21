@@ -1,4 +1,5 @@
 import Big from 'big.js'
+import type { KitTag } from '../KitPicker'
 import type { Row } from '../../api'
 import { amount, big, half, plain } from '../../format'
 
@@ -14,6 +15,7 @@ export type CartLine = {
   rate: string
   gift: boolean
   touched?: boolean
+  kit?: KitTag
 }
 
 export type CheckoutResult = {
@@ -32,13 +34,11 @@ export type ReturnPreview = {
   amounts: string[]
 }
 
-/** 预留：后续可在此接入会员等级价、套餐价规则。 */
+/** 按当前客户、单位和仓库取价。套餐单独整套计价。 */
 export type PricingContext = {
   partyId: number | null
   partyLevel?: string
   warehouseId: number | null
-  memberLevel?: string
-  bundleId?: number | null
 }
 
 export type PriceQuote = {
@@ -100,6 +100,7 @@ export type HeldLine = {
   rate: string
   gift: boolean
   touched?: boolean
+  kit?: KitTag
 }
 
 export type HeldTicket = {
@@ -155,6 +156,7 @@ export function loadHolds(companyId: number, accountId: number, book: string): H
             rate: typeof l.rate === 'string' ? l.rate : '100',
             gift: !!l.gift,
             touched: !!l.touched,
+            kit: l.kit && typeof l.kit.batch === 'string' && typeof l.kit.label === 'string' ? l.kit : undefined,
           })),
       }))
       .filter((x) => x.lines.length > 0)
