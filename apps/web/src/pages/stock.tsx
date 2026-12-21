@@ -1,9 +1,10 @@
 import { Download } from 'lucide-react'
 import { Link } from 'react-router'
 import { download, useGet, type Row } from '../api'
-import { big, money, packed, price, qty, time } from '../format'
+import { big, money, packed, price, qty } from '../format'
 import { useMe } from '../session'
-import { Badge, Combo, List, Page, Pick, Range, Search, useFilters, useNarrow, useSubmit } from '../ui'
+import { Badge, List, Page, Pick, Search, useFilters, useNarrow, useSubmit } from '../ui'
+import { EMPTY_MOVE_FILTERS, MoveCard, MoveFilterBar, MoveSums, hasVal, moveColumns, moveQueryParams } from './move-tools'
 
 export function Stock() {
   const { cost } = useMe(), small = useNarrow(), [f, set, page] = useFilters({ q: '', warehouse: '', category: '', state: '' })
@@ -38,39 +39,20 @@ export const MOVES: [string, string][] = [['purchase', '进货'], ['sale', '销�
   ['opening', '期初入库'], ['retail', '零售收银'], ['retail_return', '零售退货'], ['exchange', '积分兑换'], ['assemble', '组装'], ['disassemble', '拆卸']]
 
 export function Moves() {
-  const { today, cost } = useMe(), [f, set, page] = useFilters({ product: '', name: '', warehouse: '', kind: '', source: '', product_q: '', since: '', until: '' }), { name, ...params } = f
+  const { today, cost, can } = useMe(), small = useNarrow()
+  const [f, set, page] = useFilters(EMPTY_MOVE_FILTERS)
+  const params = moveQueryParams(f)
   const data = useGet('/stock/moves', { ...params, page, size: 30 }, { keep: false }), homes = useGet('/warehouses'), d = data.data
-  const hasCost = (r: Row) => cost && r.cost !== undefined && r.cost !== null && r.cost !== ''
-  const showCost = cost && (!d?.rows?.length || d.rows.some(hasCost))
+  const [save, saving] = useSubmit(() => download('/export/stock-moves', params))
+  const showCost = cost && (!d?.rows?.length || d.rows.some((r: Row) => hasVal(r.cost)))
   return (
-    <Page back="/stock" title="出入流水">
+    <Page back="/stock" title="出入流水" actions={<button type="button" className="btn" aria-label="导出" disabled={saving || data.isPending || data.isFetching || !d?.count} onClick={() => save()}><Download size={16} />{!small && (saving ? '导出中…' : '导出')}</button>}>
       <div className="card">
-        <div className="filters"><Combo text={name} placeholder="全部商品" load={(q, more) => ['/products', { q, size: more.size }]} show={(r) => <span>{r.name} <small className="mute">{r.spec}</small></span>} onPick={(r) => set({ product: String(r.id), name: r.name })} onClear={() => set({ product: '', name: '' })} />
-          <Range since={f.since} until={f.until} today={today} onChange={(since, until) => set({ since, until })} />
-          {(homes.data?.rows.length ?? 0) > 1 && <Pick aria-label="仓库" value={f.warehouse} empty="全部仓库" onChange={(warehouse) => set({ warehouse })} options={homes.data.rows.map((w: Row) => [w.id, w.name])} />}
-          <Pick aria-label="业务来源" value={f.source || f.kind} empty="全部来源" onChange={(source) => set({ source, kind: '' })} options={MOVES} />
-          <Search value={f.product_q} onChange={(product_q) => set({ product_q })} placeholder="搜名称、编号、条码、拼音" /></div>
-        {d && d.count > 0 && f.product && <div className="sums"><span>进 <b>{qty(d.came)}</b></span><span>出 <b>{qty(d.went)}</b></span></div>}
-        <List data={data} to={(r) => (r.doc ? `/doc/${r.doc}` : null)} onPage={(n) => set({ page: String(n) })} empty="没有出入记录"
-          columns={[
-            { title: '时间', show: (r) => <>{time(r.at)}<span className="sub">单据日期 {r.date}</span></> }, { title: '业务', show: (r) => <>{r.name}<span className="sub">{r.no}</span></> }, { title: '商品', show: (r) => <>{r.product_name}<span className="sub">{r.spec}</span></> }, { title: '仓库', show: (r) => r.warehouse_name }, { title: '往来单位', show: (r) => r.party_name },
-            { title: '数量', num: true, show: (r) => <span className={`strong ${big(r.qty).lt(0) ? 'bad-text' : 'ok-text'}`}>{big(r.qty).gt(0) && '+'}{qty(r.qty)} {r.unit}</span> }, { title: '结存', num: true, show: (r) => `${qty(r.after)} ${r.unit}` }, { title: '成本', num: true, hide: !showCost, show: (r) => (hasCost(r) ? money(r.cost) : '') }]}
-          card={(r) => (
-            <>
-              <div className="line">
-                <b className="ell">{r.product_name}{r.spec ? ` ${r.spec}` : ''}</b>
-                <span className={`n strong ${big(r.qty).lt(0) ? 'bad-text' : 'ok-text'}`}>{big(r.qty).gt(0) && '+'}{qty(r.qty)} {r.unit}</span>
-              </div>
-              <div className="line soft">
-                <small className="ell">{[r.name, r.party_name].filter(Boolean).join(' · ')}</small>
-                <small className="n">结存 {qty(r.after)} {r.unit}</small>
-              </div>
-              <div className="line mute">
-                <small className="ell">{[r.no, r.warehouse_name].filter(Boolean).join(' · ')}</small>
-                <small className="n">{hasCost(r) ? <>成本 <span className="soft">{money(r.cost)}</span> · </> : null}{time(r.at)}</small>
-              </div>
-            </>
-          )} />
+        <MoveFilterBar f={f} set={set} today={today} moves={MOVES} warehouses={homes.data?.rows ?? []} can={can} />
+        {d && <MoveSums d={d} hasProduct={!!f.product} showCost={showCost} />}
+        <List data={data} dense to={(r) => (r.doc ? `/doc/${r.doc}` : null)} onPage={(n) => set({ page: String(n) })} empty="没有出入记录"
+          columns={moveColumns(showCost, d?.after_cost_note)}
+          card={(r) => <MoveCard r={r} showCost={showCost} />} />
       </div>
     </Page>
   )
