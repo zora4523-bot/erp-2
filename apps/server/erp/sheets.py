@@ -109,13 +109,17 @@ async def read_rows(request: Request, cols: list[str]) -> list[tuple[int, dict]]
 
 async def everything(read, most: int = 20000) -> list[dict]:
     """把一页一页的结果取齐。太多就明说，不能悄悄少导。"""
-    rows, page = [], 1
+    rows, page, expected = [], 1, None
     while True:
         r = await read(page)
-        rows += r["rows"]
         if r["count"] > most:
             raise Stop(413, f"有 {r['count']} 条，一次最多导出 {most} 条，请缩小范围分几次导")
-        if len(rows) >= r["count"] or not r["rows"]:
+        if expected is None:
+            expected = r["count"]
+        rows += r["rows"]
+        if expected != r["count"] or len(rows) > expected or (not r["rows"] and len(rows) < expected):
+            raise Stop(409, "导出条数与查询结果不一致，请重新查询后再导出")
+        if len(rows) == expected:
             return rows
         page += 1
 

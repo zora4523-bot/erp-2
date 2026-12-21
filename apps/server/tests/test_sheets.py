@@ -4,12 +4,14 @@ import io
 import unittest
 from decimal import ROUND_HALF_UP
 from random import Random
+from unittest.mock import patch
 
 from openpyxl import Workbook, load_workbook
 
-from erp.rules import Pool, spread
+from erp.rules import Pool, Stop, spread
 
 from .support import D, Fail, Shop, check
+from erp import catalog
 from erp.sheets import SAMPLE, everything  # 要排在 support 后面
 
 
@@ -75,6 +77,34 @@ class Sheets(unittest.TestCase):
         with self.assertRaises(Exception) as e:
             asyncio.run(everything(read, 6))
         self.assertIn("有 7 条，一次最多导出 6 条", str(e.exception.body if hasattr(e.exception, "body") else e.exception))
+
+    def test_export_rejects_incomplete_or_inconsistent_pages(self):
+        for second in ({"count": 2, "rows": []}, {"count": 3, "rows": [2]}, {"count": 2, "rows": [2, 3]}):
+            async def read(page):
+                return {"count": 2, "rows": [1]} if page == 1 else second
+
+            with self.subTest(second=second):
+                with self.assertRaises(Stop) as e:
+                    asyncio.run(everything(read))
+                self.assertEqual(e.exception.status, 409)
+
+    def test_export_sees_one_version_even_when_another_user_inserts(self):
+        """用两个真实 HTTP 请求交错读写，确保翻页导出的商品不重不漏。"""
+        s = Shop()
+        s.product("山泉水")
+        s.product("苹果汁")
+        listing = catalog.products
+
+        async def one_per_page(w, **params):
+            result = await listing(w, **(params | {"size": 1}))
+            if params["page"] == 1:
+                await asyncio.to_thread(s.product, "后录入的商品")
+            return result
+
+        with patch.object(catalog, "products", one_per_page):
+            rows = table(s.get("/export/products"))
+        self.assertCountEqual([row[1] for row in rows[1:]], ["山泉水", "苹果汁"])
+        self.assertEqual(s.get("/products")["count"], 3)
 
     def test_template_can_be_imported_back(self):
         s = Shop()

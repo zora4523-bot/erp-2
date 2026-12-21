@@ -104,10 +104,12 @@ class Work:
 
 
 @asynccontextmanager
-async def work(company: int, account: int, at=None):
+async def work(company: int, account: int, at=None, *, snapshot=False):
     """at 是平台库里这家企业的登记，核对登录时已经一起查出来了，没有就现查。"""
     at = at or await home(company)
-    async with books(at["db"]).acquire() as db, db.transaction():
+    # 导出中的各页及汇总必须来自同一时刻。开单等写操作继续使用默认隔离级别。
+    level = "repeatable_read" if snapshot else None
+    async with books(at["db"]).acquire() as db, db.transaction(isolation=level):
         me = await db.fetchrow("SELECT * FROM enter($1, $2)", company, account)
         if me is None or not me["active"]:
             raise Stop(403, "你的账号在这家企业已停用", code="disabled")

@@ -76,7 +76,8 @@ def route(router: APIRouter, method: str, path: str, perm: str | None = None, **
         async def handler(who, **kw):
             if who.company is None:
                 raise Stop(409, "请先选择企业", code="choose")
-            async with work(who.company, who.account, who.at) as w:
+            export = method == "GET" and (path.startswith("/export/") or path.endswith("/export"))
+            async with work(who.company, who.account, who.at, snapshot=export) as w:
                 if perm:
                     w.need(perm)
                 out = await fn(w, **kw)
