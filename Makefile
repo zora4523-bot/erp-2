@@ -1,6 +1,6 @@
 PYTHON ?= python3.12
 APP_PY ?= .venv-app/bin/python
-SUITES := flow people queries load sheets move profit_export retail_core order_report trade_compare commission inventory_flow customer_prices
+SUITES := flow people queries load sheets move profit_export retail_core invoices order_report trade_compare commission inventory_flow customer_prices
 PORT ?= 1313
 HOST ?= 127.0.0.1
 APP_PORT ?= 8000

@@ -26,6 +26,7 @@ type: docs
 | `erp/order_report.py` | 销售与进货预定统计、已转数量和金额、未履约与当前库存 |
 | `erp/customer_prices.py` | 客户等级、商品定价和开单适用价 |
 | `erp/commission.py` | 按员工、业务员和生效方案核对提成与退货冲回 |
+| `erp/invoices.py` | 按客户或供应商登记和撤销发票，核对已开和未开金额 |
 | `erp/sheets.py` | Excel 模板、导入和导出 |
 | `erp/profit_export.py` | 经营利润导出 Excel，复用经营利润报表口径与权限 |
 | `erp/auth.py` | 登录、注册、切换企业、加入码、员工管理、开通企业 |
