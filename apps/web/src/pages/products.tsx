@@ -1,5 +1,5 @@
 import { Download, ImagePlus, Package, Pencil, Plus, Trash2, Upload } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { api, ApiError, download, post, put, refresh, useGet, type Row } from '../api'
 import { big, money, packed, plain, price, qty } from '../format'
@@ -8,19 +8,25 @@ import { Badge, Empty, Field, FormSheet, List, Loading, Menu, Num, Page, Pick, S
 
 export const Thumb = ({ id }: { id: number | null }) => (id ? <img className="thumb" src={`/api/files/${id}`} alt="" loading="lazy" /> : <span className="thumb"><Package size={18} /></span>)
 
+const ProductBatch = lazy(() => import('../features/product-batch'))
+
 export function Products() {
-  const { can, cost } = useMe(), small = useNarrow(), [params, setParams] = useSearchParams()
+  const { can, cost, own, company } = useMe(), small = useNarrow(), [params, setParams] = useSearchParams()
   const [f, set, page] = useFilters({ q: '', category: '', active: '1' })
   const data = useGet('/products', { q: f.q, category: f.category, active: f.active === '1' ? undefined : 'false', page, size: 30 }), groups = useGet('/categories')
   const [load, setLoad] = useState(false), [groupForm, setGroupForm] = useState(false)
   const open = params.get('open'), change = can('product.edit')
+  const [batch, setBatch] = useState(false)
+  const canBatch = change && !own && company.warehouses === null
   const show = (id: string | null) => setParams((p) => (id ? p.set('open', id) : p.delete('open'), p), { replace: !id })
   const [save] = useSubmit(() => download('/export/products', { q: f.q, category: f.category }))
   const cats: Row[] = groups.data?.rows ?? []
   return (
     <Page title="商品" actions={<>
+      {canBatch && <button className="btn" aria-label="批量操作" onClick={() => setBatch(true)}>{small ? '批量' : '批量操作'}</button>}
       <Menu button={<><Download size={16} />{small ? '' : '导入导出'}</>} label="导入导出">{(close) => <>{change && <button onClick={() => (close(), setLoad(true))}><Upload size={16} />从 Excel 导入</button>}<button onClick={() => (close(), save())}><Download size={16} />导出到 Excel</button></>}</Menu>
       {change && <button className="btn main" onClick={() => show('new')}><Plus size={16} />新建商品</button>}</>}>
+      {canBatch && batch && <Suspense fallback={<Loading />}><ProductBatch onClose={() => setBatch(false)} /></Suspense>}
       <div className="split">
         <div className="card cat-list">
           <button className={f.category ? '' : 'on'} onClick={() => set({ category: '' })}>全部商品</button>

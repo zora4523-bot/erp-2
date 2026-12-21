@@ -66,6 +66,221 @@
     "title": "AllocPart",
     "type": "object"
    },
+   "BatchApplyIn": {
+    "properties": {
+     "action": {
+      "enum": [
+       "category",
+       "enable",
+       "disable",
+       "price"
+      ],
+      "title": "Action",
+      "type": "string"
+     },
+     "category": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Category"
+     },
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/BatchItemRef"
+      },
+      "maxItems": 200,
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "key": {
+      "maxLength": 64,
+      "minLength": 8,
+      "title": "Key",
+      "type": "string"
+     },
+     "price_field": {
+      "anyOf": [
+       {
+        "enum": [
+         "trade_price",
+         "retail_price"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Price Field"
+     },
+     "price_mode": {
+      "anyOf": [
+       {
+        "enum": [
+         "fixed",
+         "percent"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Price Mode"
+     },
+     "price_scale": {
+      "default": 2,
+      "enum": [
+       2,
+       4
+      ],
+      "title": "Price Scale",
+      "type": "integer"
+     },
+     "price_value": {
+      "anyOf": [
+       {
+        "exclusiveMinimum": 0.0,
+        "type": "number"
+       },
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Price Value"
+     }
+    },
+    "required": [
+     "action",
+     "items",
+     "key"
+    ],
+    "title": "BatchApplyIn",
+    "type": "object"
+   },
+   "BatchItemRef": {
+    "properties": {
+     "id": {
+      "exclusiveMinimum": 0.0,
+      "title": "Id",
+      "type": "integer"
+     },
+     "version": {
+      "minimum": 1.0,
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "version"
+    ],
+    "title": "BatchItemRef",
+    "type": "object"
+   },
+   "BatchPreviewIn": {
+    "properties": {
+     "action": {
+      "enum": [
+       "category",
+       "enable",
+       "disable",
+       "price"
+      ],
+      "title": "Action",
+      "type": "string"
+     },
+     "category": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Category"
+     },
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/BatchItemRef"
+      },
+      "maxItems": 200,
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "price_field": {
+      "anyOf": [
+       {
+        "enum": [
+         "trade_price",
+         "retail_price"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Price Field"
+     },
+     "price_mode": {
+      "anyOf": [
+       {
+        "enum": [
+         "fixed",
+         "percent"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Price Mode"
+     },
+     "price_scale": {
+      "default": 2,
+      "enum": [
+       2,
+       4
+      ],
+      "title": "Price Scale",
+      "type": "integer"
+     },
+     "price_value": {
+      "anyOf": [
+       {
+        "exclusiveMinimum": 0.0,
+        "type": "number"
+       },
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Price Value"
+     }
+    },
+    "required": [
+     "action",
+     "items"
+    ],
+    "title": "BatchPreviewIn",
+    "type": "object"
+   },
    "CashIn": {
     "properties": {
      "allocs": {
@@ -8430,6 +8645,221 @@
      }
     },
     "summary": "新建商品",
+    "tags": [
+     "商品"
+    ]
+   }
+  },
+  "/api/products/batch/apply": {
+   "post": {
+    "description": "整批原子执行商品批量操作：按统一锁序加锁、服务端复核全部规则、幂等防重复调整并写审计日志。",
+    "operationId": "apply_batch_api_products_batch_apply_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/BatchApplyIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "按预览版本一次性保存确认过的商品变更",
+    "tags": [
+     "商品"
+    ]
+   }
+  },
+  "/api/products/batch/items": {
+   "get": {
+    "description": "商品批量操作独立选品列表：返回版本号与逐仓停用条件，绝不返回进价或库存成本。",
+    "operationId": "list_items_api_products_batch_items_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "q",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Q",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "category",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Category"
+      }
+     },
+     {
+      "in": "query",
+      "name": "uncategorized",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Uncategorized",
+       "type": "boolean"
+      }
+     },
+     {
+      "in": "query",
+      "name": "status",
+      "required": false,
+      "schema": {
+       "default": "",
+       "enum": [
+        "",
+        "active",
+        "inactive"
+       ],
+       "title": "Status",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "stock",
+      "required": false,
+      "schema": {
+       "default": "",
+       "enum": [
+        "",
+        "zero",
+        "nonzero",
+        "have",
+        "minus",
+        "low"
+       ],
+       "title": "Stock",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "eligible_disable",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Eligible Disable",
+       "type": "boolean"
+      }
+     },
+     {
+      "in": "query",
+      "name": "page",
+      "required": false,
+      "schema": {
+       "default": 1,
+       "maximum": 100000,
+       "minimum": 1,
+       "title": "Page",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "size",
+      "required": false,
+      "schema": {
+       "default": 30,
+       "maximum": 200,
+       "minimum": 1,
+       "title": "Size",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "按分类、启用状态和库存条件筛选批量维护的商品",
+    "tags": [
+     "商品"
+    ]
+   }
+  },
+  "/api/products/batch/preview": {
+   "post": {
+    "description": "动作前预览旧值与新值，服务端逐项核对版本、权限、最低价、逐仓库存、在用套餐与未完成单据。",
+    "operationId": "preview_batch_api_products_batch_preview_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/BatchPreviewIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "在保存前核对每项商品的原值、新值和变更限制",
     "tags": [
      "商品"
     ]

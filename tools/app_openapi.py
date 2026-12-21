@@ -138,6 +138,9 @@ NAMES = {
     "GET /api/transfers/{ref}": "查看资金调拨详情及对应的两笔账户流水",
     "GET /api/export/transfers": "导出资金调拨记录和冲回后的有效金额",
     "POST /api/product-kits/{ref}/remove": "移除从未使用过的商品套餐并保留历史重试记录",
+    "GET /api/products/batch/items": "按分类、启用状态和库存条件筛选批量维护的商品",
+    "POST /api/products/batch/preview": "在保存前核对每项商品的原值、新值和变更限制",
+    "POST /api/products/batch/apply": "按预览版本一次性保存确认过的商品变更",
 }
 GROUPS = [  # 按路径开头分组，先写的先匹配
     ("/api/transfers", "收付款和收支"),
