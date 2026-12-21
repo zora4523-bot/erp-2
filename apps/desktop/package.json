@@ -1,0 +1,31 @@
+{
+  "name": "erp2-windows-lab",
+  "version": "1.0.4",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "ERP 2 Windows 第一阶段 · 离线样张与设备验证",
+  "engines": { "node": "24.x" },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "npm run typecheck && node scripts/build.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "win:check": "npm run build && npm test",
+    "win:package": "node scripts/package.mjs",
+    "win:device": "node scripts/device.mjs",
+    "win:late": "node tests/late.mjs"
+  },
+  "dependencies": {
+    "lucide-react": "1.94.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@electron/asar": "4.3.4",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "electron": "45.8.2",
+    "typescript": "7.1.2",
+    "vite": "8.4.4"
+  }
+}

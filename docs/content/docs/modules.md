@@ -42,6 +42,18 @@ type: docs
 | `pages/` | 各个页面：首页、单据列表和开单、单据详情、商品、往来、库存、收付款、报表、员工和设置、打印、厂商后台 |
 | `style.css` | 全部样式 |
 
+## Windows 技术验证版 `apps/desktop`
+
+这是[第一阶段的设备实验](/docs/windows/)。只有合成商品和样张，程序不连接业务接口。
+
+| 文件 | 负责什么 |
+|---|---|
+| `src/main.ts`、`src/preload.ts` | 单实例、随包资源、只读预览、受限的预览与系统打印接口 |
+| `src/ui.tsx`、`src/domain.ts` | 键盘输入、重码选择、样单行、以分为单位的合计和打印回调状态 |
+| `src/paper.ts` | 四类纸型、对账单、隐藏价格和内容高度换算 |
+| `src/proof.ts`、`tests/` | 已安装程序中的设备检查、自动测试和独立浏览器对照 |
+| `scripts/`、`packaging/` | 构建、测试 MSIX、验签、设备取样与原始结果复算 |
+
 ## 测试 `apps/server/tests`
 
 | 文件 | 测什么 |

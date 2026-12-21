@@ -36,6 +36,7 @@ make app
 | `make -j6 test-app` | 改完代码，用临时数据库跑全部测试 |
 | `make test-app-move` | 单独验证跨库迁移、单企业恢复和附件 |
 | `make web` | 改了页面，重新打包 |
+| `make win-check` | 构建 [Windows 技术验证版](docs/content/docs/windows.md)并运行样单测试，安装和设备验证另在 Windows 上执行 |
 | `make api` | 改了接口，重新导出接口说明 |
 | `make serve` | 在本机打开开发手册，[http://127.0.0.1:1313/](http://127.0.0.1:1313/) |
 | `make verify` | 提交前：跑测试、核对接口说明、生成文档站并检查链接 |
@@ -50,6 +51,7 @@ make app
 |---|---|
 | [apps/server](apps/server) | 服务器程序，Python 和 FastAPI。记账规则在 `erp/engine.py`，表结构在 `erp/migrations/`，测试在 `tests/` |
 | [apps/web](apps/web) | 页面，React 和 TypeScript，电脑和手机共用一套 |
+| [apps/desktop](apps/desktop) | Windows 第一阶段技术验证版，仅处理样例数据，另见[验证手册](docs/content/docs/windows.md) |
 | [ops/pigsty](ops/pigsty) | 部署模板、备份告警与操作步骤。正式配置和密钥在仓库外生成 |
 | [tools](tools) | 导出接口说明、生成和检查文档站 |
 | [docs](docs) | 开发手册源文件。生成的站点不入库 |

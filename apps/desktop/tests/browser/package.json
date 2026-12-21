@@ -1,0 +1,9 @@
+{
+  "name": "erp2-windows-renderer-test",
+  "version": "1.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "engines": { "node": "24.x" },
+  "scripts": { "test": "node compare.mjs" },
+  "devDependencies": { "playwright-core": "1.56.1" }
+}

@@ -17,3 +17,5 @@ type: docs
 | 智能识图 | 没有 | 先把人工开单做扎实 | 有足够的真实单据样本时 |
 
 已经做和没做的功能逐项列在[功能清单](/business/catalog/)。
+
+Windows 安装版按[专项规划](/decisions/windows/)单独验证，进度和待验设备见[第一阶段技术验证](/docs/windows/)。第一版网页版的交付范围不变。
