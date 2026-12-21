@@ -13,6 +13,7 @@ SUITES += money_export
 SUITES += compare_tools
 SUITES += invoice_tools
 SUITES += ticket_tools
+SUITES += inventory_tools
 PORT ?= 1313
 HOST ?= 127.0.0.1
 APP_PORT ?= 8000

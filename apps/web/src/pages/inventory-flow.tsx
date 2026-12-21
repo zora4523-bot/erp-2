@@ -1,16 +1,36 @@
+import { Download } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
-import { useGet, type Row } from '../api'
+import { download, useGet, type Row } from '../api'
 import { big, money, qty } from '../format'
 import { KINDS } from '../kinds'
 import { useMe } from '../session'
-import { Combo, Empty, List, Page, Pick, Range, Search, useFilters, type Column } from '../ui'
+import { Combo, Empty, List, Page, Pick, Range, Search, useFilters, useNarrow, useSubmit, type Column } from '../ui'
+import { InventoryMatrix } from './inventory-matrix'
+import './inventory-matrix.css'
 import './reports.css'
 
-const GROUPS: [string, string][] = [['product', '按商品'], ['kind', '按来源']]
+type Group = 'product' | 'kind' | 'matrix'
+
+const GROUPS: [Group, string][] = [
+  ['product', '按商品'],
+  ['kind', '按来源'],
+  ['matrix', '按商品分来源'],
+]
+
+const EXTRA_LABELS: Record<string, string> = {
+  fix: '成本尾差',
+  opening: '期初入库',
+  retail: '零售收银',
+  retail_return: '零售退货',
+  exchange: '积分兑换',
+  assemble: '组装单',
+  disassemble: '拆卸单',
+}
 
 const signedQty = (v: string | number | null | undefined) => (big(v).gt(0) ? `+${qty(v)}` : qty(v))
 const toneOf = (v: string | number | null | undefined) => (big(v).gt(0) ? 'ok-text' : big(v).lt(0) ? 'bad-text' : '')
-const labelOf = (r: Row) => r.name || KINDS[r.kind]?.name || (r.kind === 'fix' ? '成本尾差' : r.kind)
+const labelOf = (r: Row) => r.name || KINDS[r.kind]?.name || EXTRA_LABELS[r.kind] || r.kind
 
 function movesUrl(params: Record<string, string>) {
   const s = new URLSearchParams()
@@ -20,32 +40,54 @@ function movesUrl(params: Record<string, string>) {
 }
 
 export default function InventoryFlow() {
-  const { today, cost } = useMe()
+  const { today, cost, company } = useMe()
+  const small = useNarrow()
   const [f, set, page] = useFilters({
     group: 'product',
     since: today.slice(0, 8) + '01',
     until: today,
     warehouse: '',
+    category: '',
+    brand: '',
     product: '',
     product_name: '',
+    show_all: '',
     q: '',
   })
-  const byKind = f.group === 'kind'
-  const ask = {
-    group: byKind ? 'kind' : 'product',
+  const group: Group = f.group === 'kind' || f.group === 'matrix' ? f.group : 'product'
+  const byKind = group === 'kind'
+  const byMatrix = group === 'matrix'
+  const showAll = f.show_all === '1' || f.show_all === 'true'
+
+  const baseAsk = {
+    group,
     since: f.since || '2000-01-01',
     until: f.until || today,
     warehouse: f.warehouse,
+    category: f.category,
+    brand: f.brand,
     product: f.product,
+    show_all: !byKind && showAll ? 'true' : '',
     q: f.q,
-    page,
-    size: 50,
   }
+  const ask = { ...baseAsk, page, size: 50 }
   const data = useGet('/reports/inventory', ask, { keep: false })
   const homes = useGet('/warehouses')
+  const categories = useGet('/categories')
   const d = data.data
 
-  const hasMoney = (v: unknown) => cost && v !== undefined && v !== null && v !== ''
+  const [brandList, setBrandList] = useState<string[]>([])
+  useEffect(() => {
+    setBrandList([])
+  }, [company.id])
+  useEffect(() => {
+    if (Array.isArray(d?.brands)) setBrandList(d.brands)
+  }, [d?.brands])
+  const brandOpts = f.brand && !brandList.includes(f.brand) ? [f.brand, ...brandList] : brandList
+
+  const [save, busy] = useSubmit(() => download('/export/inventory', baseAsk))
+
+  const hasMoney = (v: unknown): v is string | number => cost && v !== undefined && v !== null && v !== ''
   const showCost = cost && (!d || hasMoney(d.close_amount))
   const hasStats = !!d && (
     d.count > 0 ||
@@ -58,7 +100,15 @@ export default function InventoryFlow() {
   const netAmount = d && hasMoney(d.close_amount) && hasMoney(d.open_amount) ? big(d.close_amount).minus(d.open_amount).toString() : undefined
 
   const productCols: Column[] = [
-    { title: '商品', show: (r) => <>{r.name}<span className="sub">{[r.spec, r.code, r.unit].filter(Boolean).join(' · ')}</span></> },
+    {
+      title: '商品',
+      show: (r) => (
+        <>
+          {r.name}
+          <span className="sub">{[r.spec, r.code, r.category_name, r.brand, r.unit].filter(Boolean).join(' · ')}</span>
+        </>
+      ),
+    },
     { title: '期初数量', num: true, show: (r) => qty(r.open_qty) },
     { title: '期初金额', num: true, hide: !showCost, show: (r) => (hasMoney(r.open_amount) ? money(r.open_amount) : '') },
     { title: '入库数量', num: true, show: (r) => (big(r.in_qty).eq(0) ? '0' : <span className="ok-text">{qty(r.in_qty)}</span>) },
@@ -114,16 +164,39 @@ export default function InventoryFlow() {
   const topMoves = movesUrl({ since: ask.since, until: ask.until, warehouse: f.warehouse, product: f.product, name: f.product_name, product_q: f.q })
 
   return (
-    <Page title="商品收发分析" actions={<Link className="btn" to={topMoves}>收发明细</Link>}>
+    <Page
+      title="商品收发分析"
+      actions={
+        <>
+          <Link className="btn" to={topMoves}>收发明细</Link>
+          <button
+            type="button"
+            className="btn"
+            aria-label="导出"
+            disabled={busy || data.isFetching || !d || !!data.error}
+            onClick={() => save()}
+          >
+            <Download size={16} />
+            {!small && (busy ? '导出中…' : '导出')}
+          </button>
+        </>
+      }
+    >
       <div className="filters card report-period" style={{ marginBottom: 16 }}>
         <Range since={f.since} until={f.until} today={today} onChange={(since, until) => set({ since, until })} />
         <div className="chips" role="tablist" aria-label="汇总方式">
           {GROUPS.map(([v, t]) => (
-            <button key={v} type="button" role="tab" aria-selected={ask.group === v} className={`chip ${ask.group === v ? 'on' : ''}`} onClick={() => set({ group: v })}>{t}</button>
+            <button key={v} type="button" role="tab" aria-selected={group === v} className={`chip ${group === v ? 'on' : ''}`} onClick={() => set({ group: v })}>{t}</button>
           ))}
         </div>
         {(homes.data?.rows.length ?? 0) > 1 && (
           <Pick aria-label="仓库" value={f.warehouse} empty="全部仓库" onChange={(warehouse) => set({ warehouse })} options={homes.data.rows.map((w: Row) => [w.id, w.name])} />
+        )}
+        {(categories.data?.rows.length ?? 0) > 0 && (
+          <Pick aria-label="分类" value={f.category} empty="全部分类" onChange={(category) => set({ category })} options={categories.data.rows.map((c: Row) => [c.id, c.name])} />
+        )}
+        {brandOpts.length > 0 && (
+          <Pick aria-label="品牌" value={f.brand} empty="全部品牌" onChange={(brand) => set({ brand })} options={brandOpts.map((b) => [b, b])} />
         )}
         <Combo
           text={f.product_name}
@@ -134,6 +207,16 @@ export default function InventoryFlow() {
           onClear={() => set({ product: '', product_name: '' })}
         />
         <Search value={f.q} onChange={(q) => set({ q })} placeholder="搜名称、编号、条码、拼音" />
+        {!byKind && (
+          <label className="check inv-all-check">
+            <input
+              type="checkbox"
+              checked={showAll}
+              onChange={(e) => set({ show_all: e.target.checked ? '1' : '' })}
+            />
+            <span>全量显示（含零库存无发生）</span>
+          </label>
+        )}
       </div>
 
       {data.error?.status === 403 ? (
@@ -171,71 +254,92 @@ export default function InventoryFlow() {
           )}
 
           <div className="card">
-            {d && hasStats && (
-              <div className="sums">
-                <span>共 <b>{d.count}</b> {byKind ? '种来源' : '种商品'}</span>
-                {showCost && d.includes_fix !== undefined && (
-                  <span>{d.includes_fix ? '全部仓库的金额含企业成本尾差' : '按仓口径：不含企业级成本尾差'}</span>
+            {byMatrix ? (
+              <InventoryMatrix
+                data={data}
+                showCost={showCost}
+                showAll={showAll}
+                since={ask.since}
+                until={ask.until}
+                warehouse={f.warehouse}
+                onPage={(n) => set({ page: String(n) })}
+                movesUrl={movesUrl}
+              />
+            ) : (
+              <>
+                {d && hasStats && (
+                  <div className="sums">
+                    <span>共 <b>{d.count}</b> {byKind ? '种来源' : '种商品'}</span>
+                    {!byKind && showAll && <span>已含零库存无发生在用商品</span>}
+                    {showCost && d.includes_fix !== undefined && (
+                      <span>{d.includes_fix ? '全部仓库的金额含企业成本尾差' : '按仓口径：不含企业级成本尾差'}</span>
+                    )}
+                  </div>
                 )}
-              </div>
+                <List
+                  data={data}
+                  dense
+                  columns={byKind ? kindCols : productCols}
+                  foot={byKind ? kindFoot : productFoot}
+                  onPage={(n) => set({ page: String(n) })}
+                  empty={byKind ? '这段时间没有出入库业务' : (showAll ? '没有符合条件的商品' : '这段时间没有期初或出入库记录')}
+                  to={(r) => (
+                    byKind
+                      ? (r.kind === 'fix' ? null : movesUrl({ source: r.kind, since: ask.since, until: ask.until, warehouse: f.warehouse, product: f.product, name: f.product_name, product_q: f.q }))
+                      : movesUrl({ product: String(r.id), name: r.name, since: ask.since, until: ask.until, warehouse: f.warehouse })
+                  )}
+                  card={(r) => (
+                    byKind ? (
+                      <>
+                        <div className="line">
+                          <b className="ell">{labelOf(r)}</b>
+                          <span className={`n strong ${toneOf(r.kind === 'fix' && hasMoney(r.net_amount) ? r.net_amount : r.net_qty)}`}>
+                            {r.kind === 'fix' && hasMoney(r.net_amount) ? money(r.net_amount) : signedQty(r.net_qty)}
+                          </span>
+                        </div>
+                        <div className="line soft">
+                          <small>{r.kind === 'fix' ? '企业级调整，不归属单仓' : `${r.docs} 张单`}</small>
+                          <small className="n">入 {qty(r.in_qty)} · 出 {qty(r.out_qty)}{!big(r.adjust_qty).eq(0) ? ` · 调 ${signedQty(r.adjust_qty)}` : ''}</small>
+                        </div>
+                        {hasMoney(r.net_amount) && (
+                          <div className="mute" style={{ marginTop: 3 }}>
+                            <small className="n">
+                              入额 {money(r.in_amount)} · 出额 {money(r.out_amount)}
+                              {!big(r.adjust_amount).eq(0) ? ` · 调额 ${money(r.adjust_amount)}` : ''}
+                              {' · '}净额 <span className="soft">{money(r.net_amount)}</span>
+                            </small>
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <div className="line">
+                          <b className="ell">{r.name}{r.spec ? ` ${r.spec}` : ''}</b>
+                          <span className={`n strong ${big(r.close_qty).lt(0) ? 'bad-text' : ''}`}>期末 {qty(r.close_qty)}{r.unit}</span>
+                        </div>
+                        {(r.category_name || r.brand || r.code) && (
+                          <div className="soft">
+                            <small className="ell">{[r.code, r.category_name, r.brand].filter(Boolean).join(' · ')}</small>
+                          </div>
+                        )}
+                        <div className="soft" style={{ marginTop: 3 }}>
+                          <small className="n">期初 {qty(r.open_qty)} · 入 {qty(r.in_qty)} · 出 {qty(r.out_qty)}{!big(r.adjust_qty).eq(0) ? ` · 调 ${signedQty(r.adjust_qty)}` : ''}</small>
+                        </div>
+                        {hasMoney(r.close_amount) && (
+                          <div className="mute" style={{ marginTop: 3 }}>
+                            <small className="n">
+                              期初额 {money(r.open_amount)} · 入额 {money(r.in_amount)} · 出额 {money(r.out_amount)}
+                              {!big(r.adjust_amount).eq(0) ? ` · 调额 ${money(r.adjust_amount)}` : ''}
+                              {' · '}期末额 <span className="soft strong">{money(r.close_amount)}</span>
+                            </small>
+                          </div>
+                        )}
+                      </>
+                    )
+                  )}
+                />
+              </>
             )}
-            <List
-              data={data}
-              dense
-              columns={byKind ? kindCols : productCols}
-              foot={byKind ? kindFoot : productFoot}
-              onPage={(n) => set({ page: String(n) })}
-              empty={byKind ? '这段时间没有出入库业务' : '这段时间没有期初或出入库记录'}
-              to={(r) => (
-                byKind
-                  ? (r.kind === 'fix' ? null : movesUrl({ source: r.kind, since: ask.since, until: ask.until, warehouse: f.warehouse, product: f.product, name: f.product_name, product_q: f.q }))
-                  : movesUrl({ product: String(r.id), name: r.name, since: ask.since, until: ask.until, warehouse: f.warehouse })
-              )}
-              card={(r) => (
-                byKind ? (
-                  <>
-                    <div className="line">
-                      <b className="ell">{labelOf(r)}</b>
-                      <span className={`n strong ${toneOf(r.kind === 'fix' && hasMoney(r.net_amount) ? r.net_amount : r.net_qty)}`}>
-                        {r.kind === 'fix' && hasMoney(r.net_amount) ? money(r.net_amount) : signedQty(r.net_qty)}
-                      </span>
-                    </div>
-                    <div className="line soft">
-                      <small>{r.kind === 'fix' ? '企业级调整，不归属单仓' : `${r.docs} 张单`}</small>
-                      <small className="n">入 {qty(r.in_qty)} · 出 {qty(r.out_qty)}{!big(r.adjust_qty).eq(0) ? ` · 调 ${signedQty(r.adjust_qty)}` : ''}</small>
-                    </div>
-                    {hasMoney(r.net_amount) && (
-                      <div className="mute" style={{ marginTop: 3 }}>
-                        <small className="n">
-                          入额 {money(r.in_amount)} · 出额 {money(r.out_amount)}
-                          {!big(r.adjust_amount).eq(0) ? ` · 调额 ${money(r.adjust_amount)}` : ''}
-                          {' · '}净额 <span className="soft">{money(r.net_amount)}</span>
-                        </small>
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    <div className="line">
-                      <b className="ell">{r.name}{r.spec ? ` ${r.spec}` : ''}</b>
-                      <span className={`n strong ${big(r.close_qty).lt(0) ? 'bad-text' : ''}`}>期末 {qty(r.close_qty)}{r.unit}</span>
-                    </div>
-                    <div className="soft" style={{ marginTop: 3 }}>
-                      <small className="n">期初 {qty(r.open_qty)} · 入 {qty(r.in_qty)} · 出 {qty(r.out_qty)}{!big(r.adjust_qty).eq(0) ? ` · 调 ${signedQty(r.adjust_qty)}` : ''}</small>
-                    </div>
-                    {hasMoney(r.close_amount) && (
-                      <div className="mute" style={{ marginTop: 3 }}>
-                        <small className="n">
-                          期初额 {money(r.open_amount)} · 入额 {money(r.in_amount)} · 出额 {money(r.out_amount)}
-                          {!big(r.adjust_amount).eq(0) ? ` · 调额 ${money(r.adjust_amount)}` : ''}
-                          {' · '}期末额 <span className="soft strong">{money(r.close_amount)}</span>
-                        </small>
-                      </div>
-                    )}
-                  </>
-                )
-              )}
-            />
           </div>
         </>
       )}
