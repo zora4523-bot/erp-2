@@ -30,6 +30,8 @@ flowchart LR
 | Excel 和搜索 | openpyxl、pypinyin | 3.1.5、0.56.0 | 导入导出 Excel；商品和客户可按拼音首字母搜 |
 | 页面 | React、TypeScript、Vite | 19.3.1、7.1.2、8.4.4 | 一套页面，电脑显示侧边菜单，手机显示底部导航 |
 | 页面里的工具 | React Router、TanStack Query、big.js、Lucide | 8.5.5、5.108.9、7.0.1、1.94.0 | 路由、接口缓存与重试、金额计算、图标。样式是手写 CSS |
+| 手机 App | Capacitor | 9.2 | 把同一套页面装进 iOS（16 及以上）和安卓（8 及以上）App，扫码、蓝牙打印、推送用它的插件。iOS 的导航栏和标签栏是原生的，见 [iOS App](/docs/ios/) |
+| Windows 客户端 | Electron | 45 | 把同一套页面装进 Windows 程序，能直接打到指定的打印机 |
 | 文档 | Hugo、OINK 主题 | 0.172.4、1.9.1 | 就是本站 |
 
 服务器依赖固定在 `apps/server/requirements.txt`，页面依赖固定在 `apps/web/package-lock.json`。上线后服务器上只需要 Python 和 PostgreSQL。页面已经打包成静态文件，由同一个程序发出。
@@ -93,6 +95,8 @@ flowchart LR
 | `ERP_FILES_DIR` | 没填桶名时，图片放在哪个文件夹 | `.lab/files` |
 | `ERP_WEB_DIR` | 打包好的页面在哪 | `apps/web/dist` |
 | `ERP_API_DOCS` | 打开后可在 `/api/docs-ui` 看接口 | 关 |
+| `ERP_APP_ORIGINS` | 允许哪些 App 页面跨域调接口，逗号隔开 | `capacitor://localhost,https://localhost` |
+| `ERP_MIN_APP_VERSION` | App 低于这个版本就请用户升级 | 空，不检查 |
 
 ## 先用一台服务器
 

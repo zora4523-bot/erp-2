@@ -227,6 +227,38 @@
     "title": "CompanyEdit",
     "type": "object"
    },
+   "DeviceIn": {
+    "properties": {
+     "name": {
+      "default": "",
+      "maxLength": 40,
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "title": "DeviceIn",
+    "type": "object"
+   },
+   "DeviceLoginIn": {
+    "properties": {
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "secret": {
+      "maxLength": 100,
+      "minLength": 20,
+      "title": "Secret",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "secret"
+    ],
+    "title": "DeviceLoginIn",
+    "type": "object"
+   },
    "DocIn": {
     "properties": {
      "address": {
@@ -2288,6 +2320,87 @@
     ]
    }
   },
+  "/api/devices": {
+   "post": {
+    "description": "打开面容 ID 登录：给这台设备发一把钥匙。钥匙只在这里给一次，服务器只留摘要。一个人最多留 5 台，多了把最早的作废",
+    "operationId": "add_device_api_devices_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DeviceIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "打开这台设备的面容 ID 登录，得到设备钥匙",
+    "tags": [
+     "登录和员工"
+    ]
+   }
+  },
+  "/api/devices/{ref}": {
+   "delete": {
+    "description": "关掉这台设备的面容 ID 登录。只能关自己的",
+    "operationId": "drop_device_api_devices__ref__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ref",
+      "required": true,
+      "schema": {
+       "title": "Ref",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "关掉这台设备的面容 ID 登录",
+    "tags": [
+     "登录和员工"
+    ]
+   }
+  },
   "/api/docs": {
    "get": {
     "operationId": "listing_api_docs_get",
@@ -3712,6 +3825,46 @@
      }
     },
     "summary": "手机号和密码登录",
+    "tags": [
+     "登录和员工"
+    ]
+   }
+  },
+  "/api/login/device": {
+   "post": {
+    "description": "面容 ID 登录：App 刷脸后从钥匙串取出设备钥匙，来换一个新的登录。钥匙不对也算输错，和密码一样连错会锁",
+    "operationId": "login_device_api_login_device_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DeviceLoginIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "面容 ID 登录：用设备钥匙换一个新的登录",
     "tags": [
      "登录和员工"
     ]

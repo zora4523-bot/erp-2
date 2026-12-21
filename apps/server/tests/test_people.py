@@ -4,8 +4,9 @@ import unittest
 import uuid
 
 import asyncpg
+import httpx
 
-from .support import DB, D, Client, Fail, Shop, check, rows
+from .support import DB, PORT, D, Client, Fail, Shop, check, rows
 
 SECRET = {"cost", "buy_price", "profit", "gross", "stock_value", "all_value", "last"}
 
@@ -480,6 +481,73 @@ class People(unittest.TestCase):
         self.assertEqual(app.get("/products")["count"], 1)
         app.post("/logout")
         self.refused(401, "已过期", app.get, "/products")
+
+    def test_apps_call_from_their_own_address(self):
+        """手机 App 的页面不在服务器的地址上：它的预检要放行，带凭证能用；别的网站不放行，谁都不许带 Cookie 跨域。App 太旧就请他升级。"""
+        from erp import config          # 要等测试环境设好以后再读配置
+        s = self.filled()
+        login = httpx.post(f"http://127.0.0.1:{PORT}/api/login", json={"phone": s.phone, "password": "test1234"}, headers={"X-ERP-App": "1"})
+        token = login.json()["token"]
+        ask = lambda origin: httpx.options(f"http://127.0.0.1:{PORT}/api/docs", headers={"Origin": origin, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "authorization,content-type,x-erp-version"})
+        for origin in ("capacitor://localhost", "https://localhost"):
+            r = ask(origin)
+            self.assertEqual((r.status_code, r.headers.get("access-control-allow-origin")), (200, origin))
+            self.assertNotIn("access-control-allow-credentials", r.headers)
+        self.assertNotIn("access-control-allow-origin", ask("https://evil.example").headers)
+        app = httpx.Client(base_url=f"http://127.0.0.1:{PORT}/api", headers={"Authorization": f"Bearer {token}", "Origin": "capacitor://localhost", "X-ERP-Version": "1.0.0"})
+        r = app.get("/products")
+        self.assertEqual((r.status_code, r.headers.get("access-control-allow-origin"), r.json()["count"]), (200, "capacitor://localhost", 1))
+        self.assertIn("content-disposition", r.headers.get("access-control-expose-headers", "").lower())
+        old, config.MIN_APP_VERSION = config.MIN_APP_VERSION, "1.2.0"
+        try:
+            r = app.get("/products")
+            self.assertEqual((r.status_code, r.json()["code"], r.json()["need"]), (426, "upgrade", "1.2.0"))
+            self.assertEqual(r.headers.get("access-control-allow-origin"), "capacitor://localhost")       # App 读得到这句提示
+            app.headers["X-ERP-Version"] = "1.10.0"                                                      # 按段比，1.10 比 1.2 新
+            self.assertEqual(app.get("/products").status_code, 200)
+            app.headers["X-ERP-Version"] = "dev"                                                          # 看不懂的版本号当最旧
+            self.assertEqual(app.get("/products").status_code, 426)
+            self.assertEqual(s.get("/products")["count"], 1)                                             # 网页不带版本号，不受影响
+        finally:
+            config.MIN_APP_VERSION = old
+            app.close()
+
+    def test_face_login(self):
+        """面容 ID 登录：设备钥匙能换来新的登录；钥匙不对会锁；别人关不掉我的；本人关掉、改了密码以后都作废。"""
+        s = self.filled()
+        app = lambda: (c := Client(), c.http.headers.update({"X-ERP-App": "1"}), c)[2]
+        d = s.post("/devices", {"name": "iPhone"})
+        token = app().post("/login/device", {"id": d["id"], "secret": d["secret"]})["token"]
+        phone = Client()
+        phone.http.headers["Authorization"] = f"Bearer {token}"
+        self.assertEqual(phone.get("/products")["count"], 1)                                      # 刷脸进来，直接就在原来的企业里
+        self.refused(401, "已经失效", app().post, "/login/device", {"id": d["id"], "secret": "x" * 43})
+        self.refused(404, "没有开面容 ID", self.filled().call, "DELETE", f"/devices/{d['id']}")   # 别人关不掉我的
+        s.call("DELETE", f"/devices/{d['id']}")
+        self.refused(401, "已经失效", app().post, "/login/device", {"id": d["id"], "secret": d["secret"]})
+        d = s.post("/devices", {"name": "iPhone"})
+        s.post("/password", {"old": "test1234", "new": "better123"})                                # 改了密码，面容 ID 也要重新开
+        self.refused(401, "已经失效", app().post, "/login/device", {"id": d["id"], "secret": d["secret"]})
+        s.get("/me")                                                                               # 自己这边还登录着
+        d = s.post("/devices", {"name": "iPhone"})
+        for _ in range(5):
+            self.refused(401, "已经失效", app().post, "/login/device", {"id": d["id"], "secret": "y" * 43})
+        self.refused(429, "错误次数太多", app().post, "/login/device", {"id": d["id"], "secret": d["secret"]})   # 连错 5 次，对的钥匙也要等
+        many = [s.post("/devices", {"name": f"手机{i}"}) for i in range(6)]
+        self.refused(401, "已经失效", app().post, "/login/device", {"id": many[0]["id"], "secret": many[0]["secret"]})   # 最多留 5 台，最早的作废
+        app().post("/login/device", {"id": many[-1]["id"], "secret": many[-1]["secret"]})
+
+    def test_apple_password_file(self):
+        """iPhone 记住密码要用的文件：配置了才给，内容是允许存密码的 App。"""
+        from erp import config
+        r = httpx.get(f"http://127.0.0.1:{PORT}/.well-known/apple-app-site-association")
+        self.assertEqual(r.status_code, 404)
+        old, config.APPLE_APP_IDS = config.APPLE_APP_IDS, ["ABCDE12345.com.erp2.app"]
+        try:
+            r = httpx.get(f"http://127.0.0.1:{PORT}/.well-known/apple-app-site-association")
+            self.assertEqual((r.status_code, r.headers["content-type"], r.json()), (200, "application/json", {"webcredentials": {"apps": ["ABCDE12345.com.erp2.app"]}}))
+        finally:
+            config.APPLE_APP_IDS = old
 
     def test_change_password(self):
         s = Shop()

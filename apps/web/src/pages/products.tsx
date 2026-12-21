@@ -1,12 +1,19 @@
 import { Download, ImagePlus, Package, Pencil, Plus, Trash2, Upload } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
-import { api, ApiError, download, post, put, refresh, useGet, type Row } from '../api'
+import { api, ApiError, download, post, put, refresh, useFile, useGet, type Row } from '../api'
 import { big, money, packed, plain, price, qty } from '../format'
 import { useMe } from '../session'
 import { Badge, Empty, Field, FormSheet, List, Loading, Menu, Num, Page, Pick, Search, Sheet, Text, toast, useFilters, useNarrow, useSubmit } from '../ui'
 
-export const Thumb = ({ id }: { id: number | null }) => (id ? <img className="thumb" src={`/api/files/${id}`} alt="" loading="lazy" /> : <span className="thumb"><Package size={18} /></span>)
+export function Thumb({ id }: { id: number | null }) {
+  const src = useFile(id)
+  return id ? <img className="thumb" src={src} alt="" loading="lazy" /> : <span className="thumb"><Package size={18} /></span>
+}
+
+function Photo({ id }: { id: number }) {
+  return <img src={useFile(id)} alt="商品图片" />
+}
 
 export function Products() {
   const { can, cost } = useMe(), small = useNarrow(), [params, setParams] = useSearchParams()
@@ -134,7 +141,7 @@ function ProductEdit({ p, name, category, onClose, onDone }: { p?: Row; name?: s
         {cost && <Field label="期初成本单价" hint="不填就用进价"><Num places={4} value={open.price} placeholder={f.buy_price} onChange={(v) => setOpen({ ...open, price: v })} /></Field>}
         <Field label="放在哪个仓库"><Pick value={warehouse} onChange={(v) => setOpen({ ...open, warehouse: v })} options={(homes.data?.rows ?? []).map((w: Row) => [w.id, w.name])} /></Field>
       </div>}
-      <div className="photo"><button type="button" aria-label="选择图片" onClick={() => picker.current?.click()}>{image ? <img src={`/api/files/${image}`} alt="商品图片" /> : <span className="blank"><ImagePlus size={22} /></span>}</button>
+      <div className="photo"><button type="button" aria-label="选择图片" onClick={() => picker.current?.click()}>{image ? <Photo id={image} /> : <span className="blank"><ImagePlus size={22} /></span>}</button>
         <span><button type="button" className="btn tiny" disabled={loading} onClick={() => picker.current?.click()}>{loading ? '上传中…' : image ? '换一张' : '上传图片'}</button>{image && <button type="button" className="btn tiny" style={{ marginLeft: 6 }} onClick={() => setImage(null)}>删除</button>}</span>
         <input ref={picker} hidden type="file" accept="image/*" onChange={(e) => e.target.files?.[0] && (upload(e.target.files[0]), (e.target.value = ''))} /></div>
       <Field label="备注"><Text value={f.note} maxLength={500} onChange={set('note')} /></Field>

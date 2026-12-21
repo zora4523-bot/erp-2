@@ -1,38 +1,85 @@
-import { useState } from 'react'
-import { client, post, useGet } from '../api'
+import { FingerprintPattern, ScanFace } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { ApiError, client, post, useGet } from '../api'
+import { left, offerFace } from '../face'
+import { face, faceName, noBars, platform, rememberPassword, server, serverEditable, setServer, type FaceKind } from '../native'
 import type { Me } from '../session'
 import { leave } from '../shell'
 import { Field, Text, useSubmit } from '../ui'
 
 const enter = async () => {
+  left.clear()
   client.clear()
   location.href = '/'
 }
 
+let tried = false      // 打开 App 时自动弹一次面容 ID，只弹这一次
+
 export function Login() {
-  const open = useGet('/open')
-  const [join, setJoin] = useState(false), [f, setF] = useState({ phone: '', password: '', name: '', company: '' }), [wrong, setWrong] = useState(''), [busy, setBusy] = useState(false)
+  useEffect(noBars, [])      // iOS App 的登录页不要原生导航栏和标签栏
+  const [join, setJoin] = useState(false), [f, setF] = useState({ phone: face.get()?.phone ?? '', password: '', name: '', company: '' }), [wrong, setWrong] = useState(''), [busy, setBusy] = useState(false)
+  const [kind, setKind] = useState<FaceKind | null>(null), device = kind && !join ? face.get() : null
+  const [address, setAddress] = useState(server()), [checked, setChecked] = useState(server())
+  // 测试包改了服务器地址，就去新地址问一下开不开放注册
+  const open = useGet(serverEditable && !checked ? null : '/open', serverEditable ? { at: checked } : undefined)
+  const check = () => (setServer(address), setChecked(server()))
   const set = (k: keyof typeof f) => (v: string) => (setF({ ...f, [k]: v }), setWrong(''))
   const go = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (serverEditable) setServer(address)
     setBusy(true)
     try {
       await post(join ? '/signup' : '/login', join ? f : { phone: f.phone, password: f.password })
+    } catch (x) {
+      setWrong((x as Error).message)
+      setBusy(false)
+      return
+    }
+    await rememberPassword(f.phone, f.password)      // iPhone 弹出“存储密码”
+    await offerFace(f.phone).catch(() => {})         // 问要不要开面容 ID 登录
+    await enter()
+  }
+  // 刷脸登录：从钥匙串取出设备钥匙，换一个登录
+  const byFace = async (kind: FaceKind) => {
+    setWrong('')
+    const k = await face.unlock('登录进销存'), name = faceName(kind)
+    if (k === 'canceled') return
+    if (k === 'missing') {
+      await face.forget()
+      return setWrong(`${name} 登录已经失效（可能重新录过${kind === 'face' ? '面容' : '指纹'}），请用密码登录，登录后可以重新开启`)
+    }
+    if (k === 'failed') return setWrong(`这次没能用${name} 登录，请再试一次或用密码登录`)
+    setBusy(true)
+    try {
+      await post('/login/device', k)
       await enter()
     } catch (x) {
+      if (x instanceof ApiError && x.status === 401) await face.forget()      // 服务器上已经作废了：关掉过、改过密码
       setWrong((x as Error).message)
       setBusy(false)
     }
   }
+  useEffect(() => {
+    face.kind().then((k) => {
+      setKind(k)
+      // 打开 App 发现登录过期了，直接弹面容 ID；自己点了“退出登录”的不弹，等他自己点按钮
+      if (k && face.get() && !tried && !left.get()) {
+        tried = true
+        void byFace(k)
+      }
+    })
+  }, []) // eslint-disable-line
   return (
     <div className="login">
       <form onSubmit={go}>
         <div className="logo"><img src="/icon.svg" alt="" /><div><h1>进销存</h1><span className="mute">{join ? '注册后可以免费试用' : '进货、销售、库存、收付款'}</span></div></div>
         {join && <><Field label="企业名称"><Text value={f.company} onChange={set('company')} placeholder="例如：王记批发部" autoFocus required /></Field><Field label="你的名字"><Text value={f.name} onChange={set('name')} autoComplete="name" required /></Field></>}
-        <Field label="手机号"><Text value={f.phone} onChange={(v) => set('phone')(v.replace(/\D/g, '').slice(0, 11))} inputMode="numeric" autoComplete="username" autoFocus={!join} required /></Field>
+        {serverEditable && <Field label="服务器地址" hint="测试用，例如 http://192.168.1.5:8000"><Text value={address} onChange={(v) => (setAddress(v), setWrong(''))} onBlur={check} inputMode="url" autoCapitalize="none" autoCorrect="off" required /></Field>}
+        <Field label="手机号"><Text value={f.phone} onChange={(v) => set('phone')(v.replace(/\D/g, '').slice(0, 11))} inputMode="numeric" autoComplete="username" autoFocus={!join && platform !== 'ios' && platform !== 'android'} required /></Field>
         <Field label="密码" hint={join ? '至少 8 位' : undefined}><Text type="password" value={f.password} onChange={set('password')} autoComplete={join ? 'new-password' : 'current-password'} required /></Field>
         {wrong && <p className="wrong" role="alert">{wrong}</p>}
         <button className="btn main big" disabled={busy}>{busy ? '请稍等…' : join ? '注册并进入' : '登录'}</button>
+        {kind && device && <button type="button" className="btn big" disabled={busy} onClick={() => byFace(kind)}>{kind === 'face' ? <ScanFace size={20} /> : <FingerprintPattern size={20} />}用{faceName(kind)} 登录</button>}
         {open.data?.signup && <p className="swap">{join ? '已经有账号？' : '还没有账号？'}<button type="button" className="link" onClick={() => (setJoin(!join), setWrong(''))}>{join ? '去登录' : '注册试用'}</button></p>}
       </form>
     </div>
@@ -41,6 +88,7 @@ export function Login() {
 
 /** 一个手机号在几家企业上班时，先选一家；有新的企业添加了他，在这里填加入码 */
 export function Choose({ me }: { me: Me }) {
+  useEffect(noBars, [])
   return (
     <div className="login"><div className="box">
       <h1>{me.companies.length ? '进入哪家企业' : '加入企业'}</h1>
@@ -66,6 +114,7 @@ function Invite({ c, temp }: { c: { id: number; name: string }; temp: boolean })
 }
 
 export function Blocked({ me }: { me: Me }) {
+  useEffect(noBars, [])
   return (
     <div className="login"><div className="box">
       <h1>现在不能使用</h1>

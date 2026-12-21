@@ -1,9 +1,11 @@
 import { ArrowLeftRight, Boxes, ChartColumn, ChevronDown, ClipboardCheck, HandCoins, History, House, KeyRound, LayoutGrid, LogOut, Package, PackageMinus, PackagePlus, Plus, ReceiptText, Settings, ShoppingCart, Store, TrendingUp, Truck, Undo2, UserCog, Users, Wallet, type LucideIcon } from 'lucide-react'
-import { useState } from 'react'
-import { Link, NavLink, Outlet, useLocation } from 'react-router'
+import { useEffect, useLayoutEffect, useState } from 'react'
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { client, post } from './api'
+import { left, renewFace, turnOffFace, turnOnFace } from './face'
+import { BACK, bars, credential, face, faceName, nativeBars, setTabs, useBack, useTabClick, type FaceKind, type Tab } from './native'
 import { useMe } from './session'
-import { Badge, Field, FormSheet, Menu, Page, Sheet, Text, toast, useNarrow } from './ui'
+import { Badge, Field, FormSheet, Menu, Page, Sheet, Text, Toggle, toast, useNarrow } from './ui'
 
 type Item = { to: string; name: string; icon: LucideIcon; perm?: string[] }
 
@@ -60,7 +62,9 @@ export const CREATE: [string, string, LucideIcon, string][] = [
 ]
 
 export async function leave() {
+  left.mark()      // 登录页就不自动弹面容 ID 了
   await post('/logout').catch(() => {})
+  credential.set(null)
   client.clear()
   location.href = '/'
 }
@@ -75,7 +79,14 @@ export function Shell() {
   const small = useNarrow(), { pathname } = useLocation(), { company, companies, invites, account, today } = useMe(), nav = useNav()
   const [pass, setPass] = useState(false)
   const left = Math.round((+new Date(company.expires) - +new Date(today)) / 86400000)
-  const writing = /\/new$|\/edit$/.test(pathname)
+  const writing = /\/new$|\/edit$/.test(pathname), go = useNavigate()
+  // 每换一页先给原生栏一套完整的默认值：有导航栏，除了首页都有返回，标题等页面加载出来再填。页面没加载出来、出了错，也退得回去
+  useLayoutEffect(() => bars({ nav: true, title: '', back: pathname !== '/' }), [pathname])
+  useBack(BACK.route, () => {
+    if (history.length > 1) go(-1)
+    else go('/')
+    return true
+  })
   return (
     <div className="shell">
       {!small && (
@@ -98,7 +109,7 @@ export function Shell() {
         {left <= 15 && <div className={`note-bar ${left <= 3 ? 'bad' : ''}`}>使用期到 {company.expires}，还剩 {left} 天，请联系客服续费。</div>}
         <Outlet key={pathname.startsWith('/docs/') || pathname.startsWith('/parties/') ? pathname : undefined} />
       </div>
-      {small && !writing && <Tabs />}
+      {small && !writing && (nativeBars ? <NativeTabs /> : <Tabs />)}
       {pass && <Password onClose={() => setPass(false)} />}
     </div>
   )
@@ -128,6 +139,35 @@ function Tabs() {
   )
 }
 
+/** iOS App 的底部标签：和 Tabs 一样的五个，画在原生标签栏上。“开单”还是弹出页面里的面板 */
+function NativeTabs() {
+  const { can } = useMe()
+  const go = useNavigate(), { pathname } = useLocation()
+  const [open, setOpen] = useState(false)
+  const list = CREATE.filter(([, , , p]) => can(p))
+  const docs = can('sale.view') ? 'sale' : can('buy.view') ? 'purchase' : 'stock_in'
+  const goods = can('stock.view') ? '/stock' : '/products'
+  const items: (Tab & { to: string })[] = [
+    { id: 'home', title: '首页', icon: 'house', to: '/' },
+    { id: 'docs', title: '单据', icon: 'doc.text', to: `/docs/${docs}` },
+    list.length ? { id: 'create', title: '开单', icon: 'plus.circle.fill', to: '' } : { id: 'products', title: '商品', icon: 'shippingbox', to: '/products' },
+    { id: 'stock', title: '库存', icon: 'cube.box', to: goods },
+    { id: 'more', title: '更多', icon: 'square.grid.2x2', to: '/more' },
+  ]
+  const key = items.map((x) => x.id + x.to).join()
+  // 选中哪个标签照着实际的标签配置算：单据详情也算“单据”，几个标签指向同一页时选第一个，找不到就都不选
+  const tab = pathname === '/' ? 'home' : pathname.startsWith('/doc') ? 'docs' : items.find((x) => x.to && x.to !== '/' && pathname.startsWith(x.to))?.id ?? null
+  useEffect(() => setTabs(items.map(({ id, title, icon }) => ({ id, title, icon }))), [key])      // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => bars({ tabs: true, tab }), [tab])
+  useEffect(() => () => bars({ tabs: false }), [])
+  useTabClick((id) => {
+    const x = items.find((i) => i.id === id)
+    if (x?.id === 'create') (setOpen(true), bars({ tab }))      // “开单”只是弹面板，选中的标签还停在原处
+    else if (x) go(x.to)
+  })
+  return open ? <Sheet title="开什么单" onClose={() => setOpen(false)}><div className="more-grid">{list.map(([t, name, Icon]) => <Link key={t} to={`/docs/${t}/new`} onClick={() => setOpen(false)}><Icon size={24} />{name}</Link>)}</div></Sheet> : null
+}
+
 /** 手机上的“更多” */
 export function More() {
   const nav = useNav(), { company, companies, invites, account } = useMe()
@@ -142,17 +182,41 @@ export function More() {
         {invites.map((c) => <a key={c.id} href="/choose"><Store size={24} />加入 {c.name}</a>)}
         <button onClick={leave}><LogOut size={24} />退出登录</button>
       </div></section>
+      <FaceSwitch phone={account.phone} />
       {pass && <Password onClose={() => setPass(false)} />}
     </Page>
   )
 }
 
+/** iOS App 的“更多”里开关面容 ID 登录。手机不支持或没录入面容就不显示 */
+function FaceSwitch({ phone }: { phone: string }) {
+  const [kind, setKind] = useState<FaceKind | null>(null), [on, setOn] = useState(() => face.get()?.phone === phone), [busy, setBusy] = useState(false)
+  useEffect(() => void face.kind().then(setKind), [])
+  if (!kind) return null
+  const name = faceName(kind)
+  const flip = async (v: boolean) => {
+    setBusy(true)
+    if (v) {
+      const ok = await turnOnFace(phone, kind)
+      setOn(ok)
+      if (ok) toast(`已开启${name} 登录`)
+    } else {
+      await turnOffFace()
+      setOn(false)
+      toast(`已关闭${name} 登录`)
+    }
+    setBusy(false)
+  }
+  return <section className="card pad face-switch"><Toggle label={`${name} 登录`} hint={on ? '登录时不用输密码，刷一下就进来' : '开启后，登录时不用输密码'} on={on} disabled={busy} onChange={flip} /></section>
+}
+
 function Password({ onClose }: { onClose: () => void }) {
-  const [old, setOld] = useState(''), [a, setA] = useState(''), [b, setB] = useState('')
+  const [old, setOld] = useState(''), [a, setA] = useState(''), [b, setB] = useState(''), { account } = useMe()
   return (
     <FormSheet title="修改密码" onClose={onClose} onSave={async () => {
       if (a !== b) throw new Error('两次填的新密码不一样')
       await post('/password', { old, new: a })
+      await renewFace(account.phone)      // 这台手机开着面容 ID 登录的，换一把新钥匙接着用
       toast('密码已修改，其他设备需要重新登录')
     }}>
       <Field label="原密码" wide><Text type="password" autoComplete="current-password" value={old} onChange={setOld} autoFocus /></Field>

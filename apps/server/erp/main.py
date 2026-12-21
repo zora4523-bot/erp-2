@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 import asyncpg
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.exceptions import HTTPException
 
@@ -45,6 +46,30 @@ async def secure(request: Request, call_next):
     if config.HTTPS:
         r.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
     return r
+
+
+def older(have: str, need: str) -> bool:
+    """版本号按段比大小：1.10.0 比 1.9.3 新。看不懂的版本号当作最旧。"""
+    def parts(v):
+        return [int(x) for x in v.split(".")]
+    try:
+        return parts(have) < parts(need)
+    except ValueError:
+        return True
+
+
+@app.middleware("http")
+async def versions(request: Request, call_next):
+    """App 带着自己的版本号来。太旧的先请用户升级，免得用旧页面提交新接口不认识的内容。网页总是最新的，不带版本号。"""
+    have = request.headers.get("x-erp-version")
+    if have is not None and config.MIN_APP_VERSION and request.url.path.startswith("/api/") and older(have, config.MIN_APP_VERSION):
+        return JSONResponse({"error": "这个 App 版本太旧了，请升级到最新版再用", "code": "upgrade", "need": config.MIN_APP_VERSION}, 426)
+    return await call_next(request)
+
+
+# 最后加的最先执行：App 的预检请求在这里就答复，答复里带着跨域许可，App 才读得到错误提示。不许带 Cookie，App 只用凭证
+app.add_middleware(CORSMiddleware, allow_origins=config.APP_ORIGINS, allow_credentials=False, allow_methods=["GET", "POST", "PUT", "DELETE"],
+                   allow_headers=["Authorization", "Content-Type", "X-ERP", "X-ERP-App", "X-ERP-Version"], expose_headers=["Content-Disposition", "Retry-After"], max_age=600)
 
 
 @app.exception_handler(Stop)
@@ -109,6 +134,14 @@ async def health():
     for pool in db.pools.values():
         await pool.fetchval("SELECT 1")
     return {"ok": True}
+
+
+@app.get("/.well-known/apple-app-site-association", include_in_schema=False)
+async def apple_links():
+    """iPhone 记住密码要用：说明哪些 App 可以给这个域名存密码。没配置 ERP_APPLE_APP_IDS 就当没有"""
+    if not config.APPLE_APP_IDS:
+        raise HTTPException(404)
+    return JSONResponse({"webcredentials": {"apps": config.APPLE_APP_IDS}})
 
 
 @app.get("/{path:path}", include_in_schema=False)

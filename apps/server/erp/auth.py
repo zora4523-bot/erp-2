@@ -144,6 +144,54 @@ async def login(body: LoginIn, request: Request):
     return await open_session(a["id"], mine[0]["id"] if len(mine) == 1 and not invites else None, request)
 
 
+class DeviceIn(BaseModel):
+    name: str = Field(default="", max_length=40)
+
+
+class DeviceLoginIn(BaseModel):
+    id: int
+    secret: str = Field(min_length=20, max_length=100)
+
+
+@router.post("/devices")
+async def add_device(body: DeviceIn, who: Annotated[Who, Depends(current)]):
+    """打开面容 ID 登录：给这台设备发一把钥匙。钥匙只在这里给一次，服务器只留摘要。一个人最多留 5 台，多了把最早的作废"""
+    secret = secrets.token_urlsafe(32)
+    async with platform().acquire() as c, c.transaction():
+        ref = await c.fetchval("INSERT INTO device(account, name, secret) VALUES ($1, $2, $3) RETURNING id", who.account, body.name.strip(), hashlib.sha256(secret.encode()).digest())
+        await c.execute("""UPDATE device SET revoked_at = now() WHERE account = $1 AND revoked_at IS NULL
+            AND id NOT IN (SELECT id FROM device WHERE account = $1 AND revoked_at IS NULL ORDER BY id DESC LIMIT 5)""", who.account)
+    return Reply({"id": ref, "secret": secret})
+
+
+@router.delete("/devices/{ref}")
+async def drop_device(ref: int, who: Annotated[Who, Depends(current)]):
+    """关掉这台设备的面容 ID 登录。只能关自己的"""
+    if await platform().fetchval("UPDATE device SET revoked_at = now() WHERE id = $1 AND account = $2 AND revoked_at IS NULL RETURNING id", ref, who.account) is None:
+        raise Stop(404, "这台设备没有开面容 ID 登录")
+    return Reply({"ok": True})
+
+
+@router.post("/login/device")
+async def login_device(body: DeviceLoginIn, request: Request):
+    """面容 ID 登录：App 刷脸后从钥匙串取出设备钥匙，来换一个新的登录。钥匙不对也算输错，和密码一样连错会锁"""
+    plat = platform()
+    who = [f"d:{body.id}", f"i:{request.client.host if request.client else ''}"]
+    await guard(who, "面容 ID 登录")
+    d = await plat.fetchrow("SELECT account, secret FROM device WHERE id = $1 AND revoked_at IS NULL", body.id)
+    if d is None or not hmac.compare_digest(d["secret"], hashlib.sha256(body.secret.encode()).digest()):
+        await missed(who)
+        raise Stop(401, "面容 ID 登录已经失效，请用密码登录")
+    await plat.execute("UPDATE device SET used_at = now() WHERE id = $1", body.id)
+    await plat.execute("DELETE FROM login_guard WHERE who = $1 OR until < now()", who[0])
+    await plat.execute("DELETE FROM session WHERE account = $1 AND expires_at < now()", d["account"])
+    mine, invites = await companies_of(d["account"])
+    for c in mine:
+        if c["state"] == "opening":
+            await open_books(c["id"])
+    return await open_session(d["account"], mine[0]["id"] if len(mine) == 1 and not invites else None, request)
+
+
 @router.post("/logout")
 async def logout(who: Annotated[Who, Depends(current)]):
     await platform().execute("DELETE FROM session WHERE token = $1", who.token)
@@ -219,6 +267,7 @@ async def set_password(c, account: int, hashed: str, *, temp: bool, keep: bytes 
     """改密码，其他地方全部退出。temp 表示是别人替他设的。"""
     await c.execute("UPDATE account SET password = $2, temp = $3 WHERE id = $1", account, hashed, temp)
     await c.execute("DELETE FROM session WHERE account = $1 AND token <> $2", account, keep)
+    await c.execute("UPDATE device SET revoked_at = now() WHERE account = $1 AND revoked_at IS NULL", account)      # 面容 ID 登录也一起作废，要用再重新开
 
 
 class PasswordIn(BaseModel):

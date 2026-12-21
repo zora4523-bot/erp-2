@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { download, post, put, useGet, type Row } from '../api'
 import { big, day, money, plain } from '../format'
+import { inApp } from '../native'
 import { useMe } from '../session'
 import { Badge, Empty, Field, FormSheet, List, Loading, Menu, Num, Page, Pick, Range, Search, Text, toast, useFilters, useNarrow, useSubmit } from '../ui'
 import { CashForm } from './cash'
@@ -92,7 +93,7 @@ export function Party() {
         {open.length < p.open.length && <button className="show-all" onClick={() => setAll(true)}>显示全部 {p.open.length} 张</button>}</div>}
       {debts && <div className="card">
         <h2>对账单</h2>
-        <div className="filters"><Range since={f.since} until={f.until} today={today} onChange={(since, until) => set({ since, until })} /><span className="push" />{!st.error && <><button className="btn" onClick={() => save()}><Download size={16} />Excel</button><a className="btn" target="_blank" rel="noreferrer" href={`/print/statement/${id}?since=${f.since || '2000-01-01'}&until=${f.until || today}`}><Printer size={16} />打印</a></>}</div>
+        <div className="filters"><Range since={f.since} until={f.until} today={today} onChange={(since, until) => set({ since, until })} /><span className="push" />{!st.error && <><button className="btn" onClick={() => save()}><Download size={16} />Excel</button><Link className="btn" target={inApp ? undefined : '_blank'} rel="noreferrer" to={`/print/statement/${id}?since=${f.since || '2000-01-01'}&until=${f.until || today}`}><Printer size={16} />打印</Link></>}</div>
         {st.error ? <Empty text={st.error.message} /> : !s ? <Loading /> : <><div className="sums"><span>期初 <b>{money(s.start)}</b></span>{Object.entries(s.sums as Record<string, string>).map(([k, v]) => <span key={k}>{k} <b>{money(v)}</b></span>)}<span>期末 <b>{money(s.end)}</b></span></div>
           {!s.rows.length ? <Empty text="这段时间没有往来" /> : small ? <div className="cards">{s.rows.map((r: Row, i: number) => {
             const row = <><div className="line"><b>{r.name}</b>{way(r)}</div><div className="line soft"><small className="ell">{day(r.date)} {r.brief || r.note}</small><small>余 {money(r.after)}</small></div></>

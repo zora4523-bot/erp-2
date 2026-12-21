@@ -1,0 +1,8 @@
+{
+  "appId": "com.erp2.app",
+  "appName": "进销存",
+  "webDir": "../web/dist",
+  "ios": {
+    "contentInset": "never"
+  }
+}

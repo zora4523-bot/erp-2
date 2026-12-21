@@ -15,6 +15,17 @@ type: docs
 
 用 Cookie 时，改数据的请求必须带请求头 `x-erp: 1`，否则回复 403。这样别的网站没法借用户的登录偷偷下单。
 
+## 手机和电脑 App
+
+App 里的页面不在服务器的地址上：iOS 是 `capacitor://localhost`，安卓是 `https://localhost`。服务器只按 `ERP_APP_ORIGINS` 放行这些地址的跨域请求，而且不接受带 Cookie 的跨域请求，所以 App 一律用凭证登录，自己也不带 Cookie。
+
+- 登录时带 `X-ERP-App: 1`，把回复里的 `token` 收好，之后每个请求带 `Authorization: Bearer <token>`。退出登录时丢掉它。
+- 每个请求带 `X-ERP-Version: <App 版本>`。低于 `ERP_MIN_APP_VERSION` 时回复 426 和 `code: upgrade`，`need` 是至少要升到的版本，App 要整页提示升级。
+- 导出的文件、商品图片也用同样的请求头去取，不能直接把接口地址交给图片标签或浏览器下载。
+- 面容 ID 登录：登录后 `POST /api/devices`，内容 `{"name": "iPhone"}`，回复 `{"id", "secret"}`。`secret` 只给这一次，App 存进钥匙串。下次刷脸取出来，`POST /api/login/device`，内容 `{"id", "secret"}`，回复和密码登录一样。钥匙作废或不对时回复 401，App 要删掉本机记录、改用密码登录；连错几次和密码一样回复 429。关掉用 `DELETE /api/devices/{id}`，只能关自己的。改密码、被重设密码时，这个账号的设备钥匙全部作废。
+
+这些都由 `apps/web/src/native.ts` 和 `api.ts` 处理好了，页面不用管自己在哪一端。
+
 ## 数字和日期
 
 - 金额、单价、数量都用字符串，例如 `"12.5"`。金额最多 2 位小数，单价 4 位，数量 6 位。不要用浮点数计算。
@@ -60,6 +71,7 @@ Content-Type: application/json
 | 404 | 不存在。别家企业的东西也一律回复不存在 | |
 | 409 | 和现有数据冲突：库存不够、低于最低售价、已经结账、同一编号内容不同、资料被别人改过、还没选企业 | `short`、`low`、`repeated`、`changed`、`choose` |
 | 422 | 填得不对，`field` 指出是哪一项 | |
+| 426 | App 版本太旧，`need` 是至少要升到的版本 | `upgrade` |
 | 429 | 密码输错太多次，10 分钟后再试 | |
 | 503 | 服务器正忙，请稍后重试 | `retry` |
 

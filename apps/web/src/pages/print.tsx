@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react'
-import { useParams, useSearchParams } from 'react-router'
+import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { post, useGet, type Row } from '../api'
 import { big, capital, money, price, qty } from '../format'
 import { KINDS, REASONS } from '../kinds'
+import { BACK, bars, print, useBack } from '../native'
 import { useMe } from '../session'
-import { Empty, Loading, Pick, Range } from '../ui'
+import { Empty, Loading, Pick, Range, toast } from '../ui'
 
 const SIZES: Record<string, { name: string; page: string; width: string; margin: string }> = {
   a4: { name: 'A4 纸', page: 'A4 portrait', width: '210mm', margin: '12mm' },
@@ -26,17 +27,44 @@ function usePaper() {
 const useWidth = () => useSyncExternalStore((f) => (window.addEventListener('resize', f), () => window.removeEventListener('resize', f)), () => document.documentElement.clientWidth)
 
 /** 纸按真实宽度排版；手机屏幕放不下时整张缩小，打印出来还是原来大小 */
+/** 关掉打印页：在 App 和同一个窗口里就回上一页，网页上单独开的窗口就关掉 */
+const close = () => (history.length > 1 && !window.opener ? history.back() : window.close())
+
+/**
+ * 打印页不在外壳里。没加载出来或出错时，iOS App 里先给一个带返回的导航栏，网页上给一个“关闭”；
+ * 加载出来以后由 Frame 换成打印页自己的“关闭”和“打印”。
+ */
+function usePrintRoute() {
+  const go = useNavigate()
+  useLayoutEffect(() => bars({ nav: true, title: '打印', back: true, tabs: false }), [])
+  useBack(BACK.route, () => {
+    if (history.length > 1) go(-1)
+    else go('/')
+    return true
+  })
+}
+
+const Failed = ({ text }: { text: string }) => <Empty text={text}><button className="btn" onClick={close}>关闭</button></Empty>
+
+/** 点“打印”：真的交给了打印才记一次 */
+async function printNow(onPrint?: () => void) {
+  if (await print()) onPrint?.()
+  else toast('App 里还不能打印，请先在电脑上打印这张单', 'bad')
+}
+
 function Frame({ title, paper, children, bar, onPrint }: { title: string; paper: string; children: React.ReactNode; bar: React.ReactNode; onPrint?: () => void }) {
+  useEffect(() => bars({ nav: false, tabs: false }), [])      // 打印页有自己的“关闭”和“打印”，不要原生的栏
   const zoom = Math.min(1, (useWidth() - 24) / ((parseInt(SIZES[paper.split(' ').at(-1)!].width) * 96) / 25.4))
   useEffect(() => void (document.title = title), [title])
-  return <div className="print-page"><div className="print-bar">{bar}<span className="push" /><button className="btn" onClick={() => (history.length > 1 && !window.opener ? history.back() : window.close())}>关闭</button><button className="btn main" onClick={() => (window.print(), onPrint?.())}>打印</button></div><div className={`paper ${paper}`} style={{ zoom }}>{children}</div></div>
+  return <div className="print-page"><div className="print-bar">{bar}<span className="push" /><button className="btn" onClick={close}>关闭</button><button className="btn main" onClick={() => printNow(onPrint)}>打印</button></div><div className={`paper ${paper}`} style={{ zoom }}>{children}</div></div>
 }
 
 export function PrintDoc() {
+  usePrintRoute()
   const { id } = useParams(), { company, settings, can } = useMe(), { data: d, error } = useGet<Row>(`/docs/${id}`)
   const [size, setSize, css] = usePaper()
   const [showPrice, setShowPrice] = useState(true), [showDebt, setShowDebt] = useState(false)
-  if (error) return <Empty text={error.message} />
+  if (error) return <Failed text={error.message} />
   if (!d) return <Loading full />
   const k = KINDS[d.type], slip = size.startsWith('r'), prices = showPrice && !!k.priced && !d.masked, title = settings.print_title || company.name
   const sum = (f: (x: Row) => string) => d.lines.reduce((a: ReturnType<typeof big>, x: Row) => a.plus(f(x)), big(0)).toString()
@@ -84,10 +112,11 @@ export function PrintDoc() {
 }
 
 export function PrintStatement() {
+  usePrintRoute()
   const { id } = useParams(), { today, company } = useMe(), [q, setQ] = useSearchParams()
   const since = q.get('since') ?? today.slice(0, 8) + '01', until = q.get('until') ?? today
   const { data: s, error } = useGet<Row>(`/parties/${id}/statement`, { since, until })
-  if (error) return <Empty text={error.message} />
+  if (error) return <Failed text={error.message} />
   if (!s) return <Loading full />
   const customer = s.party.kind === 'customer'
   return (

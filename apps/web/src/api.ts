@@ -1,4 +1,5 @@
 import { QueryClient, useQuery, type UseQueryResult } from '@tanstack/react-query'
+import { appVersion, credential, inApp, needUpgrade, save, server } from './native'
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public body: Record<string, any> = {}) {
@@ -18,8 +19,46 @@ export function query(params?: Params) {
   return out ? '?' + out : ''
 }
 
+/** 网页靠 Cookie 登录；App 带上自己保管的凭证和版本号，不带 Cookie */
+function headers(json: boolean): Record<string, string> {
+  const token = credential.get()
+  return {
+    'X-ERP': '1',
+    ...(inApp ? { 'X-ERP-App': '1', 'X-ERP-Version': appVersion } : {}),
+    ...(token ? { Authorization: 'Bearer ' + token } : {}),
+    ...(json ? { 'Content-Type': 'application/json' } : {}),
+  }
+}
+
+const credentials: RequestCredentials = inApp ? 'omit' : 'same-origin'
+
+/** 不用登录就能调的接口 */
+const OPEN = new Set(['/login', '/login/device', '/signup', '/open'])
+
+/** 当前登录的人，Session 用 useGet('/me') 查，键就是这个 */
+export const ME = ['/me', null] as const
+
 /**
- * 所有请求都走这里。服务器正忙或网络断了一下时，只有重复提交也不会出错的请求才自动重试：
+ * 发一个请求。接口、导出、图片都从这里走：服务器地址、请求头、凭证在这里加，
+ * “没登录”和“App 太旧”也在这里统一处理。网络不通时抛出 fetch 自己的错误，由调用的地方决定要不要重试。
+ */
+async function send(method: string, path: string, body?: BodyInit, json = false): Promise<Response> {
+  if (inApp && !server()) throw new ApiError(401, '请先填服务器地址')          // App 还没填地址，先去登录页
+  if (inApp && !credential.get() && !OPEN.has(path.split('?')[0])) throw new ApiError(401, '请先登录')      // 没凭证不用问服务器，服务器连不上时也能直接进登录页
+  const r = await fetch(server() + '/api' + path, { method, credentials, headers: headers(json), body })
+  if (r.status === 426) needUpgrade((await r.clone().json().catch(() => ({}))).need ?? '')
+  if (r.status === 401 && !path.startsWith('/login')) signedOut(path)
+  return r
+}
+
+/** 登录失效：丢掉凭证，回到登录页 */
+function signedOut(path: string) {
+  credential.set(null)
+  if (path !== '/me') client.setQueryData(ME, null)
+}
+
+/**
+ * 调接口，收发 JSON。服务器正忙或网络断了一下时，只有重复提交也不会出错的请求才自动重试：
  * 查询，以及带着编号的开单和收付款（服务器看到同一个编号只会记一次）。
  */
 export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
@@ -28,13 +67,9 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
   for (let turn = 0; ; turn++) {
     let r: Response
     try {
-      r = await fetch('/api' + path, {
-        method,
-        credentials: 'same-origin',
-        headers: { 'X-ERP': '1', ...(body !== undefined && !raw ? { 'Content-Type': 'application/json' } : {}) },
-        body: body === undefined ? undefined : raw ? (body as Blob) : JSON.stringify(body),
-      })
-    } catch {
+      r = await send(method, path, body === undefined ? undefined : raw ? (body as Blob) : JSON.stringify(body), body !== undefined && !raw)
+    } catch (e) {
+      if (e instanceof ApiError) throw e
       if (safe && turn < 3) {
         await wait(500 * 2 ** turn)
         continue
@@ -46,10 +81,25 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
       continue
     }
     const data = r.headers.get('content-type')?.includes('json') ? await r.json() : {}
-    if (r.ok) return data as T
-    if (r.status === 401 && !path.startsWith('/login') && path !== '/me') client.setQueryData(['/me'], null)
+    if (r.ok) {
+      if (typeof data.token === 'string') credential.set(data.token)          // App 登录或注册成功，收好凭证
+      return data as T
+    }
     throw new ApiError(r.status, data.error ?? '出错了，请稍后再试', data)
   }
+}
+
+/** 取文件，导出和图片用。网络不通也说成人话 */
+async function file(path: string, what: string): Promise<Response> {
+  let r: Response
+  try {
+    r = await send('GET', path)
+  } catch (e) {
+    if (e instanceof ApiError) throw e
+    throw new ApiError(0, '网络不通，请检查网络后再试')
+  }
+  if (!r.ok) throw new ApiError(r.status, (await r.json().catch(() => ({}))).error ?? what)
+  return r
 }
 
 export const post = <T = any>(path: string, body: unknown = {}) => api<T>('POST', path, body)
@@ -57,6 +107,11 @@ export const put = <T = any>(path: string, body: unknown) => api<T>('PUT', path,
 
 export const client = new QueryClient({
   defaultOptions: { queries: { staleTime: 5_000, retry: false, refetchOnWindowFocus: true, placeholderData: (old: unknown) => old } },
+})
+
+// App 里的图片取回来以后在内存里有个本地地址，缓存丢掉它时（过期、退出登录）把地址也释放掉
+client.getQueryCache().subscribe((e) => {
+  if (e.type === 'removed' && e.query.queryKey[0] === 'file' && typeof e.query.state.data === 'string') URL.revokeObjectURL(e.query.state.data)
 })
 
 /**
@@ -77,18 +132,27 @@ export function useGet<T = any>(path: string | null, params?: Params, opts: { ke
   return soft ? ({ ...q, error: null } as unknown as UseQueryResult<T, ApiError>) : q
 }
 
-/** 改完数据以后，页面上所有数字都重新取一遍。转单用的“原单还剩多少”只在打开那一刻看，不用再取 */
-export const refresh = () => client.invalidateQueries({ predicate: (q) => !String(q.queryKey[0]).endsWith('/turn') })
+/** 改完数据以后，页面上所有数字都重新取一遍。转单用的“原单还剩多少”只在打开那一刻看；图片内容不会变，都不用再取 */
+export const refresh = () => client.invalidateQueries({ predicate: (q) => !String(q.queryKey[0]).endsWith('/turn') && q.queryKey[0] !== 'file' })
 
-/** 下载文件：让浏览器自己处理，登录凭证在 Cookie 里。 */
+/** 下载文件：取回来交给 save，网页是浏览器下载，App 里是保存或分享 */
 export async function download(path: string, params?: Params) {
-  const r = await fetch('/api' + path + query(params), { credentials: 'same-origin' })
-  if (!r.ok) throw new ApiError(r.status, (await r.json().catch(() => ({}))).error ?? '导出失败')
+  const r = await file(path + query(params), '导出失败')
   const name = decodeURIComponent(r.headers.get('content-disposition')?.split("UTF-8''")[1] ?? '导出.xlsx')
-  const url = URL.createObjectURL(await r.blob())
-  const a = Object.assign(document.createElement('a'), { href: url, download: name })
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(url), 60_000)
+  await save(await r.blob(), name)
+}
+
+/** 图片地址。网页直接用接口地址，靠 Cookie；App 里图片标签带不了凭证，先带着凭证取回来，再给它一个本地地址 */
+export function useFile(id: number | null): string | undefined {
+  const q = useQuery({
+    queryKey: ['file', id],
+    enabled: inApp && id !== null,
+    staleTime: Infinity,
+    gcTime: 30 * 60_000,
+    queryFn: async () => URL.createObjectURL(await (await file(`/files/${id}`, '图片取不到')).blob()),
+  })
+  if (id === null) return undefined
+  return inApp ? q.data : `/api/files/${id}`
 }
 
 export const newKey = () => crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')

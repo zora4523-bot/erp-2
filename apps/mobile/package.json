@@ -1,0 +1,18 @@
+{
+  "name": "erp-mobile",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "iOS 和安卓 App：把 apps/web 打包好的页面装进 Capacitor，界面和功能都在 apps/web 里",
+  "scripts": {
+    "sync": "cd ../web && npm run build && cd ../mobile && cap sync",
+    "ios": "cap open ios"
+  },
+  "dependencies": {
+    "@capacitor/core": "9.2.0",
+    "@capacitor/ios": "9.2.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.2.0"
+  }
+}
