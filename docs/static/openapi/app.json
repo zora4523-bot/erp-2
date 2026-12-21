@@ -6792,6 +6792,16 @@
      },
      {
       "in": "query",
+      "name": "product_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Product Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
       "name": "q",
       "required": false,
       "schema": {
@@ -11684,6 +11694,16 @@
       "schema": {
        "default": "",
        "title": "Product Q",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "product_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Product Note",
        "type": "string"
       }
      },

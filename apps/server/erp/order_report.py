@@ -91,7 +91,7 @@ def _build_export(
         ]
 
     if group == "product":
-        head = ["商品编号", "商品名称", "规格", "类别", "品牌", "条码", "基本单位", "单数", f"{party_label}数", *metric_head]
+        head = ["商品编号", "商品名称", "规格", "类别", "品牌", "条码", "基本单位", "单数", f"{party_label}数", *metric_head, "商品备注"]
         body = [
             [
                 str(x["code"] or ""),
@@ -104,11 +104,12 @@ def _build_export(
                 x["docs"],
                 x["parties"],
                 *metrics(x),
+                str(x["product_note"] or ""),
             ]
             for x in rows
         ]
         if rows:
-            body.append(["合计", f"共 {summary['count']} 种商品", "", "", "", "", "", summary["docs"], "", *metrics(summary)])
+            body.append(["合计", f"共 {summary['count']} 种商品", "", "", "", "", "", summary["docs"], "", *metrics(summary), ""])
         return title, head, body
 
     if group == "party":
@@ -123,6 +124,7 @@ def _build_export(
         *(["销售业务员"] if sale else []),
         "商品编号", "商品名称", "规格", "类别", "品牌", "条码", "基本单位",
         *metric_head,
+        "商品备注",
     ]
     body = [
         [
@@ -142,6 +144,7 @@ def _build_export(
             str(x["barcode"] or ""),
             str(x["unit"] or ""),
             *metrics(x),
+            str(x["product_note"] or ""),
         ]
         for x in rows
     ]
@@ -151,6 +154,7 @@ def _build_export(
             *([""] if sale else []),
             "", "", "", "", "", "", "",
             *metrics(summary),
+            "",
         ])
     return title, head, body
 
@@ -172,6 +176,7 @@ async def orders(
     maker_q: str = "",
     salesman_q: str = "",
     product_q: str = "",
+    product_note: str = "",
     q: str = "",
     open_only: bool = False,
     page: Page = 1,
@@ -211,6 +216,7 @@ async def orders(
     where += _words(a, maker_q, "coalesce(mk.name, '')")
     where += _words(a, salesman_q, "coalesce(sm.name, '')")
     where += _words(a, product_q, "p.code", "p.spec", "l.spec", "p.barcode", extra=unit_barcode)
+    where += _words(a, product_note, "p.note")
     where += _words(
         a, q,
         "p.name", "p.code", "p.spec", "p.barcode", "p.pinyin", "p.brand",
@@ -245,6 +251,8 @@ async def orders(
             l.n, l.product, p.code, p.barcode, p.brand,
             coalesce(cat.name, '') AS category_name,
             p.name AS product_name, p.spec AS product_spec,
+            coalesce(p.note, '') AS product_note,
+            f.id AS image,
             l.name AS line_name, l.spec AS line_spec, p.unit,
             l.base AS order_qty,
             l.done AS done_qty,
@@ -259,6 +267,7 @@ async def orders(
         FROM doc d
         JOIN doc_line l ON l.doc = d.id
         JOIN product p ON p.id = l.product
+        LEFT JOIN file f ON f.id = p.image
         LEFT JOIN category cat ON cat.id = p.category
         JOIN party t ON t.id = d.party
         JOIN warehouse h ON h.id = {LINE_WAREHOUSE}
@@ -300,6 +309,7 @@ async def orders(
             max(c.code) AS code, max(c.barcode) AS barcode,
             max(c.category_name) AS category_name, max(c.brand) AS brand,
             max(c.product_name) AS name, max(c.product_spec) AS spec, max(c.unit) AS unit,
+            max(c.product_note) AS product_note, max(c.image) AS image,
             count(DISTINCT c.doc) AS docs, count(DISTINCT c.party) AS parties,
             sum(c.order_qty) AS order_qty, sum(c.done_qty) AS done_qty, sum(c.open_qty) AS open_qty, sum(c.closed_qty) AS closed_qty,
             sum(c.order_amount) AS order_amount, sum(c.done_amount) AS done_amount, sum(c.open_amount) AS open_amount, sum(c.closed_amount) AS closed_amount
@@ -336,6 +346,7 @@ async def orders(
             c.maker, c.maker_name, c.salesman, c.salesman_name,
             c.product, c.code, c.barcode, c.category_name, c.brand,
             c.line_name AS name, c.line_spec AS spec, c.unit,
+            c.product_note, c.image,
             c.order_qty, c.done_qty, c.open_qty, c.closed_qty,
             c.order_amount, c.done_amount, c.open_amount, c.closed_amount
             {', coalesce(i.qty, 0) AS stock' if see_stock else ''}
@@ -377,6 +388,7 @@ async def export_orders(
     maker_q: str = "",
     salesman_q: str = "",
     product_q: str = "",
+    product_note: str = "",
     q: str = "",
     open_only: bool = False,
 ):
@@ -404,6 +416,7 @@ async def export_orders(
             maker_q=maker_q,
             salesman_q=salesman_q,
             product_q=product_q,
+            product_note=product_note,
             q=q,
             open_only=open_only,
             page=page,

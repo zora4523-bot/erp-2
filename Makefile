@@ -17,6 +17,7 @@ SUITES += inventory_tools
 SUITES += tier_bulk
 SUITES += line_import
 SUITES += bundles
+SUITES += order_product
 PORT ?= 1313
 HOST ?= 127.0.0.1
 APP_PORT ?= 8000
