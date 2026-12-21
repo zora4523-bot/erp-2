@@ -54,7 +54,7 @@ flowchart TB
 | 扫码 | @capacitor-mlkit/barcode-scanning | 9.0.0 | 用摄像头扫商品条码 |
 | 蓝牙小票打印 | @capacitor-community/bluetooth-le | 9.0.0 | 小票指令（ESC/POS）自己生成 |
 | A4、三联单打印 | @capgo/capacitor-printer | 9.0.2 | 走 iPhone 自带的 AirPrint |
-| 导出 Excel | @capacitor/filesystem、@capacitor/share | 9.0.0、9.0.2 | 存到手机，或分享到微信 |
+| 导出 Excel | UIDocumentPickerViewController | 系统自带 | 选择“存储到文件”，完成或取消后清理临时文件 |
 | 推送 | @capacitor/push-notifications | 9.0.2 | 走苹果推送 |
 | 面容 ID 登录 | LocalAuthentication、钥匙串 | iOS 自带 | 在 `FaceLogin.swift`。有触控 ID 的 iPhone 一样能用 |
 | 记住密码 | AuthenticationServices；iOS 26.2 以前用 `SecAddSharedWebCredential` | iOS 自带 | 存进 iPhone 的“密码”App，要绑定正式域名才生效 |
