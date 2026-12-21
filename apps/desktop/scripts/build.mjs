@@ -1,5 +1,6 @@
 import { rmSync, writeFileSync, mkdirSync, readFileSync, copyFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { build } from 'vite'
 import { createPackage } from '@electron/asar'
@@ -24,3 +25,4 @@ for (const dep of ['react', 'react-dom', 'scheduler', 'lucide-react']) {
 }
 copyFileSync('../../LICENSES/Apache-2.0.txt', 'dist/app/licenses/ERP2.txt')
 await createPackage(app, 'dist/app.asar')
+console.log('app.asar SHA-256',createHash('sha256').update(readFileSync('dist/app.asar')).digest('hex'))

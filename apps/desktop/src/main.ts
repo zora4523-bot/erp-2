@@ -93,8 +93,9 @@ async function preview(input: unknown, show = true) {
 async function submit(id: string, mode: PrintMode, testQueue?: string) {
   const v = current
   if (!v || !v.width || v.id !== id || busy || printing) throw new Error('请重新预览')
-  if (mode === 'direct' && (!check || check.mode !== 'direct' ||
-      testQueue !== 'ERP2-Lab-' + check.run || v.sample.paper !== 'a4')) throw new Error('未配对的测试队列')
+  if (mode === 'direct' && (!check || !['direct','directmany','directhidden','directstatement'].includes(check.mode) ||
+      testQueue !== 'ERP2-Lab-' + check.run ||
+      v.sample.paper !== (check.mode === 'directstatement' ? 'statement' : 'a4'))) throw new Error('未配对的测试队列')
   const abort = new AbortController()
   printing = abort
   try {
@@ -175,6 +176,7 @@ else {
     second++
     if (!root) return
     if (root.isMinimized()) root.restore()
+    if (!root.isVisible()) root.show()
     root.focus()
   })
   app.whenReady().then(launch).catch(err => {

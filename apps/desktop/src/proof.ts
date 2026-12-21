@@ -4,12 +4,12 @@ import { strict as assert } from 'node:assert'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { execFileSync, spawn } from 'node:child_process'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
-import { type Sample, type PrintMode, type PrintResult, sampleRows } from './domain'
+import { type Sample, type PrintMode, type PrintResult, sampleRows, installScanProbe } from './domain'
 
 export function checkOptions(args: string[]) {
-  const match = args.map(a => /^--sample=(cold|check|missing|memory|system|confirm|pdfcancel|direct|idle)-([0-9a-f]{32})$/.exec(a)).find(Boolean)
+  const match = args.map(a => /^--sample=(cold|check|missing|memory|windows|system|confirm|pdfcancel|direct|directmany|directhidden|directstatement|idle)-([0-9a-f]{32})$/.exec(a)).find(Boolean)
   return match ? { mode:match[1], run:match[2] } : undefined
 }
 type Options = NonNullable<ReturnType<typeof checkOptions>>
@@ -25,16 +25,31 @@ function windowsPS(expression:string) {
     "$ErrorActionPreference='Stop';" + expression], { windowsHide:true, encoding:'utf8', timeout:25_000 }).trim()
 }
 
+function installedIdentity() {
+  // 在操作计时结束后独立读实际安装目录和当前 Appx 注册，避免把查包耗时算入冷启动。
+  const reg = JSON.parse(windowsPS(`$x=@(Get-AppxPackage -Name ERP2.Windows.Stage1)
+    if($x.Count -ne 1){throw 'missing registration'}
+    $x[0] | Select-Object PackageFullName,Publisher,InstallLocation,Status | ConvertTo-Json -Compress`))
+  assert.equal(process.execPath.toLowerCase(),join(reg.InstallLocation,'ERP2Lab.exe').toLowerCase())
+  assert.equal(basename(dirname(process.execPath)).toLowerCase(),reg.PackageFullName.toLowerCase())
+  assert.equal(reg.Publisher, 'CN=ERP2 Windows Stage1 Lab')
+  assert.ok(reg.PackageFullName.startsWith('ERP2.Windows.Stage1_' + app.getVersion() + '.0_x64__'))
+  return {packageFullName:reg.PackageFullName,publisher:reg.Publisher,
+    executable:basename(process.execPath),matchesInstallLocation:true}
+}
+
 function memory() {
   const ids = app.getAppMetrics().map(p => p.pid)
-  const rows: {Id:number;Private:number;Handles:number}[] = JSON.parse(windowsPS(
+  const rows: {Id:number;Private:number;Commit:number;Handles:number}[] = JSON.parse(windowsPS(
     `$p=@(${ids.join(',')}); $rows=@(Get-CimInstance Win32_PerfRawData_PerfProc_Process |
     Where-Object { $p -contains $_.IDProcess } |
-    Select-Object @{n='Id';e={$_.IDProcess}},@{n='Private';e={[long]$_.WorkingSetPrivate}},@{n='Handles';e={$_.HandleCount}});
+    Select-Object @{n='Id';e={$_.IDProcess}},@{n='Private';e={[long]$_.WorkingSetPrivate}},@{n='Commit';e={[long]$_.PrivateBytes}},@{n='Handles';e={$_.HandleCount}});
     ConvertTo-Json -Compress -InputObject $rows`))
   assert.ok(rows.some(r => r.Id === process.pid && r.Private > 0))
+  assert.ok(rows.every(r => Number.isSafeInteger(r.Commit) && r.Commit > 0))
   return {ids,rows,missed:ids.filter(id => !rows.some(r => r.Id === id)),time:new Date().toISOString(),
     handles:rows.reduce((n,r) => n + r.Handles,0),
+    commitMiB:rows.reduce((n,r) => n + r.Commit,0) / 1048576,
     privateMiB:rows.reduce((n,r) => n + r.Private,0) / 1048576}
 }
 
@@ -53,6 +68,11 @@ export async function runChecks(options: Options, h: Host) {
   const evaluate = (js:string) => wc.executeJavaScript(js)
   const frames = () => evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))')
   const a4:Sample = {paper:'a4',rows:sampleRows(),prices:true}
+  const driverSheets: Record<string,Sample> = {
+    direct:a4, directhidden:{...a4,prices:false}, directstatement:{...a4,paper:'statement'},
+    directmany:{...a4,rows:Array.from({length:100},(_,i) => ({id:i+1,qty:1}))}
+  }
+  const direct=Object.hasOwn(driverSheets,mode)
   try {
     if (mode === 'missing') {
       await frames()
@@ -63,6 +83,7 @@ export async function runChecks(options: Options, h: Host) {
       assert.equal(await evaluate('localStorage.length + sessionStorage.length'),0)
       data.missingBridge = msg
       save('missing.png',(await wc.capturePage()).toPNG())
+      data.identity=installedIdentity()
       data.ok=true
       return
     }
@@ -94,12 +115,31 @@ export async function runChecks(options: Options, h: Host) {
       win.focus()
       await evaluate("document.querySelector('#clear').click();document.querySelector('#confirm').click();document.querySelector('#barcode').focus()")
       await frames()
+      const type = (code: string) => {
+        for (const ch of code) {
+          // 全角文本的物理按键仍按 ASCII 键位回放。
+          const keyCode=ch.normalize('NFKC')
+          wc.sendInputEvent({type:'keyDown',keyCode})
+          wc.sendInputEvent({type:'char',keyCode:ch})
+          wc.sendInputEvent({type:'keyUp',keyCode})
+        }
+      }
+      const key = (keyCode:string) => {
+        wc.sendInputEvent({type:'keyDown',keyCode})
+        wc.sendInputEvent({type:'keyUp',keyCode})
+      }
+      await evaluate(`(() => {
+        const field=document.querySelector('#barcode')
+        const events=window.testKeys={down:0,up:0,input:0}
+        for (const [event,kind] of [['keydown','down'],['keyup','up'],['input','input']]) {
+          field.addEventListener(event,e=>{if(event==='input'||e.key.length===1) events[kind]++})
+        }
+      })()`)
       // 验证两次快速扫描同一数字条码均会累加，不以时间去重。
       const t0=performance.now()
       for (let n=0;n<2;n++) {
-        for(const keyCode of '000001') wc.sendInputEvent({type:'char',keyCode})
-        wc.sendInputEvent({type:'keyDown',keyCode:'Enter'})
-        wc.sendInputEvent({type:'keyUp',keyCode:'Enter'})
+        type('000001')
+        key('Enter')
       }
       await frames()
       data.twoScansMs=performance.now()-t0
@@ -107,42 +147,47 @@ export async function runChecks(options: Options, h: Host) {
       assert.equal(await evaluate("document.querySelector('#count').textContent"),'2')
       await evaluate("document.querySelector('#clear').click();document.querySelector('#confirm').click();document.querySelector('#barcode').focus()")
       await frames()
+      data.keyEvents=await evaluate('window.testKeys')
+      assert.deepEqual(data.keyEvents,{down:12,up:12,input:12})
+      await evaluate('(' + installScanProbe.toString() + ')()')
       const samples: number[] = []
       for (let i=0;i<105;i++) {
         const code = i % 2 === 0 ? '000001' : 'A104'
-        for (const keyCode of code) wc.sendInputEvent({type:'char',keyCode})
+        type(code)
         const before = performance.now()
-        wc.sendInputEvent({type:'keyDown',keyCode:'Enter'})
-        wc.sendInputEvent({type:'keyUp',keyCode:'Enter'})
+        key('Enter')
         await frames()
         const count = await evaluate("Number(document.querySelector('#count').textContent)")
         if (i>=5) samples.push(performance.now() - before)
         assert.equal(count,i+1,'native key sequence')
       }
       data.scanMs=samples
+      await frames()
+      const readings: {ms:number;qty:number}[]=await evaluate('window.finishScanMeasurement()')
+      assert.equal(readings.length,105)
+      assert.ok(readings.every((r,i)=>r.qty===i+1 && r.ms>0))
+      data.rendererMs=readings.slice(5).map(r=>r.ms)
       data.qty=await evaluate("[...document.querySelectorAll('tbody b')].map(e=>Number(e.innerText))")
       assert.deepEqual(data.qty,[53,52])
       await evaluate("document.querySelector('#barcode').dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));document.querySelector('#barcode').value='000001';document.querySelector('#barcode').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,isComposing:true}));document.querySelector('#barcode').dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}))")
       await frames()
       assert.equal(await evaluate("document.querySelector('#count').textContent"),'105')
       data.imeEventSuppressed=true
-      await evaluate("document.querySelector('#barcode').dispatchEvent(new KeyboardEvent('keydown',{key:'D',bubbles:true}))")
-      await evaluate("document.querySelector('#barcode').value='DUP';document.querySelector('#barcode').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))")
+      type('DUP')
+      key('Enter')
       await frames()
       assert.equal(await evaluate("document.querySelectorAll('.choices button').length"),3)
       assert.equal(await evaluate("document.querySelector('#count').textContent"),'105')
-      for (const keyCode of '000001') wc.sendInputEvent({type:'char',keyCode})
-      wc.sendInputEvent({type:'keyDown',keyCode:'Enter'})
-      wc.sendInputEvent({type:'keyUp',keyCode:'Enter'})
+      type('000001')
+      key('Enter')
       await frames()
       assert.equal(await evaluate("document.querySelector('#count').textContent"),'105')
       assert.equal(await evaluate("document.querySelectorAll('.choices button').length"),3)
       data.scanWhileChoosingSuppressed=true
       await evaluate("document.querySelector('.choices button:last-child').click()")
       await frames()
-      for (const keyCode of '０００００１') wc.sendInputEvent({type:'char',keyCode})
-      wc.sendInputEvent({type:'keyDown',keyCode:'Enter'})
-      wc.sendInputEvent({type:'keyUp',keyCode:'Enter'})
+      type('０００００１')
+      key('Enter')
       await frames()
       assert.equal(await evaluate("document.querySelector('#count').textContent"),'106')
       data.fullWidthDigits=true
@@ -150,14 +195,51 @@ export async function runChecks(options: Options, h: Host) {
       await frames()
       assert.equal(await evaluate("document.querySelector('#count').textContent"),'106')
       data.repeatedKeySuppressed=true
+
+      // 模拟结束组字后立刻粘贴，避免读取或改写测试机的系统剪贴板。
+      await evaluate(`(() => {
+        const e=document.querySelector('#barcode')
+        e.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}))
+        e.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,isComposing:true}))
+        e.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:''}))
+        e.dispatchEvent(new ClipboardEvent('paste',{bubbles:true}))
+        e.value='000001'
+        e.dispatchEvent(new InputEvent('input',{inputType:'insertFromPaste',data:e.value,bubbles:true}))
+      })()`)
+      key('Enter')
+      await frames()
+      assert.equal(await evaluate("document.querySelector('#count').textContent"),'107')
+      data.pasteAfterComposition=true
+      const choices=[]
+      for (const action of ['escape','cancel','select']) {
+        type('DUP')
+        key('Enter')
+        await frames()
+        assert.equal(await evaluate("document.querySelectorAll('.choices button').length"),3)
+        type('000')
+        await frames()
+        assert.equal(await evaluate("document.querySelector('#barcode').value"),'000')
+        if(action==='escape') key('Escape')
+        else await evaluate("document.querySelector('.choices button:"+(action==='cancel'?'last':'first')+"-child').click()")
+        await frames()
+        const state=await evaluate("({left:document.querySelector('#barcode').value,open:!!document.querySelector('.choices'),qty:Number(document.querySelector('#count').textContent)})")
+        assert.deepEqual(state,{left:'',open:false,qty:action==='select'?108:107})
+        choices.push({action,...state})
+      }
+      type('A104')
+      key('Enter')
+      await frames()
+      assert.equal(await evaluate("document.querySelector('#count').textContent"),'109')
+      data.choiceCleanup=choices
+      data.rescanAfterChoice=true
       await frames()
       await evaluate("document.querySelector('#load').click()")
       await frames()
       data.printers=(await wc.getPrintersAsync()).map(q => ({name:q.name}))
       const reports: unknown[]=[]
       const papers:Record<string,Sample> = {a4, triple:{...a4,paper:'triple'}, r80:{...a4,paper:'r80'},
-        r58:{...a4,paper:'r58'}, statement:{...a4,paper:'statement'},hidden:{...a4,prices:false},
-        many:{...a4,rows:Array.from({length:100},(_,i) => ({id:i+1,qty:1}))}}
+        r58:{...a4,paper:'r58'}, statement:driverSheets.directstatement,hidden:driverSheets.directhidden,
+        many:driverSheets.directmany}
       for (const [name,sample] of Object.entries(papers)) {
         const v = await preview(sample,false)
         const pw = v.win.webContents
@@ -214,6 +296,28 @@ export async function runChecks(options: Options, h: Host) {
       data.repetitions=100
       data.workload='clear-reload-synthetic-sale'
     }
+    if (mode === 'windows') {
+      // 单独检查跨进程预览的销毁。与主窗口清空重载的六个采样点分开记录。
+      const cycle=async () => {
+        const view=await preview(a4,false)
+        revoke()
+        assert.ok(view.win.isDestroyed())
+        assert.equal(BrowserWindow.getAllWindows().length,1)
+      }
+      for (let i=0;i<5;i++) await cycle()
+      await pause(60000)
+      const marks=[memory()]
+      for(let i=1;i<=100;i++) {
+        await cycle()
+        if (i%25===0) {
+          await pause(1500)
+          marks.push(memory())
+        }
+      }
+      await pause(60000)
+      marks.push(memory())
+      Object.assign(data, {marks,warmups:5,repetitions:100,workload:'open-revoke-a4-preview'})
+    }
     if (mode === 'idle') {
       const icon = await app.getFileIcon(process.execPath, {size:'small'})
       const tray = new Tray(icon)
@@ -237,10 +341,12 @@ export async function runChecks(options: Options, h: Host) {
         data.workload='hidden-window-no-network'
       } finally { tray.destroy() }
     }
-    if (mode === 'system' || mode === 'confirm' || mode === 'pdfcancel' || mode === 'direct') {
-      const v=await preview(a4,true)
+    if (mode === 'system' || mode === 'confirm' || mode === 'pdfcancel' || direct) {
+      const sample=direct?driverSheets[mode]:a4
+      const v=await preview(sample,true)
+      data.sheet={paper:sample.paper,prices:sample.prices,rows:sample.rows.length}
       const queue='ERP2-Lab-'+run
-      if (mode === 'direct') {
+      if (direct) {
         const match=(await wc.getPrintersAsync()).find(p=>p.name===queue)
         assert.ok(match,'missing isolated PDF queue')
         const summary=JSON.parse(windowsPS(`Get-Printer -Name '${queue}' | Select-Object DriverName,PortName,Shared | ConvertTo-Json -Compress`))
@@ -252,15 +358,16 @@ export async function runChecks(options: Options, h: Host) {
       save('dialog-ready.json',JSON.stringify({pid:process.pid,ids:app.getAppMetrics().map(m=>m.pid)}))
       const t=performance.now()
       data.submittedAt=new Date().toISOString()
-      data.print=await submit(v.id,mode==='direct'?'direct':'system',queue)
+      data.print=await submit(v.id,direct?'direct':'system',queue)
       data.resolvedAt=new Date().toISOString()
       data.printMs=performance.now()-t
       // PDF 保存框取消的回调因驱动而异。只记录实际回调，另核对操作时间、文件和队列。
       if (mode==='pdfcancel') data.observationOnly=true
       else if (mode!=='system') assert.equal(data.print,'accepted')
       else assert.equal(data.print,'cancelled')
-      if(mode!=='direct') assert.ok(Number(data.printMs)>=45000,'wait at least 45 s before answering')
+      if(!direct) assert.ok(Number(data.printMs)>=45000,'wait at least 45 s before answering')
     }
+    data.identity=installedIdentity()
     data.ok=true
   } catch (e) {
     data.ok=false

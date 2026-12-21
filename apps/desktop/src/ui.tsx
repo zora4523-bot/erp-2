@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ScanBarcode, Printer, Eye, Trash2, FileText, Store, PackageOpen, Plus, Minus, ArrowRight, X } from 'lucide-react'
-import { goods, add, identify, money, sum, sheets, sampleRows, type Bridge, type Line, type Sheet } from './domain'
+import { goods, add, createScanGuard, identify, money, sum, sheets, sampleRows, type Bridge, type Line, type Sheet } from './domain'
 import './ui.css'
 
 declare global { interface Window { erpSample?: Bridge } }
@@ -16,8 +16,7 @@ function App() {
   const [busy, setBusy] = useState(false)
   const [ready, setReady] = useState('')
   const input = useRef<HTMLInputElement>(null)
-  const composing = useRef(false)
-  const invalidComposition = useRef(false)
+  const [guard] = useState(() => createScanGuard())
   const confirmRef = useRef<HTMLDialogElement>(null)
   const latest = useRef(rows)
   const total = sum(rows)
@@ -40,6 +39,10 @@ function App() {
       update(next)
       setMessage(goods[id - 1].name + ' 已加入，当前数量 ' + next.find(r => r.id === id)!.qty)
     } catch (err) { setMessage(String(err)) }
+    closeChoices()
+  }
+  function closeChoices() {
+    guard.clear(input.current)
     setChoices([])
     input.current?.focus()
   }
@@ -76,14 +79,13 @@ function App() {
   }, [])
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
-      if (event.key === 'Escape' && !event.isComposing && !composing.current && choices.length) {
-        setChoices([])
+      if (event.key === 'Escape' && !event.isComposing && !guard.composing() && choices.length) {
+        closeChoices()
         setMessage('已取消本次扫码。')
-        input.current?.focus()
       }
       if (event.key === 'F2' || (event.ctrlKey && ['p','s'].includes(event.key.toLowerCase()))) {
         event.preventDefault()
-        if (event.repeat || event.isComposing || composing.current || blocked || confirmRef.current?.open) return
+        if (event.repeat || event.isComposing || guard.composing() || blocked || confirmRef.current?.open) return
         if (event.key === 'F2') input.current?.focus()
         if (event.key.toLowerCase() === 'p') void preview()
       }
@@ -100,29 +102,41 @@ function App() {
       <div className="layout">
         <article>
           <div className="entry"><ScanBarcode size={23}/><input autoFocus ref={input} id="barcode" autoComplete="off" disabled={busy}
-            placeholder="请用英文半角扫码或输入商品编码" aria-label="商品条码"
-            onCompositionStart={() => { composing.current = true; invalidComposition.current = true }}
-            onCompositionEnd={e => { composing.current = false; e.currentTarget.value = ''; setMessage('请切换英文输入法后重扫') }}
+            placeholder="扫码或输码，请用英文半角" aria-label="商品条码"
+            onCompositionStart={guard.start}
+            onCompositionEnd={e => {
+              guard.finish()
+              e.currentTarget.value = ''
+              setMessage('请切换英文输入法后重扫')
+            }}
+            onPaste={() => { guard.freshInput(false, 'insertFromPaste') }}
+            onInput={e => {
+              const native = e.nativeEvent as InputEvent
+              if (!guard.freshInput(native.isComposing, native.inputType) && !guard.composing()) {
+                e.currentTarget.value = ''
+              }
+            }}
             onKeyDown={e => {
               if (e.repeat && (e.key === 'Enter' || e.key.length === 1)) {
                 e.preventDefault()
                 return
               }
-              if (e.key !== 'Enter') { if (!composing.current && !e.nativeEvent.isComposing && e.key.length === 1) invalidComposition.current = false; return }
+              if (e.key !== 'Enter') {
+                if (e.key.length === 1) guard.freshInput(e.nativeEvent.isComposing)
+                return
+              }
               e.preventDefault()
               const value = e.currentTarget.value
               e.currentTarget.value = ''
               if (blocked) { setMessage('未新增商品，请选择单位后重扫。'); return }
-              const ime = composing.current || e.nativeEvent.isComposing || invalidComposition.current
-              invalidComposition.current = false
-              enter(value, ime)
+              enter(value, guard.rejectEnter(e.nativeEvent.isComposing))
             }}/>
             <kbd>F2</kbd></div>
           <div className="examples"><span>试扫</span>{[1, 2, 3].map(id => <button disabled={blocked} key={id} onClick={() => scan(id)}>{goods[id - 1].code}</button>)}
             <button disabled={blocked} onClick={() => enter('DUP', false)}>重码</button></div>
           {!!choices.length && <div className="choices" role="group" aria-label="选择商品及单位">
             {choices.map(id => <button key={id} onClick={() => scan(id)}>{goods[id - 1].name} · {goods[id - 1].unit}</button>)}
-            <button onClick={() => { setChoices([]); input.current?.focus(); setMessage('已取消本次扫码。') }}>取消</button></div>}
+            <button onClick={() => { closeChoices(); setMessage('已取消本次扫码。') }}>取消</button></div>}
           <div className="grid"><table><thead><tr><th>商品</th><th>单价</th><th>数量</th><th>小计</th><th/></tr></thead>
           <tbody>{rows.map(r => {
             const item = goods[r.id - 1]

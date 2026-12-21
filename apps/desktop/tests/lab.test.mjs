@@ -1,11 +1,46 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { add, dispatch, goods, identify, money, parseSample, sampleRows, sheets, sum } from '../dist/app/domain.js'
+import { add, createScanGuard, dispatch, goods, identify, money, parseSample, sampleRows, sheets, sum } from '../dist/app/domain.js'
 import { pageRule, renderPaper } from '../dist/app/paper.js'
 
 const example = { paper:'a4', prices:true, rows:sampleRows() }
 
+test('组字和迟到的组字输入不能误加，新粘贴可以立即重扫', () => {
+  const ticks = []
+  const guard = createScanGuard(cb => ticks.push(cb))
+  guard.start()
+  assert.ok(guard.rejectEnter(false))
+  assert.equal(guard.freshInput(false,'insertFromPaste'),false)
+  guard.finish()
+  assert.equal(guard.freshInput(false,'insertFromComposition'),false)
+  assert.ok(guard.rejectEnter(false))
+  assert.ok(guard.freshInput(false,'insertFromPaste'))
+  assert.deepEqual(identify('000001', guard.rejectEnter(false)).ids,[1])
+  ticks.shift()()
+  assert.equal(guard.rejectEnter(false),false)
+})
+test('前一次组字的定时清理不取消下一次保护', () => {
+  const ticks = []
+  const guard = createScanGuard(cb => ticks.push(cb))
+  guard.start()
+  guard.finish()
+  guard.start()
+  guard.finish()
+  ticks.shift()()
+  assert.ok(guard.rejectEnter(false))
+  ticks.shift()()
+  assert.equal(guard.rejectEnter(false), false)
+  assert.ok(guard.rejectEnter(true))
+})
+test('重码选择、取消、Esc 共用清空入口，下一枪不拼接残码', () => {
+  const guard = createScanGuard()
+  const entry = {value:'000'}
+  guard.clear(entry)
+  assert.equal(entry.value,'')
+  entry.value += 'A104'
+  assert.deepEqual(identify(entry.value,guard.rejectEnter(false)).ids,[4])
+})
 test('万条商品及保留前导零', () => {
   assert.equal(goods.length,10000)
   assert.deepEqual(identify('010000').ids,[10000])

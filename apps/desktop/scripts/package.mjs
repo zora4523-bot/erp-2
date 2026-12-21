@@ -18,6 +18,9 @@ const pkg = JSON.parse(readFileSync('package.json'))
 const manifest = readFileSync('packaging/AppxManifest.xml','utf8')
 assert.ok(manifest.includes('Version="'+pkg.version+'.0"') && /^1[.]0[.][0-9]+$/.test(pkg.version))
 assert.equal(pkg.devDependencies.electron,'45.8.2')
+const original=digest('dist/app.asar')
+execFileSync(process.execPath,['scripts/build.mjs'],{stdio:'inherit',windowsHide:true})
+assert.equal(digest('dist/app.asar'), original, 'Build changed. Rerun win:check before signing.')
 assert.deepEqual(JSON.parse(extractFile('dist/app.asar','package.json')), {
   name:pkg.name, version:pkg.version, license:pkg.license, main:'main.js'
 }, 'Rebuild app.asar before packaging')

@@ -35,6 +35,37 @@ const codes = new Map(goods.map(g => [g.code as string, [g.id]]))
 codes.set('DUP', [1, 5])
 
 export type Scan = { ids: number[]; error?: string }
+/** 组字期间和结束当次的回车不能入单。新的粘贴和独立按键不沿用旧拒绝状态。 */
+export function createScanGuard(defer: (f: () => void) => void = f => { setTimeout(f, 0) }) {
+  let active = false
+  let ended = false
+  let revision = 0
+  function reset() {
+    revision++
+    ended = false
+  }
+  return {
+    start() { reset(); active = true },
+    finish() {
+      active = false
+      ended = true
+      const token = ++revision
+      defer(() => { if (token === revision) ended = false })
+    },
+    composing: () => active,
+    rejectEnter: (native: boolean) => active || ended || native,
+    freshInput(native: boolean, type = '') {
+      if (active || native || /composition/i.test(type)) return false
+      reset()
+      return true
+    },
+    clear(input: { value: string } | null) {
+      reset()
+      if (input) input.value = ''
+    }
+  }
+}
+
 export function identify(input: string, composing = false): Scan {
   if (composing) return { ids: [], error: '请切换英文输入法后重扫' }
   const code = input.replace(/[０-９ａ-ｚＡ-Ｚ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
@@ -87,6 +118,29 @@ export function parseSample(data: unknown): Sample {
     rows.push({ id: row.id, qty: row.qty })
   }
   return { paper: data.paper as Sheet, prices: data.prices, rows }
+}
+
+/** 仅在两端样单对照时注入，使用相同页面时钟，剔除外层输入驱动的往返。 */
+export function installScanProbe() {
+  const samples: {ms: number; qty: number}[] = []
+  const field = document.querySelector<HTMLInputElement>('#barcode')!
+  const onEnter = (e: KeyboardEvent) => {
+    if (e.key !== 'Enter' || e.repeat || e.isComposing) return
+    const start = performance.now()
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const qty = Number(document.querySelector('#count')!.textContent)
+      samples.push({ms: performance.now() - start, qty})
+    }))
+  }
+  field.addEventListener('keydown', onEnter, true)
+  Object.defineProperty(window, 'finishScanMeasurement', {
+    configurable: true,
+    value: () => {
+      field.removeEventListener('keydown', onEnter, true)
+      Reflect.deleteProperty(window, 'finishScanMeasurement')
+      return samples
+    }
+  })
 }
 
 export type PrintResult = 'accepted' | 'cancelled' | 'unknown'

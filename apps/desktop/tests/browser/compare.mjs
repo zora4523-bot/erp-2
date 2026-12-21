@@ -1,5 +1,8 @@
 // 同一台机器的样例渲染层对照。独立临时浏览器配置，无业务服务、账户或打印机接口。
 import { chromium } from 'playwright-core'
+import { extractFile } from '@electron/asar'
+import { createHash } from 'node:crypto'
+import { installScanProbe } from '../../dist/app/domain.js'
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -10,6 +13,14 @@ const evidence = join(dist,'evidence')
 const code = JSON.parse(readFileSync(new URL('../../package.json',import.meta.url)))
 const client = JSON.parse(readFileSync(join(evidence,'check.json')))[0]
 assert.equal(client.version,code.version)
+const asar=join(dist,'app.asar')
+const hash=bytes=>createHash('sha256').update(bytes).digest('hex')
+assert.equal(hash(readFileSync(asar)),client.asar)
+const assets=Object.fromEntries(['index.html','screen.js','screen.css'].map(asset=>{
+  const bytes=extractFile(asar,'ui/'+asset)
+  assert.ok(bytes.equals(readFileSync(join(dist,'app','ui',asset))))
+  return [asset,hash(bytes)]
+}))
 const [width,height] = client.dimensions
 const browser = await chromium.launch({
   ...(process.env.ERP2_BROWSER ? {executablePath:process.env.ERP2_BROWSER} : {channel:'msedge'}),
@@ -17,7 +28,7 @@ const browser = await chromium.launch({
 })
 const result={
   platform:process.platform,version:code.version,asar:client.asar, browser:browser.version(),
-  dimensions:[width,height], compareWith:client.run, mockBridge:true, service:false, warmups:5,
+  dimensions:[width,height], assets, compareWith:client.run, mockBridge:true, service:false, warmups:5,
   workload:'same synthetic renderer (not ERP web business page)', scanMs:[], widths:[]
 }
 try {
@@ -48,6 +59,7 @@ try {
   await page.locator('#clear').click()
   await page.locator('#confirm').click()
   await page.locator('#barcode').focus()
+  await page.evaluate(installScanProbe)
   for(let i=0;i<105;i++){
     await page.keyboard.type(i%2===0 ? '000001' : 'A104')
     const before=performance.now()
@@ -57,6 +69,11 @@ try {
     if (i>=5) result.scanMs.push(performance.now()-before)
     assert.equal(count,i+1)
   }
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)))))
+  const readings=await page.evaluate(()=>window.finishScanMeasurement())
+  assert.equal(readings.length,105)
+  assert.ok(readings.every((r,i)=>r.qty===i+1 && r.ms>0))
+  result.rendererMs=readings.slice(5).map(r=>r.ms)
   result.qty=await page.evaluate(()=>[...document.querySelectorAll('tbody b')].map(e=>Number(e.innerText)))
   assert.deepEqual(result.qty,[53,52])
   await page.locator('#load').click()
