@@ -4879,6 +4879,154 @@
     ]
    }
   },
+  "/api/export/inventory": {
+   "get": {
+    "description": "导出商品收发分析（按商品、按来源、按商品分来源）Excel 工作簿，沿用当前权限、限仓与筛选口径。",
+    "operationId": "export_inventory_api_export_inventory_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "since",
+      "required": true,
+      "schema": {
+       "format": "date",
+       "title": "Since",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "until",
+      "required": true,
+      "schema": {
+       "format": "date",
+       "title": "Until",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "q",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Q",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "warehouse",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Warehouse"
+      }
+     },
+     {
+      "in": "query",
+      "name": "product",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Product"
+      }
+     },
+     {
+      "in": "query",
+      "name": "category",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Category"
+      }
+     },
+     {
+      "in": "query",
+      "name": "brand",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Brand",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "group",
+      "required": false,
+      "schema": {
+       "default": "product",
+       "enum": [
+        "product",
+        "kind",
+        "matrix"
+       ],
+       "title": "Group",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "show_all",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Show All",
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+        "schema": {
+         "format": "binary",
+         "type": "string"
+        }
+       }
+      },
+      "description": "商品收发分析 Excel 工作簿"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "导出按商品、按来源或逐商品分来源的进销存表",
+    "tags": [
+     "Excel"
+    ]
+   }
+  },
   "/api/export/parties": {
    "get": {
     "operationId": "export_parties_api_export_parties_get",
@@ -8281,7 +8429,7 @@
   },
   "/api/reports/inventory": {
    "get": {
-    "description": "按可见仓库和商品统计期初、本期入库、出库、调整、期末数量与金额，或按来源展开真实业务类型。",
+    "description": "按可见仓库和商品统计期初、本期入库、出库、调整、期末数量与金额，支持按商品、按来源、按商品分来源三种视图。",
     "operationId": "inventory_api_reports_inventory_get",
     "parameters": [
      {
@@ -8348,16 +8496,53 @@
      },
      {
       "in": "query",
+      "name": "category",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Category"
+      }
+     },
+     {
+      "in": "query",
+      "name": "brand",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Brand",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
       "name": "group",
       "required": false,
       "schema": {
        "default": "product",
        "enum": [
         "product",
-        "kind"
+        "kind",
+        "matrix"
        ],
        "title": "Group",
        "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "show_all",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Show All",
+       "type": "boolean"
       }
      },
      {

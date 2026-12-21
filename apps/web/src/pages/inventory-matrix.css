@@ -1,0 +1,203 @@
+.inv-all-check {
+  font-size: 13px;
+  color: var(--ink-2);
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+.im-sums {
+  align-items: center;
+}
+
+.im-expand-all {
+  margin-left: auto;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.im-prod-cell {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 200px;
+}
+
+.im-chevron {
+  width: 22px;
+  height: 22px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 5px;
+  color: var(--ink-3);
+  flex: none;
+  margin-top: 1px;
+}
+
+.im-chevron:hover {
+  background: var(--line-2);
+  color: var(--ink);
+}
+
+.im-prod-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.im-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.im-tag {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--line-2);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  line-height: 1.65;
+  white-space: nowrap;
+}
+
+.im-row-open td {
+  background: #f7faff;
+}
+
+.im-detail-row > td {
+  padding: 0 !important;
+  background: #f9fafc;
+  border-bottom: 1px solid var(--line);
+}
+
+.im-detail {
+  padding: 10px 14px 12px 38px;
+}
+
+.im-subtable-box {
+  overflow-x: auto;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.im-subtable {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.im-subtable th {
+  font-size: 12px;
+  padding: 6px 10px;
+  background: #f4f6f9;
+}
+
+.im-subtable td {
+  font-size: 13px;
+  padding: 6px 10px;
+}
+
+.im-subtable tfoot td {
+  font-size: 12.5px;
+  background: #fafbfc;
+}
+
+.im-empty-src {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+/* ---------- 手机端卡片展开 ---------- */
+.im-cards {
+  display: block;
+}
+
+.im-card {
+  border-bottom: 1px solid var(--line-2);
+}
+
+.im-card:last-child {
+  border-bottom: 0;
+}
+
+.im-card-head {
+  width: 100%;
+  display: block;
+  padding: 13px 14px;
+  text-align: left;
+}
+
+.im-card-head:active {
+  background: #f7f9fc;
+}
+
+.im-card-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.im-card-title svg {
+  color: var(--ink-3);
+  flex: none;
+}
+
+.im-card-body {
+  padding: 0 14px 13px;
+  display: grid;
+  gap: 8px;
+}
+
+.im-src-card {
+  background: #f9fafc;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  padding: 9px 11px;
+}
+
+.im-src-metrics {
+  margin-top: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.im-src-foot {
+  margin-top: 5px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.im-src-link {
+  font-size: 12.5px;
+}
+
+.im-card-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-top: 2px;
+  font-size: 13px;
+}
+
+@media (max-width: 899px) {
+  .inv-all-check {
+    flex: 1 1 100%;
+    min-height: 36px;
+  }
+
+  .im-sums {
+    padding-inline: 14px;
+  }
+}
