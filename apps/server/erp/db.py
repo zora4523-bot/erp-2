@@ -148,6 +148,22 @@ class Args:
 BLOCK = 10 ** 12        # 每个业务库各用一段编号，搬家才不撞号
 
 
+async def upgrade_keys(conn, sql: str):
+    """单账套库先装扩展、后切换账套主键时，在同一事务内重建扩展的全部外键。"""
+    links = await conn.fetch("""SELECT c.conrelid::regclass::text AS child, a.attname AS field,
+            c.confrelid::regclass::text AS parent,
+            format('ALTER TABLE %s DROP CONSTRAINT %I', c.conrelid::regclass, c.conname) AS drop_sql
+        FROM pg_constraint c JOIN pg_attribute a ON a.attrelid=c.conrelid AND a.attnum=c.conkey[2]
+        WHERE c.contype='f' AND c.connamespace='public'::regnamespace AND cardinality(c.conkey)=2
+          AND c.conname='business_link_' || a.attname ORDER BY c.conrelid, c.conname""")
+    for link in links:
+        await conn.execute(link["drop_sql"])
+    await conn.execute(sql)
+    for link in links:
+        await conn.execute("SELECT link_business_row($1::text::regclass,$2::name,$3::text::regclass)",
+                           link["child"], link["field"], link["parent"])
+
+
 async def migrate(conn, name: str) -> list[str]:
     """按编号依次执行还没跑过的升级脚本，一个脚本一个事务。biz1、biz2 这些库第一次建表时，编号从各自那一段开始。"""
     folder = "platform" if name == "platform" else "biz"
@@ -157,7 +173,10 @@ async def migrate(conn, name: str) -> list[str]:
     for path in sorted((Path(__file__).parent / "migrations" / folder).glob("*.sql")):
         if path.name not in done:
             async with conn.transaction():
-                await conn.execute(path.read_text())
+                if folder == "biz" and path.name == "0008_books.sql" and "0029_book_links.sql" in done:
+                    await upgrade_keys(conn, path.read_text())
+                else:
+                    await conn.execute(path.read_text())
                 if folder == "biz" and path.name.startswith("0001") and (n := int(name.removeprefix("biz"))):
                     await conn.execute(f"ALTER SEQUENCE id_seq RESTART WITH {n * BLOCK + 1001}")
                 await conn.execute("INSERT INTO schema_version(name) VALUES ($1)", path.name)
