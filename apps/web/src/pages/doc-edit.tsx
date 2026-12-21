@@ -2,6 +2,7 @@ import { Gift, MessageSquare, Minus, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { api, ApiError, newKey, post, put, query, refresh, useGet, type Row } from '../api'
+import { Scan } from '../mobile'
 import { BACK, inApp, scope, useBack } from '../native'
 import { amount, big, half, money, packed, plain, price as showPrice, qty as showQty } from '../format'
 import { KINDS, REASONS } from '../kinds'
@@ -132,8 +133,16 @@ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; 
 
   useEffect(() => {
     if (!store) return
-    const t = setTimeout(() => done.current || (lines.length ? localStorage.setItem(store, JSON.stringify({ key, head, lines })) : localStorage.removeItem(store)), 300)
-    return () => clearTimeout(t)
+    const persist = () => {
+      if (done.current) return
+      if (lines.length) localStorage.setItem(store, JSON.stringify({ key, head, lines }))
+      else localStorage.removeItem(store)
+    }
+    const t = setTimeout(persist, 300)
+    // 切到相机或退到后台时，最后一次修改可能还在等防抖计时器。
+    const hide = () => { if (document.hidden) { clearTimeout(t); persist() } }
+    if (inApp) document.addEventListener('visibilitychange', hide)
+    return () => { clearTimeout(t); document.removeEventListener('visibilitychange', hide) }
   }, [store, key, head, lines])
 
   const factor = (l: Line) => sizeOf(info[l.product], l.unit, rootOf(from, l))
@@ -263,11 +272,13 @@ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; 
 
   // 新开的单写了一半就要离开（点返回或右滑）：先问一句，存成草稿、不要了，还是继续写。手机上那份自动保存只管意外退出
   const away = useBack(BACK.guard, () => {
-    if (id || done.current || !lines.length) return false
+    if (busy) return true
+    if (done.current || (id && head === start.head && lines === start.lines)) return false
+    if (!id && !lines.length && head === start.head) return false
     void (async () => {
-      const pick = await ask({ title: '这张单还没保存', body: '存成草稿以后，在电脑上也能接着改。', ok: '存成草稿', no: '继续写', other: '不要了' })
-      if (pick === true) save(false)
-      else if (pick === 'other') {
+      const pick = await ask({ title: '这张单还没保存', body: lines.length ? '存成草稿以后，在电脑上也能接着改。' : '还没添加商品，离开将丢失未保存的内容。', ok: lines.length ? '存成草稿' : '不要了', no: '继续写', other: lines.length ? '不要了' : undefined })
+      if (pick === true && lines.length) save(false)
+      else if (pick === 'other' || pick === true) {
         done.current = true
         if (store) localStorage.removeItem(store)
         away()
@@ -357,7 +368,7 @@ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; 
               ))}</tbody>
             </table></div>
           )}
-          <div className="add-line">{picker}{count && <button className="btn" onClick={() => fill[0]()} disabled={fill[1]}>列出这个仓库的全部商品</button>}{linked.length > 1 && <button type="button" className="btn" onClick={flip}>{none ? '按原单填满' : '数量全部清空'}</button>}<span className="soft">{none && linked.length > 0 ? '只填这次要处理的，没填的不算' : count && pieces.eq(0) ? '可以边卖边盘：数完一种马上填，之后卖掉的不会算成盘亏' : lines.length > 0 && <>共 {lines.length} 种，{showQty(pieces.toString())} 件</>}</span></div>
+          <div className="add-line">{picker}<Scan onCode={(code) => scan(code, true)} />{count && <button className="btn" onClick={() => fill[0]()} disabled={fill[1]}>列出这个仓库的全部商品</button>}{linked.length > 1 && <button type="button" className="btn" onClick={flip}>{none ? '按原单填满' : '数量全部清空'}</button>}<span className="soft">{none && linked.length > 0 ? '只填这次要处理的，没填的不算' : count && pieces.eq(0) ? '可以边卖边盘：数完一种马上填，之后卖掉的不会算成盘亏' : lines.length > 0 && <>共 {lines.length} 种，{showQty(pieces.toString())} 件</>}</span></div>
         </div>
 
         <div className="card"><div className="totals">

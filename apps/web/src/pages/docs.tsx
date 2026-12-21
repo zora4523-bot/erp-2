@@ -48,7 +48,7 @@ function DocList({ type }: { type: string }) {
   ]
   const kinds = Object.entries(KINDS).filter(([t, x]) => t !== 'debt' && can(x.module + '.view'))
   return (
-    <Page title={small ? <Pick className="title-pick" aria-label="单据种类" value={type} onChange={(v) => go(`/docs/${v}`)} options={kinds.map(([t, x]) => [t, x.name] as const)} /> : k.name}
+    <Page navTitle="单据" title={small ? <Pick className="title-pick" aria-label="单据种类" value={type} onChange={(v) => go(`/docs/${v}`)} options={kinds.map(([t, x]) => [t, x.name] as const)} /> : k.name}
       actions={<><button className="btn" onClick={() => save()} disabled={saving || !d?.count}><Download size={16} />{!small && '导出'}</button>{can(k.module + '.edit') && <Link className="btn main" to={`/docs/${type}/new`}><Plus size={16} />{small ? '新开' : `新开${k.name}`}</Link>}</>}>
       <div className="card">
         <div className="filters">

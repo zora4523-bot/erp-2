@@ -1,0 +1,8 @@
+<!-- 系统完全没有可载入的 WebView 时，Capacitor 使用此原生布局。 -->
+<TextView xmlns:tools="http://schemas.android.com/tools" tools:keep="@layout/no_webview"
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/webview_missing"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:gravity="center" android:padding="32dp" android:lineSpacingExtra="6sp"
+    android:textColor="@color/ink"
+    android:text="@string/webview_missing" android:textSize="18sp" />

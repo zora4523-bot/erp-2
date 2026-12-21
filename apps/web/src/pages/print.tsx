@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
-import { post, useGet, type Row } from '../api'
+import { client, post, useGet, type Row } from '../api'
 import { big, capital, money, price, qty } from '../format'
 import { KINDS, REASONS } from '../kinds'
-import { BACK, bars, print, useBack } from '../native'
+import { printer } from '../android'
+import { BACK, bars, canGoBack, goBack, inApp, platform, print, useBack } from '../native'
 import { useMe } from '../session'
-import { Empty, Loading, Pick, Range, toast } from '../ui'
+import { Empty, Loading, Pick, Range, toast, useSubmit } from '../ui'
 
 const SIZES: Record<string, { name: string; page: string; width: string; margin: string }> = {
   a4: { name: 'A4 纸', page: 'A4 portrait', width: '210mm', margin: '12mm' },
@@ -28,17 +29,17 @@ const useWidth = () => useSyncExternalStore((f) => (window.addEventListener('res
 
 /** 纸按真实宽度排版；手机屏幕放不下时整张缩小，打印出来还是原来大小 */
 /** 关掉打印页：在 App 和同一个窗口里就回上一页，网页上单独开的窗口就关掉 */
-const close = () => (history.length > 1 && !window.opener ? history.back() : window.close())
+const close = () => inApp ? goBack() : (history.length > 1 && !window.opener ? history.back() : window.close())
 
 /**
- * 打印页不在外壳里。没加载出来或出错时，iOS App 里先给一个带返回的导航栏，网页上给一个“关闭”；
+ * 打印页不在外壳里。没加载出来或出错时，手机 App 里先给一个带返回的导航栏，网页上给一个“关闭”；
  * 加载出来以后由 Frame 换成打印页自己的“关闭”和“打印”。
  */
 function usePrintRoute() {
   const go = useNavigate()
   useLayoutEffect(() => bars({ nav: true, title: '打印', back: true, tabs: false }), [])
   useBack(BACK.route, () => {
-    if (history.length > 1) go(-1)
+    if (canGoBack()) go(-1)
     else go('/')
     return true
   })
@@ -46,17 +47,29 @@ function usePrintRoute() {
 
 const Failed = ({ text }: { text: string }) => <Empty text={text}><button className="btn" onClick={close}>关闭</button></Empty>
 
-/** 点“打印”：真的交给了打印才记一次 */
-async function printNow(onPrint?: () => void) {
-  if (await print()) onPrint?.()
-  else toast('App 里还不能打印，请先在电脑上打印这张单', 'bad')
+/** 小票只取预览中已显示的文字，隐藏的价格、成本和欠款不再单独取数。 */
+function receipt(paper: string) {
+  const width = paper.endsWith('r58') ? 32 : 48
+  const sheet = document.querySelector<HTMLElement>('.paper.slip')
+  if (!sheet) throw new Error('请先选择 58 或 80 毫米小票')
+  const lines = Array.from(sheet.children).flatMap((element) => {
+    if (element.tagName === 'HR') return ['-'.repeat(width)]
+    if (element.tagName === 'STYLE') return []
+    return (element as HTMLElement).innerText.split('\n').map((line) => line.trim()).filter(Boolean)
+  })
+  return { lines, width }
 }
 
-function Frame({ title, paper, children, bar, onPrint }: { title: string; paper: string; children: React.ReactNode; bar: React.ReactNode; onPrint?: () => void }) {
-  useEffect(() => bars({ nav: false, tabs: false }), [])      // 打印页有自己的“关闭”和“打印”，不要原生的栏
+function Frame({ title, paper, children, bar, onPrint }: { title: string; paper: string; children: React.ReactNode; bar: React.ReactNode; onPrint?: () => Promise<void> }) {
+  useEffect(() => bars({ nav: false, tabs: false, back: true }), [])      // 打印页有自己的“关闭”和“打印”，不要原生的栏
+  const [run, busy] = useSubmit(async (bluetooth: boolean) => {
+    if (await print(bluetooth ? receipt(paper) : undefined)) await onPrint?.()
+    else if (!printer) toast(platform === 'ios' ? 'App 里还不能打印，请先在电脑上打印这张单' : '当前设备未提交打印任务', 'bad')      // iOS 接上 AirPrint 之前
+  })
+  useBack(BACK.guard, () => busy)
   const zoom = Math.min(1, (useWidth() - 24) / ((parseInt(SIZES[paper.split(' ').at(-1)!].width) * 96) / 25.4))
   useEffect(() => void (document.title = title), [title])
-  return <div className="print-page"><div className="print-bar">{bar}<span className="push" /><button className="btn" onClick={close}>关闭</button><button className="btn main" onClick={() => printNow(onPrint)}>打印</button></div><div className={`paper ${paper}`} style={{ zoom }}>{children}</div></div>
+  return <div className="print-page"><div className="print-bar">{bar}<span className="push" /><button className="btn" disabled={busy} onClick={close}>关闭</button>{printer && paper.startsWith('slip') && <button className="btn" disabled={busy} onClick={() => run(true)}>蓝牙小票</button>}<button className="btn main" disabled={busy} onClick={() => run(false)}>{printer ? '系统打印' : '打印'}</button></div><div className={`paper ${paper}`} style={{ zoom }}>{children}</div></div>
 }
 
 export function PrintDoc() {
@@ -81,8 +94,20 @@ export function PrintDoc() {
     <span>{k.due} <b>{money(d.total)}</b>{!slip && !even && `（${capital(d.total)}）`}</span>{k.owe && <span>已结 {money(d.status === 'done' ? d.settled : d.paid)}</span>}{k.owe && d.status === 'done' && big(d.open).gt(0) && <span>未结 {money(d.open)}</span>}
     {showDebt && <span>当前累计欠款 {money(d.party_balance)}</span>}
   </>
+  const printed = async () => {
+    if (!can(k.module + '.view')) return
+    try {
+      const updated = await post<Row>(`/docs/${id}/act`, { do: 'printed' })
+      // 记次返回最新单据。立即显示服务器确认的次数，重新打开详情和列表时再复核。
+      const detail = `/docs/${id}`
+      client.setQueryData([detail, null], updated)
+      void client.invalidateQueries({ predicate: (q) => q.queryKey[0] === '/docs' || q.queryKey[0] === detail, refetchType: 'none' })
+    } catch {
+      toast('打印已提交，但未能确认打印次数。请先检查出纸情况。', 'bad')
+    }
+  }
   return (
-    <Frame title={`${name} ${d.no}`} paper={slip ? `slip ${size}` : size} bar={bar} onPrint={() => can(k.module + '.view') && post(`/docs/${id}/act`, { do: 'printed' }).catch(() => {})}>
+    <Frame title={`${name} ${d.no}`} paper={slip ? `slip ${size}` : size} bar={bar} onPrint={printed}>
       {css}
       <h1>{title}</h1><h2>{name}{d.status === 'draft' && '（未审核）'}{d.status === 'void' && '（已作废）'}</h2>
       {slip ? <>

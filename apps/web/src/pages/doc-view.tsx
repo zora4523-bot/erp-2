@@ -52,6 +52,7 @@ export function DocView() {
           {d.to_warehouse_name && <div><dt>调入仓库</dt><dd>{d.to_warehouse_name}</dd></div>}
           {d.reason && <div><dt>类型</dt><dd>{REASONS[d.type]?.[d.reason]}</dd></div>}
           <div><dt>日期</dt><dd>{d.date}</dd></div>
+          {d.type !== 'debt' && <div><dt>打印次数</dt><dd>{d.printed} 次</dd></div>}
           {d.salesman_name && <div><dt>业务员</dt><dd>{d.salesman_name}</dd></div>}
           <div><dt>制单</dt><dd>{d.maker_name} {time(d.created_at)}</dd></div>
           {d.approver_name && <div><dt>审核</dt><dd>{d.approver_name} {time(d.approved_at)}</dd></div>}

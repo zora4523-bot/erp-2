@@ -1,5 +1,6 @@
 import { QueryClient, useQuery, type UseQueryResult } from '@tanstack/react-query'
-import { appVersion, credential, inApp, needUpgrade, save, server } from './native'
+import { device } from './android'
+import { appVersion, credential, inApp, needUpgrade, save, server, serverError } from './native'
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public body: Record<string, any> = {}) {
@@ -37,24 +38,41 @@ const OPEN = new Set(['/login', '/login/device', '/signup', '/open'])
 
 /** 当前登录的人，Session 用 useGet('/me') 查，键就是这个 */
 export const ME = ['/me', null] as const
+export const REMINDERS = ['device-reminders'] as const
 
 /**
  * 发一个请求。接口、导出、图片都从这里走：服务器地址、请求头、凭证在这里加，
  * “没登录”和“App 太旧”也在这里统一处理。网络不通时抛出 fetch 自己的错误，由调用的地方决定要不要重试。
  */
-async function send(method: string, path: string, body?: BodyInit, json = false): Promise<Response> {
+async function send(method: string, path: string, body?: BodyInit, json = false, signal?: AbortSignal): Promise<Response> {
   if (inApp && !server()) throw new ApiError(401, '请先填服务器地址')          // App 还没填地址，先去登录页
   if (inApp && !credential.get() && !OPEN.has(path.split('?')[0])) throw new ApiError(401, '请先登录')      // 没凭证不用问服务器，服务器连不上时也能直接进登录页
-  const r = await fetch(server() + '/api' + path, { method, credentials, headers: headers(json), body })
+  if (serverError()) throw new ApiError(400, serverError())
+  const address = server(), session = credential.get()
+  const r = await fetch(address + '/api' + path, {
+    method, credentials, headers: headers(json), body, signal, redirect: inApp ? 'error' : 'follow',
+    keepalive: !!device && path === '/logout',
+  })
+  if (inApp && (address !== server() || session !== credential.get())) throw new ApiError(401, '登录状态已改变')
   if (r.status === 426) needUpgrade((await r.clone().json().catch(() => ({}))).need ?? '')
-  if (r.status === 401 && !path.startsWith('/login')) signedOut(path)
+  if (r.status === 401 && !OPEN.has(path.split('?')[0])) await signedOut()
   return r
 }
 
+/** 安卓先发出注销请求，随即清除设备凭证和后台任务。服务器无响应也能退回登录页。 */
+export async function logout() {
+  const revoking = send('POST', '/logout').catch(() => {})
+  if (!device) await revoking
+  await credential.set(null)
+}
+
 /** 登录失效：丢掉凭证，回到登录页 */
-function signedOut(path: string) {
-  credential.set(null)
-  if (path !== '/me') client.setQueryData(ME, null)
+async function signedOut() {
+  const clearing = credential.set(null)
+  // /me 自己也可能正在返回 401。清掉旧身份的数据但保留它的观察者，避免反复重查。
+  client.setQueryData(ME, null)
+  client.removeQueries({ predicate: (q) => q.queryKey[0] !== '/me' && q.queryKey[0] !== '/open' })
+  await clearing
 }
 
 /**
@@ -62,9 +80,16 @@ function signedOut(path: string) {
  * 查询，以及带着编号的开单和收付款（服务器看到同一个编号只会记一次）。
  */
 export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
+  // 先撤销原企业的任务，不能让设备操作失败打断切换成功后的页面重载。
+  if (device && (path === '/choose' || path === '/join')) {
+    await device.reminders({ scope: '', enabled: false })
+    client.setQueriesData({ queryKey: REMINDERS }, false)
+  }
   const raw = body instanceof Blob
-  const safe = method === 'GET' || (typeof body === 'object' && body !== null && ('key' in body || 'do' in body))
+  const safe = method === 'GET' || (typeof body === 'object' && body !== null && ('key' in body || ('do' in body && body.do !== 'printed')))
+  const address = server(), session = credential.get()
   for (let turn = 0; ; turn++) {
+    if (inApp && (address !== server() || session !== credential.get())) throw new ApiError(401, '登录状态已改变')
     let r: Response
     try {
       r = await send(method, path, body === undefined ? undefined : raw ? (body as Blob) : JSON.stringify(body), body !== undefined && !raw)
@@ -82,7 +107,7 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
     }
     const data = r.headers.get('content-type')?.includes('json') ? await r.json() : {}
     if (r.ok) {
-      if (typeof data.token === 'string') credential.set(data.token)          // App 登录或注册成功，收好凭证
+      if (typeof data.token === 'string' && (path === '/login' || path === '/login/device' || path === '/signup')) await credential.set(data.token)          // App 登录或注册成功，收好凭证
       return data as T
     }
     throw new ApiError(r.status, data.error ?? '出错了，请稍后再试', data)
@@ -90,10 +115,10 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
 }
 
 /** 取文件，导出和图片用。网络不通也说成人话 */
-async function file(path: string, what: string): Promise<Response> {
+async function file(path: string, what: string, signal?: AbortSignal): Promise<Response> {
   let r: Response
   try {
-    r = await send('GET', path)
+    r = await send('GET', path, undefined, false, signal)
   } catch (e) {
     if (e instanceof ApiError) throw e
     throw new ApiError(0, '网络不通，请检查网络后再试')
@@ -145,11 +170,15 @@ export async function download(path: string, params?: Params) {
 /** 图片地址。网页直接用接口地址，靠 Cookie；App 里图片标签带不了凭证，先带着凭证取回来，再给它一个本地地址 */
 export function useFile(id: number | null): string | undefined {
   const q = useQuery({
-    queryKey: ['file', id],
+    queryKey: ['file', server(), id],
     enabled: inApp && id !== null,
     staleTime: Infinity,
     gcTime: 30 * 60_000,
-    queryFn: async () => URL.createObjectURL(await (await file(`/files/${id}`, '图片取不到')).blob()),
+    queryFn: async ({ signal }) => {
+      const image = await (await file(`/files/${id}`, '图片取不到', signal)).blob()
+      if (signal.aborted) throw new ApiError(0, '图片请求已取消')
+      return URL.createObjectURL(image)
+    },
   })
   if (id === null) return undefined
   return inApp ? q.data : `/api/files/${id}`

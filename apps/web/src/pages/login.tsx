@@ -4,7 +4,7 @@ import { ApiError, client, post, useGet } from '../api'
 import { left, offerFace } from '../face'
 import { face, faceName, noBars, platform, rememberPassword, server, serverEditable, setServer, type FaceKind } from '../native'
 import type { Me } from '../session'
-import { leave } from '../shell'
+import { changeCompany, leave } from '../shell'
 import { Field, Text, useSubmit } from '../ui'
 
 const enter = async () => {
@@ -16,7 +16,7 @@ const enter = async () => {
 let tried = false      // 打开 App 时自动弹一次面容 ID，只弹这一次
 
 export function Login() {
-  useEffect(noBars, [])      // iOS App 的登录页不要原生导航栏和标签栏
+  useEffect(noBars, [])      // 手机 App 的登录页不要原生导航栏和标签栏
   const [join, setJoin] = useState(false), [f, setF] = useState({ phone: face.get()?.phone ?? '', password: '', name: '', company: '' }), [wrong, setWrong] = useState(''), [busy, setBusy] = useState(false)
   const [kind, setKind] = useState<FaceKind | null>(null), device = kind && !join ? face.get() : null
   const [address, setAddress] = useState(server()), [checked, setChecked] = useState(server())
@@ -74,7 +74,7 @@ export function Login() {
       <form onSubmit={go}>
         <div className="logo"><img src="/icon.svg" alt="" /><div><h1>进销存</h1><span className="mute">{join ? '注册后可以免费试用' : '进货、销售、库存、收付款'}</span></div></div>
         {join && <><Field label="企业名称"><Text value={f.company} onChange={set('company')} placeholder="例如：王记批发部" autoFocus required /></Field><Field label="你的名字"><Text value={f.name} onChange={set('name')} autoComplete="name" required /></Field></>}
-        {serverEditable && <Field label="服务器地址" hint="测试用，例如 http://192.168.1.5:8000"><Text value={address} onChange={(v) => (setAddress(v), setWrong(''))} onBlur={check} inputMode="url" autoCapitalize="none" autoCorrect="off" required /></Field>}
+        {serverEditable && <Field label="服务器地址" hint={platform === 'android' ? '本机调试用 http://127.0.0.1:8000' : '测试用，例如 http://192.168.1.5:8000'}><Text value={address} onChange={(v) => (setAddress(v), setWrong(''))} onBlur={check} disabled={busy} inputMode="url" autoCapitalize="none" autoCorrect="off" required /></Field>}
         <Field label="手机号"><Text value={f.phone} onChange={(v) => set('phone')(v.replace(/\D/g, '').slice(0, 11))} inputMode="numeric" autoComplete="username" autoFocus={!join && platform !== 'ios' && platform !== 'android'} required /></Field>
         <Field label="密码" hint={join ? '至少 8 位' : undefined}><Text type="password" value={f.password} onChange={set('password')} autoComplete={join ? 'new-password' : 'current-password'} required /></Field>
         {wrong && <p className="wrong" role="alert">{wrong}</p>}
@@ -92,7 +92,7 @@ export function Choose({ me }: { me: Me }) {
   return (
     <div className="login"><div className="box">
       <h1>{me.companies.length ? '进入哪家企业' : '加入企业'}</h1>
-      {me.companies.map((c) => <button key={c.id} className="btn big" onClick={async () => (await post('/choose', { company: c.id }), enter())}>{c.name}</button>)}
+      {me.companies.map((c) => <button key={c.id} className="btn big" onClick={() => changeCompany(c.id)}>{c.name}</button>)}
       {me.invites.map((c) => <Invite key={c.id} c={c} temp={me.account.temp} />)}
       {!me.companies.length && !me.invites.length && <p className="soft">这个账号还没有加入企业，请让老板在“员工和权限”里添加你的手机号。</p>}
       <button className="link" onClick={leave}>退出登录</button>

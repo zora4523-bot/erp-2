@@ -4,5 +4,18 @@
   "webDir": "../web/dist",
   "ios": {
     "contentInset": "never"
+  },
+  "server": {
+    "errorPath": "webview-error.html"
+  },
+  "android": {
+    "minWebViewVersion": 105,
+    "loggingBehavior": "none"
+  },
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "disable",
+      "style": "LIGHT"
+    }
   }
 }

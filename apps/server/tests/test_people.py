@@ -33,6 +33,21 @@ class People(unittest.TestCase):
         s.sale = s.doc("sale", [(s.p, 5, 3)], party=s.c)
         return s
 
+    def test_mobile_reminders_use_home_scope(self):
+        s = self.filled()
+        sales = s.staff("sales", perms=["sale.view", "sale.edit"], own_only=True)
+        s.doc("sale", [(s.p, 1, 3)], party=s.c, approve=False)
+        s.doc("purchase", [(s.p, 2, 3)], party=s.v, approve=False)
+        self.assertEqual(sales.get("/home/reminders"), {"scope": f"{sales.account}:{s.id}", "counts": {}})
+        s.doc("sale", [(s.p, 1, 3)], party=s.walkin, approve=False, who=sales)
+        for who in (s, sales):
+            counts = {i["to"]: i["count"] for i in who.get("/home")["todo"]}
+            self.assertEqual(who.get("/home/reminders")["counts"], counts)
+        self.assertEqual(sales.get("/home/reminders")["counts"], {"/docs/sale?status=draft": 1})
+        self.assertEqual(Shop().get("/home/reminders")["counts"], {})
+        sales.post("/logout", {})
+        self.refused(401, "登录", sales.get, "/home/reminders")
+
     def test_seller_never_sees_cost(self):
         """销售员不管点哪里，都看不到进价、成本和利润。"""
         s = self.filled()

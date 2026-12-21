@@ -3,7 +3,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Searc
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type InputHTMLAttributes, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
-import { BACK, bars, goBack, nativeBars, useBack, useModal } from './native'
+import { BACK, canGoBack, bars, goBack, nativeBars, useBack, useModal } from './native'
 import { ApiError, refresh, useGet, type Params, type Row } from './api'
 import { range } from './format'
 
@@ -158,20 +158,20 @@ export const Loading = ({ full }: { full?: boolean }) => <div className={full ? 
 export const Badge = ({ tone, children }: { tone?: string; children: ReactNode }) => <span className={`badge ${tone ?? ''}`}>{children}</span>
 export const Empty = ({ text, children }: { text: string; children?: ReactNode }) => <div className="empty"><p>{text}</p>{children}</div>
 
-export function Page({ title, back, actions, children, sub, flush }: { title: ReactNode; back?: boolean | string; actions?: ReactNode; children: ReactNode; sub?: ReactNode; flush?: boolean }) {
+export function Page({ title, navTitle, back, actions, children, sub, flush }: { title: ReactNode; navTitle?: string; back?: boolean | string; actions?: ReactNode; children: ReactNode; sub?: ReactNode; flush?: boolean }) {
   const go = useNavigate(), { pathname } = useLocation()
   const named = typeof title === 'string'
   useBack(BACK.page, () => {
     if (!back) return false
     if (typeof back === 'string') go(back)
-    else if (history.length > 1) go(-1)
+    else if (canGoBack()) go(-1)
     else go('/')
     return true
   })
   useEffect(() => {
     if (named) document.title = title
-    bars({ nav: true, title: named ? title : '', back: !!back })      // iOS App 里标题和返回按钮显示在原生导航栏上
-  }, [title, named, back, pathname])      // 换了页外壳会先清空标题，这里再报一次
+    bars({ nav: true, title: navTitle ?? (named ? title : ''), back: !!back })      // 手机 App 里标题和返回按钮显示在原生导航栏上
+  }, [title, navTitle, named, back, pathname])      // 换了页外壳会先清空标题，这里再报一次
   return (
     <div className={`page ${flush ? 'flush' : ''}`}>
       <header className="page-head">
@@ -259,6 +259,8 @@ export function Range({ since, until, today, onChange, all = true }: { since: st
 /** 按钮上挂一个小菜单 */
 export function Menu({ button, children, className = 'btn', label }: { button: ReactNode; children: (close: () => void) => ReactNode; className?: string; label?: string }) {
   const [open, setOpen] = useState(false)
+  useModal(open)
+  useBack(BACK.panel, () => open && (setOpen(false), true))
   const box = useRef<HTMLSpanElement>(null)
   useEffect(() => {
     if (!open) return

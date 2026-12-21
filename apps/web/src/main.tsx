@@ -16,7 +16,7 @@ import { Products } from './pages/products'
 import { Flow, Profit, Trade } from './pages/reports'
 import { Moves, Stock } from './pages/stock'
 import { Vendor } from './pages/vendor'
-import { credential, noBars, serverEditable, useUpgrade } from './native'
+import { changeServer, restoreSession, noBars, serverEditable, useUpgrade } from './native'
 import { Session } from './session'
 import { More, Shell } from './shell'
 import './style.css'
@@ -74,12 +74,13 @@ function Upgrade({ need }: { need: string }) {
     <div className="login"><div className="box">
       <h1>请升级 App</h1>
       <p>这个版本太旧了，请到应用商店升级到{need ? ` ${need} 或更新的版本` : '最新版'}，再接着用。数据都在服务器上，升级不会丢。</p>
-      {serverEditable && <button className="btn" onClick={() => (credential.set(null), location.reload())}>换服务器</button>}
+      {serverEditable && <button className="btn" onClick={changeServer}>换服务器</button>}
     </div></div>
   )
 }
 
-createRoot(document.getElementById('root')!).render(
+const root = createRoot(document.getElementById('root')!)
+restoreSession().then(() => root.render(
   <StrictMode>
     <QueryClientProvider client={client}>
       <BrowserRouter>
@@ -88,4 +89,6 @@ createRoot(document.getElementById('root')!).render(
       </BrowserRouter>
     </QueryClientProvider>
   </StrictMode>,
-)
+)).catch(() => {
+  root.render(<div className="center-page"><p>无法初始化设备或服务器配置，请重试或联系管理员。</p><button className="btn" onClick={() => location.reload()}>重试</button></div>)
+})

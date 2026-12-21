@@ -1,8 +1,9 @@
 /**
  * 网页、iOS、安卓、Windows 共用一套页面，和平台有关的事都在这里：在哪个平台、连哪台服务器、登录凭证放哪、
- * 文件怎么存、怎么打印、要不要升级、返回交给谁、iOS 的原生导航栏和标签栏显示什么。页面里别的地方不判断平台，只调这里。
+ * 文件怎么存、怎么打印、要不要升级、返回交给谁、手机的原生导航栏和标签栏显示什么。页面里别的地方不判断平台，只调这里。
  * 手机 App 用 Capacitor 打包；Windows 客户端用 Electron 打包，它的预加载脚本会放一个 window.erpDesktop。
  */
+import { device, printer, saveDocument, validServer } from './android'
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core'
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 
@@ -41,16 +42,21 @@ export const serverEditable = inApp && (import.meta.env.VITE_SERVER_EDITABLE ===
 /** 连哪台服务器。网页就是自己所在的那台 */
 export function server(): string {
   if (!inApp) return ''
-  return (serverEditable && localStorage.getItem(SERVER)) || import.meta.env.VITE_SERVER || ''
+  return (serverEditable ? localStorage.getItem(SERVER) : null) ?? import.meta.env.VITE_SERVER ?? ''
 }
 
 /** 填的地址末尾不要斜杠，也不要 /api；没写 http 的按 https 算 */
 export function setServer(address: string) {
   if (!serverEditable) return
   let v = address.trim().replace(/\/+$/, '').replace(/\/api$/, '')
-  if (v && !/^https?:\/\//.test(v)) v = 'https://' + v
-  if (v) localStorage.setItem(SERVER, v)
-  else localStorage.removeItem(SERVER)
+  if (v && !/^https?:\/\//i.test(v)) v = 'https://' + v
+  if (device && v) {
+    try {
+      const u = new URL(v)
+      if (u.href === u.origin + '/') v = u.origin
+    } catch { /* 在提交时统一给出格式提示 */ }
+  }
+  localStorage.setItem(SERVER, v)
 }
 
 /**
@@ -61,23 +67,53 @@ export const scope = () => (inApp ? server() + '|' : '')
 
 // ---------- 凭证 ----------
 
-let token = inApp ? localStorage.getItem(TOKEN) : null
+let token = inApp && !device ? localStorage.getItem(TOKEN) : null
+let tokenServer = server()
+let debug = false
 
-/** App 的登录凭证。网页用 Cookie，这里一直是空的。上架前换成存在系统的安全存储里（iPhone 的钥匙串、安卓的密钥库） */
+/** 在发出第一个 /me 前完成。安卓读不到系统密钥时禁止回落到明文存储。 */
+export async function restoreSession() {
+  if (!device) return
+  localStorage.removeItem(TOKEN)
+  const state = await device.restore({ server: tokenServer })
+  debug = state.debug
+  if (!debug && (serverEditable || !validServer(tokenServer, false))) throw new Error('正式版未配置 HTTPS 服务器，请联系管理员')
+  token = state.token ?? null
+}
+
+export function serverError() {
+  if (device && !validServer(server(), debug)) return debug
+    ? '请填 HTTPS 服务器地址，本机调试可用 http://127.0.0.1:8000'
+    : '请检查 HTTPS 服务器地址'
+  return ''
+}
+
 export const credential = {
-  get: () => token,
-  set(value: string | null) {
+  get: () => server() === tokenServer ? token : null,
+  async set(value: string | null) {
     if (!inApp) return
-    token = value
-    if (value) localStorage.setItem(TOKEN, value)
+    const address = server()
+    token = null
+    if (device) await device.store({ server: address, token: value })
+    else if (value) localStorage.setItem(TOKEN, value)
     else localStorage.removeItem(TOKEN)
+    tokenServer = address
+    token = value
   },
+}
+
+export async function changeServer() {
+  await credential.set(null)
+  // 空值显式覆盖测试包的默认地址，避免 /open 再次触发同一台服务器的升级要求。
+  setServer('')
+  location.replace('/')
 }
 
 // ---------- 文件和打印 ----------
 
-/** 保存导出的文件。网页交给浏览器下载；Windows 客户端弹出“另存为”；手机 App 接上“保存或分享”之前，先和网页一样 */
+/** 保存导出的文件。网页交给浏览器下载；Windows 客户端弹出“另存为”；安卓用系统文件选择器 */
 export async function save(blob: Blob, name: string) {
+  if (device) return saveDocument(blob, name)
   if (window.erpDesktop?.save) {
     await window.erpDesktop.save(await blob.arrayBuffer(), name)
     return
@@ -90,9 +126,10 @@ export async function save(blob: Blob, name: string) {
 
 /**
  * 打印当前页面，返回是不是真的交给了打印，交给了才记一次打印。
- * 网页用浏览器的打印；Windows 客户端直接打到选好的打印机；手机 App 接上 AirPrint 之前不能打，返回 false。
+ * 网页用浏览器的打印；Windows 客户端直接打到选好的打印机；安卓等待系统接单或小票写入，取消不计数。
  */
-export async function print(): Promise<boolean> {
+export async function print(receipt?: { lines: string[]; width: number }): Promise<boolean> {
+  if (printer) return (await printer.print(receipt ?? {})).submitted
   if (window.erpDesktop?.print) return window.erpDesktop.print()
   if (inApp) return false
   window.print()
@@ -151,21 +188,21 @@ export function useBack(level: number, run: () => boolean) {
   return () => goBack(self.current)
 }
 
-// ---------- iOS 的原生导航栏和标签栏 ----------
+// ---------- 手机的原生导航栏和标签栏 ----------
 
 /**
- * iOS App 的导航栏和标签栏是原生的（apps/mobile/ios/App/App/NativeBars.swift），页面只告诉它显示什么：
+ * 手机 App 的导航栏和标签栏是原生的，页面只告诉它显示什么：
  * 要不要导航栏、标题、要不要返回按钮、要不要标签栏、选中哪个标签、是不是正弹着面板。用户点了标签或返回，原生发回 tab、back 事件。
- * 原生外壳登记了 Bars 插件才用原生栏，没有就退回页面自己画的，不会两边都没有。安卓暂时用页面自己画的。
+ * 原生外壳登记了 Bars 插件才用原生栏，没有就退回页面自己画的，不会两边都没有。安卓和 iOS 使用同一份状态。
  */
-export const nativeBars = platform === 'ios' && Capacitor.isPluginAvailable('Bars')
+export const nativeBars = (platform === 'ios' || platform === 'android') && Capacitor.isPluginAvailable('Bars')
 
 type Bar = { nav: boolean; title: string; back: boolean; tabs: boolean; tab: string | null; modal: boolean }
 export type Tab = { id: string; title: string; icon: string }      // icon 是苹果的 SF Symbols 名字
 
 interface BarsPlugin {
   setTabs(o: { items: Tab[] }): Promise<void>
-  setPage(o: Bar): Promise<void>
+  setPage(o: Bar & { systemBack: boolean }): Promise<void>
   addListener(event: 'tab' | 'back', f: (data: { id?: string }) => void): Promise<PluginListenerHandle>
 }
 
@@ -186,7 +223,9 @@ export function bars(change: Partial<Bar>) {
   queued = true
   queueMicrotask(() => {
     queued = false
-    Bars.setPage({ ...bar }).catch(() => {})
+    const path = location.pathname
+    const systemBack = bar.back || (bar.nav && path !== '/' && path !== '/vendor')
+    Bars.setPage({ ...bar, systemBack }).catch(() => {})
   })
 }
 
@@ -198,11 +237,12 @@ export const setTabs = (items: Tab[]) => void Bars?.setTabs({ items }).catch(() 
 let modals = 0
 
 /** 页面弹出面板或对话框时调用：原生标签栏先收起来，不然会压住面板的底部 */
-export function useModal() {
+export function useModal(open = true) {
   useEffect(() => {
+    if (!open) return
     bars({ modal: ++modals > 0 })
     return () => bars({ modal: --modals > 0 })
-  }, [])
+  }, [open])
 }
 
 /** 听原生标签栏的点击，组件卸载时自动停听 */
@@ -298,3 +338,5 @@ export async function rememberPassword(user: string, password: string) {
   const saving = Face.savePassword({ host: new URL(server()).host, user, password }).catch(() => {})
   await Promise.race([saving, new Promise((r) => setTimeout(r, 30000))])
 }
+/** App 的浏览历史还可能包含登录页或上一家企业，只退当前路由栈。 */
+export const canGoBack = () => inApp ? (history.state?.idx ?? 0) > 0 : history.length > 1

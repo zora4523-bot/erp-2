@@ -30,14 +30,20 @@ type: docs
 
 ## 手机 App `apps/mobile`
 
-Capacitor 9 的工程，只是个壳：把 `apps/web` 打包好的页面装进去，界面和功能都不在这里写。用什么、怎么开发、做到哪一步见 [iOS App](/docs/ios/)。
+Capacitor 9 的工程，只是个壳：把 `apps/web` 打包好的页面装进去，界面和功能都不在这里写。`capacitor.config.json` 写着包名（现在是临时的 `com.erp2.app`，上架前要换）、名字和页面从哪来。各端怎么开发、做到哪一步见 [iOS App](/docs/ios/) 和[安卓 App](/docs/android/)，两端一起排的计划见[手机和电脑 App](/docs/apps/)。
 
 | 位置 | 内容 |
 |---|---|
-| `capacitor.config.json` | App 的包名（现在是临时的 `com.erp2.app`，上架前要换）、名字、页面从哪来 |
-| `ios/App/` | Xcode 工程。`App/NativeBars.swift` 是半原生外壳（原生导航栏、标签栏和 `Bars` 插件），`App/FaceLogin.swift` 是面容 ID 登录和记住密码，`App/Info.plist` 是权限说明和网络设置，`App/Assets.xcassets` 是图标和启动图 |
+| `ios/App/App/NativeBars.swift` | iOS 半原生外壳：原生导航栏、标签栏和 `Bars` 插件 |
+| `ios/App/App/FaceLogin.swift` | 面容 ID 登录和记住密码 |
+| `ios/App/App/Info.plist`、`Assets.xcassets` | 权限说明、网络设置，图标和启动图 |
+| `android/.../MainActivity.java`、`BarsPlugin.java` | 安卓：注册插件、原生导航栏和标签栏、系统返回、键盘与系统栏留白 |
+| `android/.../DevicePlugin.java`、`ScanActivity.java` | 扫码、系统文件选择与分块写入、提醒开关 |
+| `android/.../PrinterPlugin.java`、`Receipt.java` | 系统打印、已配对的经典蓝牙小票机、中文小票编码 |
+| `android/.../SessionStore.java`、`ReminderJob.java` | 加密存取登录凭证、后台检查待办 |
+| `android/app/src/test`、`android/app/src/androidTest` | JVM 单元测试、模拟器或专用测试机的设备测试 |
 
-`make ios` 打包页面、同步进 iOS 工程、打开 Xcode，在 Xcode 里点运行就能在模拟器或真机上跑。开发时在登录页的“服务器地址”填 `http://127.0.0.1:8000`；只有本机和局域网的地址能用 http，正式服务器必须是 https。
+安卓的 Java 代码都在 `android/app/src/main/java/com/erp2/app/`，上表用 `android/...` 代替这段路径。`make ios` 打测试包、同步进 iOS 工程、打开 Xcode；`make android` 打安卓调试包。开发时在登录页的“服务器地址”填 `http://127.0.0.1:8000`；正式服务器必须是 https。
 
 ## 页面 `apps/web/src`
 
@@ -45,8 +51,10 @@ Capacitor 9 的工程，只是个壳：把 `apps/web` 打包好的页面装进�
 |---|---|
 | `main.tsx` | 页面地址和登录前后的切换 |
 | `shell.tsx` | 电脑的侧边菜单，手机的底部导航和“开单”按钮 |
-| `api.ts` | 调接口、出错提示、安全重试、缓存刷新；App 里带凭证和版本号 |
-| `native.ts` | 和平台有关的事都在这里：在网页、iOS、安卓还是 Windows，连哪台服务器，凭证放哪，文件怎么存，怎么打印，要不要升级，告诉 iOS 原生导航栏和标签栏显示什么，以及面容 ID 的钥匙串和请 iPhone 记住密码 |
+| `api.ts` | 调接口、出错提示、安全重试、缓存刷新；App 里带凭证和版本号，处理版本过旧和登录失效 |
+| `native.ts` | 和平台有关的事都在这里：在网页、iOS、安卓还是 Windows，连哪台服务器，凭证放哪，文件怎么存，怎么打印，要不要升级，返回顺序，原生导航栏和标签栏显示什么，以及面容 ID 的钥匙串和请 iPhone 记住密码 |
+| `android.ts` | 安卓设备接口：凭证、文件、打印、扫码、提醒 |
+| `mobile.tsx` | 页面中的扫码按钮和待办提醒开关 |
 | `face.ts` | 面容 ID 登录的开启、关闭，改密码后换新钥匙，密码登录后问要不要开 |
 | `session.tsx` | 当前账号、企业、权限，以及零点刷新“今天” |
 | `ui.tsx` | 通用部件：选择框（手机上是从底部弹出的列表）、对话框、提示 |

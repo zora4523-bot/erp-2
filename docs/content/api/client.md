@@ -17,7 +17,7 @@ type: docs
 
 ## 手机和电脑 App
 
-App 里的页面不在服务器的地址上：iOS 是 `capacitor://localhost`，安卓是 `https://localhost`。服务器只按 `ERP_APP_ORIGINS` 放行这些地址的跨域请求，而且不接受带 Cookie 的跨域请求，所以 App 一律用凭证登录，自己也不带 Cookie。
+App 里的页面不在服务器的地址上：iOS 是 `capacitor://localhost`，安卓是 `https://localhost`。服务器按 `ERP_APP_ORIGINS` 放行这些来源，不返回允许带凭据跨域的响应头。App 自己不带 Cookie，用登录凭证访问接口。
 
 - 登录时带 `X-ERP-App: 1`，把回复里的 `token` 收好，之后每个请求带 `Authorization: Bearer <token>`。退出登录时丢掉它。
 - 每个请求带 `X-ERP-Version: <App 版本>`。低于 `ERP_MIN_APP_VERSION` 时回复 426 和 `code: upgrade`，`need` 是至少要升到的版本，App 要整页提示升级。
@@ -25,6 +25,16 @@ App 里的页面不在服务器的地址上：iOS 是 `capacitor://localhost`，
 - 面容 ID 登录：登录后 `POST /api/devices`，内容 `{"name": "iPhone"}`，回复 `{"id", "secret"}`。`secret` 只给这一次，App 存进钥匙串。下次刷脸取出来，`POST /api/login/device`，内容 `{"id", "secret"}`，回复和密码登录一样。钥匙作废或不对时回复 401，App 要删掉本机记录、改用密码登录；连错几次和密码一样回复 429。关掉用 `DELETE /api/devices/{id}`，只能关自己的。改密码、被重设密码时，这个账号的设备钥匙全部作废。
 
 这些都由 `apps/web/src/native.ts` 和 `api.ts` 处理好了，页面不用管自己在哪一端。
+
+### 安卓后台待办
+
+`GET /api/home/reminders` 使用同一登录凭证和版本号。`scope` 是当前账号和企业编号的组合，`counts` 按首页待办链接统计，只含当前岗位、仓库和本人范围内数量大于零的分类。下面是示意回复。
+
+```json
+{"scope":"1:2","counts":{"/docs/sale?status=draft":2,"/stock?state=low":1}}
+```
+
+系统任务会比对本机登记的身份和分类数量。身份不符、登录失效、企业不可用或版本过旧时停止，网络出错则保留上次成功的结果。锁屏通知不包含账号、企业、金额、单号或具体数量。详见[安卓 App](/docs/android/)。
 
 ## 数字和日期
 
@@ -83,4 +93,5 @@ Content-Type: application/json
 - 开单、收付款带着同一个 `key` 重试。服务端按企业和请求键去重，核对内容并提交确认写入后返回原单，不会开出两张。内容改过再用同一个 `key` 提交会得到 409 `repeated`。
 - 审核、反审核、作废、终止也可以重试。单据已经是要的状态时，服务器直接回复成功，不会做两次。
 - 网页遇到 503 `retry` 或网络中断时，只自动重试上面这几种请求。改资料、改设置这类请求交给用户决定。
+- 打印次数的动作 `printed` 每次都会增加一次，网络中断时不要自动重发。安卓在系统接单、小票机回报有纸或操作员确认出纸后才请求记次。成功回复是最新单据，详情页显示其中的 `printed` 次数。
 - 改商品和客户时带上打开时拿到的 `version`。别人改过就会得到 409 `changed`，重新打开再改。
