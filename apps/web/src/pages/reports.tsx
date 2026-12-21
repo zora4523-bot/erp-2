@@ -1,6 +1,8 @@
 import { Download } from 'lucide-react'
 import { useState } from 'react'
 import { download, useGet, type Row } from '../api'
+import { SalesAnalysis, SalesViewSwitch } from '../features/sales-analysis'
+import './reports.css'
 import { big, money, qty } from '../format'
 import { useMe } from '../session'
 import { Combo, Empty, List, Loading, Page, Pick, Range, Search, useFilters, useNarrow, useSubmit, type Column } from '../ui'
@@ -11,10 +13,15 @@ const Rate = ({ r }: { r: Row }) => <>{big(r.amount).gt(0) ? `${big(r.profit).di
 
 export function Trade({ side }: { side: 'sales' | 'purchases' }) {
   const sale = side === 'sales', { today, cost } = useMe(), small = useNarrow()
-  const [f, set, page] = useFilters({ group: 'product', since: today.slice(0, 8) + '01', until: today, q: '', party: '', party_name: '', warehouse: '', category: '', sort: 'amount' }), { party_name, ...params } = f
+  const [f, set, page] = useFilters({ group: 'product', since: today.slice(0, 8) + '01', until: today, q: '', party: '', party_name: '', warehouse: '', category: '', sort: 'amount', view: 'table' }), { party_name, view, ...params } = f
+  const chart = sale && view === 'chart'
   const ask = { ...params, since: f.since || '2000-01-01', until: f.until || today }
-  const data = useGet(`/reports/${side}`, { ...ask, page, size: 50 }), homes = useGet('/warehouses'), groups = useGet('/categories'), d = data.data
-  const [save] = useSubmit(() => download('/export/sales', ask))
+  const data = useGet(chart ? null : `/reports/${side}`, { ...ask, page, size: 50 }, { keep: !sale })
+  const homes = useGet('/warehouses'), groups = useGet('/categories'), d = data.data
+  const [save, busy] = useSubmit(() => download('/export/sales', chart ? { ...ask, group: 'day' } : ask))
+  const switchView = (next: 'chart' | 'table') => {
+    if ((next === 'chart') !== chart) set({ view: next, group: 'day', sort: 'amount' })
+  }
   const list = GROUPS.filter(([g]) => sale || g !== 'salesman').map(([g, t]) => [g, g === 'party' && !sale ? '按供应商' : t] as [string, string]), what = list.find(([g]) => g === f.group)?.[1].slice(1) ?? '商品'
   const profit = sale && cost, item = f.group === 'product'
   const columns: Column[] = [
@@ -22,23 +29,35 @@ export function Trade({ side }: { side: 'sales' | 'purchases' }) {
     { title: sale ? '销售额' : '进货额', num: true, show: (r) => <span className="strong">{money(r.amount)}</span> }, { title: '其中退货', num: true, show: (r) => (big(r.returned).gt(0) ? money(r.returned) : '') },
     { title: '成本', num: true, hide: !profit, show: (r) => money(r.cost) }, { title: '毛利', num: true, hide: !profit, show: (r) => <span className={big(r.profit).lt(0) ? 'bad-text' : ''}>{money(r.profit)}</span> }, { title: '毛利率', num: true, hide: !profit, show: (r) => <Rate r={r} /> }]
   return (
-    <Page title={sale ? '销售统计' : '进货统计'} actions={sale && <button className="btn" onClick={() => save()}><Download size={16} />{!small && '导出'}</button>}>
-      <div className="filters card" style={{ marginBottom: 16 }}>
+    <Page title={sale ? '销售统计' : '进货统计'} actions={sale && <>
+      <SalesViewSwitch view={chart ? 'chart' : 'table'} onChange={switchView} />
+      <button className="btn" aria-label="导出" disabled={busy} onClick={() => save()}><Download size={16} />{!small && '导出'}</button>
+    </>}>
+      <div className={sale ? 'filters card report-period' : 'filters card'} style={{ marginBottom: 16 }}>
         <Range since={f.since} until={f.until} today={today} onChange={(since, until) => set({ since, until })} />
-        <Pick aria-label="怎么汇总" value={f.group} onChange={(group) => set({ group })} options={list} />
+        <Pick aria-label="怎么汇总" value={chart ? 'day' : f.group} onChange={(group) => set({ group, ...(chart && group !== 'day' ? { view: 'table' } : {}) })} options={list} />
         <Combo text={party_name} placeholder={sale ? '全部客户' : '全部供应商'} load={(q, more) => ['/parties', { kind: sale ? 'customer' : 'supplier', q, size: more.size }]} show={(r) => r.name} onPick={(r) => set({ party: String(r.id), party_name: r.name })} onClear={() => set({ party: '', party_name: '' })} />
         {(homes.data?.rows.length ?? 0) > 1 && <Pick aria-label="仓库" value={f.warehouse} empty="全部仓库" onChange={(warehouse) => set({ warehouse })} options={homes.data.rows.map((w: Row) => [w.id, w.name])} />}
         {(groups.data?.rows.length ?? 0) > 0 && <Pick aria-label="分类" value={f.category} empty="全部分类" onChange={(category) => set({ category })} options={groups.data.rows.map((c: Row) => [c.id, c.name])} />}
         <Search value={f.q} onChange={(q) => set({ q })} placeholder="搜商品或往来单位" />
       </div>
-      {d && d.count > 0 && <div className="stats" style={{ marginBottom: 16 }}>
-        <div className="stat"><span>{sale ? '销售额' : '进货额'}</span><b>{money(d.amount)}</b>{big(d.returned).gt(0) && <small>已减去退货 {money(d.returned)}</small>}</div><div className="stat"><span>数量</span><b>{qty(d.qty)}</b></div>
-        {profit && <><div className="stat"><span>成本</span><b>{money(d.cost)}</b></div><div className="stat"><span>毛利</span><b className={big(d.profit).lt(0) ? 'bad-text' : ''}>{money(d.profit)}</b><small>毛利率 <Rate r={d} /></small></div></>}</div>}
-      <div className="card">
-        {!['day', 'month'].includes(f.group) && d?.count > 1 && <div className="filters"><div className="chips">{[['amount', sale ? '按销售额排' : '按进货额排'], ['qty', '按数量排'], ...(profit ? [['profit', '按毛利排']] : [])].map(([v, t]) => <button key={v} className={`chip ${f.sort === v ? 'on' : ''}`} onClick={() => set({ sort: v })}>{t}</button>)}</div></div>}
-        <List data={data} columns={columns} dense onPage={(n) => set({ page: String(n) })} empty="这段时间没有数据"
-          card={(r) => <><div className="line"><b className="ell">{r.name}</b><span className="amount">{money(r.amount)}</span></div><div className="line soft"><small>{item ? r.spec : `${r.docs} 张单`}　{qty(r.qty)}{r.unit}</small>{profit && <small>毛利 {money(r.profit)}</small>}</div></>} />
-      </div>
+      {chart ? (
+        <SalesAnalysis
+          filters={{ since: ask.since, until: ask.until, q: ask.q, party: ask.party, warehouse: ask.warehouse, category: ask.category }}
+          onSwitchToTable={() => switchView('table')}
+        />
+      ) : (
+        <>
+          {d && d.count > 0 && <div className="stats" style={{ marginBottom: 16 }}>
+            <div className="stat"><span>{sale ? '销售额' : '进货额'}</span><b>{money(d.amount)}</b>{big(d.returned).gt(0) && <small>已减去退货 {money(d.returned)}</small>}</div><div className="stat"><span>数量</span><b>{qty(d.qty)}</b></div>
+            {profit && <><div className="stat"><span>成本</span><b>{money(d.cost)}</b></div><div className="stat"><span>毛利</span><b className={big(d.profit).lt(0) ? 'bad-text' : ''}>{money(d.profit)}</b><small>毛利率 <Rate r={d} /></small></div></>}</div>}
+          <div className="card">
+            {!['day', 'month'].includes(f.group) && d?.count > 1 && <div className="filters"><div className="chips">{[['amount', sale ? '按销售额排' : '按进货额排'], ['qty', '按数量排'], ...(profit ? [['profit', '按毛利排']] : [])].map(([v, t]) => <button key={v} className={`chip ${f.sort === v ? 'on' : ''}`} onClick={() => set({ sort: v })}>{t}</button>)}</div></div>}
+            <List data={data} columns={columns} dense onPage={(n) => set({ page: String(n) })} empty="这段时间没有数据"
+              card={(r) => <><div className="line"><b className="ell">{r.name}</b><span className="amount">{money(r.amount)}</span></div><div className="line soft"><small>{item ? r.spec : `${r.docs} 张单`}　{qty(r.qty)}{r.unit}</small>{profit && <small>毛利 {money(r.profit)}</small>}</div></>} />
+          </div>
+        </>
+      )}
     </Page>
   )
 }

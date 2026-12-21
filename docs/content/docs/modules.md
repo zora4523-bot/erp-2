@@ -41,6 +41,7 @@ type: docs
 | `format.ts` | 金额、数量、日期的显示 |
 | `kinds.ts` | 单据种类的名字和颜色 |
 | `pages/` | 各个页面：首页、单据列表和开单、单据详情、商品、往来、库存、收付款、报表、员工和设置、打印、厂商后台 |
+| `features/sales-analysis/` | 销售统计的按天曲线图表、分页取齐与局部样式 |
 | `style.css` | 全部样式 |
 
 ## 测试 `apps/server/tests`
