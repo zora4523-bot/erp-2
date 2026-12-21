@@ -1,6 +1,6 @@
 ---
 title: "测试"
-description: "六组测试各测什么，怎么只跑一组，业务测试核对哪些账。"
+description: "七组测试各测什么，怎么只跑一组，业务测试核对哪些账。"
 weight: 10
 type: docs
 ---
@@ -8,7 +8,7 @@ type: docs
 ## 怎么跑
 
 ```sh
-make -j6 test-app            # 六组同时跑
+make -j6 test-app            # 并行跑七组测试
 make test-app-move           # 只跑迁移、单户恢复和附件
 make test-app-flow           # 只跑业务流程这一组
 cd apps/server && ../../.venv-app/bin/python -m unittest tests.test_flow.Flow.test_average_cost_sample   # 只跑一个
@@ -16,7 +16,7 @@ cd apps/server && ../../.venv-app/bin/python -m unittest tests.test_flow.Flow.te
 
 每组测试自己在临时目录里起一个 PostgreSQL 18，关掉落盘同步换取速度，跑完就删，不碰 `.lab/` 里的数据。程序用真实的 HTTP 服务跑在随机端口上，测试像页面一样调接口。每个测试开一家新企业，彼此不影响。
 
-## 六组测试
+## 七组测试
 
 | 组 | 测什么 |
 |---|---|
@@ -26,6 +26,7 @@ cd apps/server && ../../.venv-app/bin/python -m unittest tests.test_flow.Flow.te
 | `load` | 很多人同时用：抢最后几件、连点保存、同时审核和作废、同时核销、同时注册，以及 4 家企业乱序做 300 步。不超卖、不重复、不卡死，账始终对得上 |
 | `move` | 一边开单一边在两个业务库之间来回搬，不丢不重；搬家失败不影响使用；只找回一家，别家不动；图片存取。对象存储用的是测试里的替身，不是真的 OSS |
 | `sheets` | Excel 模板、导入、导出，以及分摊、取整这些算钱的小函数 |
+| `profit_export` | 经营利润导出 Excel：逐项核对报表口径、收支明细、新增费用、退货、空期间、跨企业隔离与权限拒绝 |
 
 ## 恢复测试的边界
 

@@ -88,7 +88,7 @@ def route(router: APIRouter, method: str, path: str, perm: str | None = None, **
         handler.__signature__ = sig.replace(parameters=[p.replace(kind=p.KEYWORD_ONLY) for p in params]
                                             + [inspect.Parameter("who", inspect.Parameter.KEYWORD_ONLY, annotation=Annotated[Who, Depends(current)])], return_annotation=sig.empty)
         handler.__name__, handler.__doc__ = fn.__name__, fn.__doc__
-        router.add_api_route(path, handler, methods=[method], response_class=Reply, **opts)
+        router.add_api_route(path, handler, methods=[method], response_class=opts.pop("response_class", Reply), **opts)
         return fn
     return deco
 
