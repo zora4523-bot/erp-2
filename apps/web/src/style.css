@@ -439,6 +439,16 @@ html.native-bars body::before { display: none; }
 html.native-bars .shell { padding-bottom: env(safe-area-inset-bottom); }
 html.native-bars .page-head:has(> .page-title:empty):not(:has(> .actions)) { display: none; }
 
+/* dialog 在顶层渲染，不会继承 .shell 的顶部留白。长面板也得让开原生导航栏。 */
+html.native-bars .sheet { top: env(safe-area-inset-top, 0px); }
+html.native-bars .sheet, html.native-bars .sheet-in {
+  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 48px);
+}
+@media (max-width: 899px) {
+  html.native-bars .sheet, html.native-bars .sheet-in {
+    max-height: min(92dvh, calc(100dvh - env(safe-area-inset-top, 0px) - 8px));
+  }
+}
 
 .barcode-input { display: flex; align-items: center; gap: 6px; }
 .barcode-input input { min-width: 0; flex: 1; }
