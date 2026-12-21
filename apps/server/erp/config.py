@@ -12,7 +12,7 @@ def flag(name: str, default: bool) -> bool:
 
 # 平台库一个，业务库可以有好几个。程序账号 erp_app 没有改表的权限
 DB_URLS: dict[str, str] = json.loads(os.environ.get("DB_URLS", "{}"))
-DB_OWNER_URLS: dict[str, str] = json.loads(os.environ.get("DB_OWNER_URLS", "{}"))      # 只有建表升级时才用
+DB_OWNER_URLS: dict[str, str] = json.loads(os.environ.get("DB_OWNER_URLS", "{}"))      # 仅部署和运维命令使用，禁止传入常驻服务
 POOL_MAX = int(os.environ.get("DB_POOL_MAX", "10"))
 TIMEZONE = os.environ.get("ERP_TIMEZONE", "Asia/Shanghai")      # “今天”按哪里的时间算，和服务器自己的设置无关
 # 对外用 HTTPS 时必须打开，登录凭证就只会走加密连接

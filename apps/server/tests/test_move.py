@@ -1,5 +1,8 @@
 """搬家、从备份找回，和附件放对象存储。"""
 import asyncio
+import os
+import subprocess
+import sys
 import threading
 import time
 import unittest
@@ -94,15 +97,21 @@ class Move(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, why):
                 asyncio.run(move(s.id, to))
 
+    def backup(self, s):
+        async def backup():
+            a, b = [await asyncpg.connect(DB.url("erp_owner", n)) for n in ("biz0", "biz1")]
+            try:
+                await copy(a, b, s.id)
+            finally:
+                await a.close()
+                await b.close()
+        asyncio.run(backup())
+
     def test_restore_one_company(self):
         """用 biz1 充当备份恢复出来的临时库：拷回来以后只有这一家回到从前。"""
         s, other = self.filled(), self.filled()
 
-        async def backup():
-            a, b = [await asyncpg.connect(DB.url("erp_owner", n)) for n in ("biz0", "biz1")]
-            await copy(a, b, s.id)
-            await a.close(), await b.close()
-        asyncio.run(backup())
+        self.backup(s)
         before, n = s.get(f"/products/{s.p}"), self.docs(s, "biz0")
         s.doc("sale", [(s.p, 5, 9)], party=s.walkin)
         s.put("/settings", {"name": "改坏了"})
@@ -111,12 +120,111 @@ class Move(unittest.TestCase):
         url, seen = DB.url("erp_owner", "biz1"), []
         self.assertIsNone(asyncio.run(restore(s.id, url, lambda x: seen.extend(x))))
         self.assertIn(("doc", n + 1, n), seen)
+        self.assertIn(("tenant", 1, 1), seen)
+        self.assertIn(("file", 1, 1), seen)
         self.assertEqual(self.docs(s, "biz0"), n + 1)
         self.assertGreater(asyncio.run(restore(s.id, url, lambda _: True)), 0)
         self.assertEqual((s.get(f"/products/{s.p}"), self.docs(s, "biz0")), (before, n))
         self.assertEqual(s.get("/me")["company"]["name"], "测试企业")       # tenant 表也要跟着回来
         self.assertEqual(self.docs(other, "biz0"), kept)
+        self.assertEqual(s.get(f"/files/{s.file}"), PNG)
+        check(self, other.id)
         s.doc("sale", [(s.p, 1, 9)], party=s.walkin)
+        check(self, s.id)
+
+    def test_restore_cli_can_rebuild_missing_tenant(self):
+        # 用 biz0 模拟隔离备份，平台目录当前指向尚无该企业的 biz1。
+        empty = self.filled()
+        employee = empty.staff()
+        rows("UPDATE company SET db = 'biz1', frozen = true WHERE id = $1", empty.id, db_name="platform")
+
+        def run(answer):
+            return subprocess.run([sys.executable, "-B", "-m", "erp", "restore", str(empty.id)],
+                                  input=f"{answer}\n", text=True, capture_output=True, check=True, timeout=20,
+                                  env=os.environ | {"ERP_RESTORE_URL": DB.url("erp_owner", "biz0")}).stdout
+
+        self.assertIn("没有动任何数据", run(empty.id + 1))
+        self.assertFalse(rows("SELECT id FROM tenant WHERE id = $1", empty.id, db_name="biz1"))
+        self.assertIn("已恢复", run(empty.id))
+        self.assertTrue(rows("SELECT frozen FROM company WHERE id = $1", empty.id, db_name="platform")[0]["frozen"])
+        rows("UPDATE company SET frozen = false WHERE id = $1", empty.id, db_name="platform")
+        self.assertEqual(empty.get("/me")["company"]["id"], empty.id)
+        with self.assertRaises(Fail) as denied:
+            employee.get("/products")
+        self.assertEqual(denied.exception.status, 403)
+        self.assertEqual(empty.get("/warehouses")["rows"][0]["id"], empty.wh)
+        self.assertEqual(empty.get(f"/files/{empty.file}"), PNG)
+        self.assertEqual(self.docs(empty, "biz1"), self.docs(empty, "biz0"))
+        for name, sql in CHECKS.items():
+            self.assertFalse(rows(sql, empty.id, db_name="biz1"), name)
+
+    def test_restore_keeps_revocations_and_issued_numbers(self):
+        s = self.filled()
+        staff = s.staff()
+        self.backup(s)
+        s.put(f"/members/{staff.account}", {"name": "离职", "role": "sales", "active": False})
+        added = s.staff()
+        last = s.doc("sale", [(s.p, 1, 9)], party=s.walkin)
+        issued = s.get(f"/docs/{last}")["no"]
+        asyncio.run(restore(s.id, DB.url("erp_owner", "biz1"), lambda _: True))
+        with self.assertRaises(Fail) as denied:
+            staff.get("/products")
+        self.assertEqual(denied.exception.status, 403)
+        added.get("/products")
+        new = s.doc("sale", [(s.p, 1, 9)], party=s.walkin)
+        self.assertNotEqual(s.get(f"/docs/{new}")["no"], issued)
+        check(self, s.id)
+
+    def test_restore_rejects_wrong_sources_before_confirmation(self):
+        s = self.filled()
+        agree = mock.Mock(return_value=True)
+        url = DB.url("erp_owner", "biz1")
+        for source, reason in [(DB.url("erp_owner", "biz0"), "同一个库"), (url, "没有企业")]:
+            with self.assertRaisesRegex(RuntimeError, reason):
+                asyncio.run(restore(s.id, source, agree))
+        self.backup(s)
+        rows("INSERT INTO schema_version(name) VALUES ('test_future.sql')", db_name="biz1")
+        try:
+            with self.assertRaisesRegex(RuntimeError, "版本不同"):
+                asyncio.run(restore(s.id, url, agree))
+        finally:
+            rows("DELETE FROM schema_version WHERE name = 'test_future.sql'", db_name="biz1")
+        rows("UPDATE member SET account = -1 WHERE company = $1 AND role = 'owner'", s.id, db_name="biz1")
+        with self.assertRaisesRegex(RuntimeError, "老板与平台不符"):
+            asyncio.run(restore(s.id, url, agree))
+        rows("UPDATE tenant SET frozen = true WHERE id = $1", s.id, db_name="biz1")
+        with self.assertRaisesRegex(RuntimeError, "停用"):
+            asyncio.run(restore(s.id, url, agree))
+        agree.assert_not_called()
+        check(self, s.id)
+
+    def test_restore_locks_only_selected_company_during_preview(self):
+        s, other = self.filled(), self.filled()
+        self.backup(s)
+
+        def cancel(_):
+            # 另一个连接模拟正在进来的请求和搬库命令。
+            self.assertFalse(rows("SELECT pg_try_advisory_xact_lock_shared($1) AS ok", s.id)[0]["ok"])
+            self.assertFalse(rows("SELECT id FROM company WHERE id = $1 FOR UPDATE SKIP LOCKED", s.id, db_name="platform"))
+            other.doc("sale", [(other.p, 1, 9)], party=other.walkin)
+            return False
+
+        self.assertIsNone(asyncio.run(restore(s.id, DB.url("erp_owner", "biz1"), cancel)))
+        s.doc("sale", [(s.p, 1, 9)], party=s.walkin)
+        check(self, other.id)
+
+    def test_restore_rolls_back_on_copy_error(self):
+        s = self.filled()
+        self.backup(s)
+        s.put("/settings", {"name": "保留现状"})
+        rows("UPDATE stock SET qty = -1 WHERE company = $1", s.id, db_name="biz1")
+        rows("ALTER TABLE stock ADD CONSTRAINT test_positive CHECK (company <> %d OR qty >= 0)" % s.id)
+        try:
+            with self.assertRaises(asyncpg.CheckViolationError):
+                asyncio.run(restore(s.id, DB.url("erp_owner", "biz1"), lambda _: True))
+        finally:
+            rows("ALTER TABLE stock DROP CONSTRAINT test_positive")
+        self.assertEqual(s.get("/me")["company"]["name"], "保留现状")
         check(self, s.id)
 
     def test_app_cannot_change_its_own_plan(self):

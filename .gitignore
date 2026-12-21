@@ -8,6 +8,8 @@
 .sources/
 .cache/
 .secrets/
+pigsty.yml
+erp-keys*.tgz
 *.p12
 *.pem
 *.key

@@ -1,0 +1,23 @@
+---
+# Pigsty 自带 81 条告警，但没有管数据库备份的，这里补两条
+# 放到 ~/pigsty/files/victoria/rules/erp-alert.yml；已经装好的，再执行 ./infra.yml -t vmetrics_config,vmalert
+groups:
+  - name: erp-backup
+    rules:
+      - alert: PostgresBackupStale        # 备份失败、从没备过、存储连不上，都会报
+        expr: |
+          pg_in_recovery{cls!="pg-tmp"} == 0 unless on (cls)
+          label_replace(min by (stanza) (pgbackrest_backup_since_last_completion_seconds) < 30 * 3600, "cls", "$1", "stanza", "(.*)")
+        for: 10m
+        labels: { level: 0, severity: CRIT, category: pgsql }
+        annotations:
+          summary: "{{ $labels.cls }} 没有 30 小时以内的备份"
+      - alert: PostgresArchiveStale
+        expr: |
+          (time() - pg_archiver_finish_time > 1200 or (pg_archiver_failed_count > 0 and pg_archiver_finish_count == 0))
+          and on (ins) pg_in_recovery == 0
+        for: 5m
+        labels: { level: 0, severity: CRIT, category: pgsql }
+        annotations:
+          summary: "{{ $labels.ins }} 的改动超过 20 分钟没传到对象存储。请尽快修，修好后手动做一次全量备份"
+...

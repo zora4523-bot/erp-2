@@ -5,7 +5,7 @@ hero:
     - words: [{ text: 多企业进销存 }]
     - words: [{ text: 开发手册 }]
   title_size: 4.1rem
-  lead: 一个程序服务所有企业，电脑和手机用浏览器就能开单。跟着一张销售单，看库存、成本和欠款怎样一步步变化。
+  lead: 多家企业共用一套程序，Pigsty 管理 PostgreSQL，业务数据按企业隔离。跟着一张销售单，看库存、成本和欠款怎样一步步变化。
   note: 第一版已能在本机运行，还没有上线
   note_icon: fa-solid fa-code-branch
   actions:
@@ -34,6 +34,6 @@ cards:
       icon: fa-solid fa-code
       url: api/
     - title: 跑测试
-      desc: 五组测试用临时数据库核对库存、成本、往来和资金。
+      desc: 六组测试用临时数据库核对库存、成本、往来和资金。
       icon: fa-solid fa-flask
       url: verify/labs/

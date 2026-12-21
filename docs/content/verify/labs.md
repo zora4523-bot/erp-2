@@ -1,6 +1,6 @@
 ---
 title: "测试"
-description: "六组测试各测什么，怎么只跑一组，每个测试结束后核对哪些账。"
+description: "六组测试各测什么，怎么只跑一组，业务测试核对哪些账。"
 weight: 10
 type: docs
 ---
@@ -9,6 +9,7 @@ type: docs
 
 ```sh
 make -j6 test-app            # 六组同时跑
+make test-app-move           # 只跑迁移、单户恢复和附件
 make test-app-flow           # 只跑业务流程这一组
 cd apps/server && ../../.venv-app/bin/python -m unittest tests.test_flow.Flow.test_average_cost_sample   # 只跑一个
 ```
@@ -26,7 +27,13 @@ cd apps/server && ../../.venv-app/bin/python -m unittest tests.test_flow.Flow.te
 | `move` | 一边开单一边在两个业务库之间来回搬，不丢不重；搬家失败不影响使用；只找回一家，别家不动；图片存取。对象存储用的是测试里的替身，不是真的 OSS |
 | `sheets` | Excel 模板、导入、导出，以及分摊、取整这些算钱的小函数 |
 
-## 每个测试结束都核对
+## 恢复测试的边界
+
+`test_move.py` 用临时 PostgreSQL 的两个业务库模拟隔离来源和当前库。实际调用命令行，先用错误编号取消，再从缺失企业主表的状态恢复。测试比较 `tenant.id`、明细、附件引用、账目、已发单号、现行授权和平台暂停状态。来源缺企业、老板不符、库版本不一致、误用当前库或停用副本时，在确认前拒绝。另用独立连接检查预览期间的企业锁，验证乙企业能开单。复制中途触发约束错误时，甲的原数据须完整保留。
+
+这些测试不经过 Pigsty、HAProxy 或 PgBouncer，也不执行真实的对象存储恢复。切主、备份留存和按时间点恢复按[上线清单](/verify/gates/)单独验收。
+
+## 业务测试核对的账目
 
 `tests/support.py` 里的 `check` 直接查库，核对下面这些等式。任何一条不成立，测试就失败：
 

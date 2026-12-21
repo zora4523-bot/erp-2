@@ -2,6 +2,7 @@
 import asyncio
 import getpass
 import os
+import select
 import sys
 
 import asyncpg
@@ -55,9 +56,11 @@ async def restore(company: int):
         print("表                现在        要拷的")
         for t, old, new in counts:
             print(f"{t:14}{old:>8}{new:>12}{'' if old == new else '   *'}")
-        return input(f"企业 {company} 会整个换成要拷的这份，之后开的单要补录。确定就输入企业编号：").strip() == str(company)
+        print(f"企业 {company} 已锁定。恢复将覆盖业务数据，保留现行员工授权和已发编号。请核对之后的单据和收付款。")
+        print("60 秒内输入企业编号确认，其他输入取消：", end="", flush=True)
+        return bool(select.select([sys.stdin], [], [], 60)[0]) and sys.stdin.readline().strip() == str(company)
     n = await go(company, source, agree)
-    print("没有动任何数据" if n is None else f"企业 {company} 已找回，共 {n} 行")
+    print("没有动任何数据" if n is None else f"企业 {company} 已恢复，复制来源 {n} 行。请核对员工、附件、单据和账目后再开放")
 
 
 match sys.argv[1:]:
