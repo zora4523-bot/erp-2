@@ -3,20 +3,24 @@ import datetime as dt
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 
 from .auth import route
 from .catalog import Page, Size, words
 from .db import Args, Work
 from .docs import DOC_HANDLERS
-from .report_scope import LINE_WAREHOUSE
+from .report_scope import DOC_MAKER, LINE_WAREHOUSE, SALES_STAFF
 from .rules import ZERO, Stop
 
 router = APIRouter(prefix="/api")
 
 PRICE_UNIT = Decimal("0.0001")
 RATE_UNIT = Decimal("0.0001")
+PCT_UNIT = Decimal("0.01")
 TYPES = ("purchase", "purchase_return", "sale", "sale_return")
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+EXPORT_LIMIT = 20000
+EXPORT_PAGE_SIZE = 500
 
 BASIS = {
     "unit": "base",
@@ -26,10 +30,36 @@ BASIS = {
 }
 
 GROUPS = {
-    "product": ("l.product", "max(p.name)", "max(p.code)", "max(p.spec)", "max(p.unit)"),
-    "day": ("d.date", "to_char(d.date, 'YYYY-MM-DD')", "''", "''", "''"),
-    "month": ("to_char(d.date, 'YYYY-MM')", "to_char(d.date, 'YYYY-MM')", "''", "''", "''"),
+    "product": ("l.product", "max(p.name)", "max(p.code)", "max(p.spec)", "max(p.brand)", "max(p.unit)"),
+    "day": ("d.date", "to_char(d.date, 'YYYY-MM-DD')", "''", "''", "''", "''"),
+    "month": ("to_char(d.date, 'YYYY-MM')", "to_char(d.date, 'YYYY-MM')", "''", "''", "''", "''"),
 }
+
+GROUP_LABELS = {"product": "按商品", "day": "按天", "month": "按月"}
+
+METRIC_HEADS = [
+    "销售单数",
+    "销售原量",
+    "销售退货量",
+    "销售净量",
+    "销售退货率(%)",
+    "销售原单额",
+    "销售退货额",
+    "销售均价",
+    "销售净额",
+    "进货单数",
+    "进货原量",
+    "进货退货量",
+    "进货净量",
+    "进货退货率(%)",
+    "进货原单额",
+    "进货退货额",
+    "进货均价",
+    "进货净额",
+    "销售成本",
+    "销售毛利",
+    "毛利率(%)",
+]
 
 
 def _div(num: Decimal, den: Decimal, unit: Decimal) -> Decimal | None:
@@ -37,6 +67,17 @@ def _div(num: Decimal, den: Decimal, unit: Decimal) -> Decimal | None:
         return None
     out = (num / den).quantize(unit, ROUND_HALF_UP)
     return ZERO if out == 0 else out
+
+
+def _pct(rate: Decimal | None) -> Decimal | None:
+    if rate is None:
+        return None
+    out = (rate * Decimal(100)).quantize(PCT_UNIT, ROUND_HALF_UP)
+    return ZERO if out == 0 else out
+
+
+def _num(val: Decimal) -> Decimal:
+    return ZERO if val == 0 else val
 
 
 def _metrics(r) -> dict:
@@ -52,27 +93,53 @@ def _metrics(r) -> dict:
     gross_profit = sale_net - sale_cost
     return {
         "buy_docs": r["buy_docs"],
-        "buy_qty": buy_qty,
-        "buy_return_qty": buy_return_qty,
-        "buy_net_qty": buy_qty - buy_return_qty,
+        "buy_qty": _num(buy_qty),
+        "buy_return_qty": _num(buy_return_qty),
+        "buy_net_qty": _num(buy_qty - buy_return_qty),
         "buy_return_rate": _div(buy_return_qty, buy_qty, RATE_UNIT),
-        "buy_gross_amount": buy_gross,
-        "buy_return_amount": buy_return,
+        "buy_gross_amount": _num(buy_gross),
+        "buy_return_amount": _num(buy_return),
         "buy_avg_price": _div(buy_gross, buy_qty, PRICE_UNIT),
-        "buy_net_amount": buy_net,
+        "buy_net_amount": _num(buy_net),
         "sale_docs": r["sale_docs"],
-        "sale_qty": sale_qty,
-        "sale_return_qty": sale_return_qty,
-        "sale_net_qty": sale_qty - sale_return_qty,
+        "sale_qty": _num(sale_qty),
+        "sale_return_qty": _num(sale_return_qty),
+        "sale_net_qty": _num(sale_qty - sale_return_qty),
         "sale_return_rate": _div(sale_return_qty, sale_qty, RATE_UNIT),
-        "sale_gross_amount": sale_gross,
-        "sale_return_amount": sale_return,
+        "sale_gross_amount": _num(sale_gross),
+        "sale_return_amount": _num(sale_return),
         "sale_avg_price": _div(sale_gross, sale_qty, PRICE_UNIT),
-        "sale_net_amount": sale_net,
-        "sale_cost": sale_cost,
-        "gross_profit": gross_profit,
+        "sale_net_amount": _num(sale_net),
+        "sale_cost": _num(sale_cost),
+        "gross_profit": _num(gross_profit),
         "gross_margin": _div(gross_profit, sale_net, RATE_UNIT),
     }
+
+
+def _metric_cells(m: dict) -> list:
+    return [
+        m["sale_docs"],
+        m["sale_qty"],
+        m["sale_return_qty"],
+        m["sale_net_qty"],
+        _pct(m["sale_return_rate"]),
+        m["sale_gross_amount"],
+        m["sale_return_amount"],
+        m["sale_avg_price"],
+        m["sale_net_amount"],
+        m["buy_docs"],
+        m["buy_qty"],
+        m["buy_return_qty"],
+        m["buy_net_qty"],
+        _pct(m["buy_return_rate"]),
+        m["buy_gross_amount"],
+        m["buy_return_amount"],
+        m["buy_avg_price"],
+        m["buy_net_amount"],
+        m["sale_cost"],
+        m["gross_profit"],
+        _pct(m["gross_margin"]),
+    ]
 
 
 @route(router, "GET", "/reports/compare", "report.view")
@@ -82,24 +149,31 @@ async def compare(
     until: dt.date,
     warehouse: int | None = None,
     category: int | None = None,
+    brand: str = "",
+    maker: int | None = None,
+    note: str = "",
     q: str = "",
     group: Literal["product", "day", "month"] = "product",
     page: Page = 1,
     size: Size = 50,
 ):
     """进销对比分析：从统一单据明细源按同维度聚合进货与销售，避免多对多重复。"""
-    w.need("sale.view", "buy.view")
+    w.need("report.view", "sale.view", "buy.view")
     w.need_cost()
 
     if since > until:
         raise Stop(422, "开始日期不能晚于结束日期")
-    key, name, code, spec, unit = GROUPS[group]
+    key, name, code, spec, brand_col, unit = GROUPS[group]
     a = Args(list(TYPES), since, until)
     where = ["d.status = 'done'", "d.type = ANY($1::text[])", "d.date BETWEEN $2 AND $3"]
     if warehouse is not None:
         where.append(f"{LINE_WAREHOUSE} = {a(warehouse)}")
     if category is not None:
         where.append(f"p.category = {a(category)}")
+    where += words(a, brand, "p.brand")
+    if maker is not None:
+        where.append(f"{DOC_MAKER} = {a(maker)}")
+    where += words(a, note, "d.note", "l.note")
     where += words(a, q, "p.name", "p.code", "p.spec", "p.barcode", "p.pinyin", "p.brand")
     if w.own:
         where.append(f"{a(w.account)} IN ({DOC_HANDLERS})")
@@ -121,7 +195,7 @@ async def compare(
     join = "FROM doc d JOIN doc_line l ON l.doc = d.id JOIN product p ON p.id = l.product"
 
     sums = await w.db.fetchrow(f"SELECT count(DISTINCT {key}) AS count, {aggs} {join} WHERE {cond}", *a.values)
-    inner = f"SELECT {key} AS key, {name} AS name, {code} AS code, {spec} AS spec, {unit} AS unit, {aggs} {join} WHERE {cond} GROUP BY {key}"
+    inner = f"SELECT {key} AS key, {name} AS name, {code} AS code, {spec} AS spec, {brand_col} AS brand, {unit} AS unit, {aggs} {join} WHERE {cond} GROUP BY {key}"
     order = (
         "key DESC"
         if group in ("day", "month")
@@ -131,5 +205,101 @@ async def compare(
         f"SELECT * FROM ({inner}) t ORDER BY {order} LIMIT {a(size)} OFFSET {a((page - 1) * size)}",
         *a.values,
     )
-    out = [{"key": r["key"], "name": r["name"], "code": r["code"], "spec": r["spec"], "unit": r["unit"], **_metrics(r)} for r in rows]
+    out = [
+        {"key": r["key"], "name": r["name"], "code": r["code"], "spec": r["spec"], "brand": r["brand"], "unit": r["unit"], **_metrics(r)}
+        for r in rows
+    ]
     return {"rows": out, "totals": _metrics(sums), "basis": BASIS, "page": page, "size": size, "count": sums["count"], "group": group}
+
+
+@route(
+    router,
+    "GET",
+    "/export/compare",
+    "report.view",
+    response_class=Response,
+    responses={200: {"description": "进销对比分析 Excel 工作簿", "content": {XLSX: {"schema": {"type": "string", "format": "binary"}}}}},
+)
+async def export_compare(
+    w: Work,
+    since: dt.date,
+    until: dt.date,
+    warehouse: int | None = None,
+    category: int | None = None,
+    brand: str = "",
+    maker: int | None = None,
+    note: str = "",
+    q: str = "",
+    group: Literal["product", "day", "month"] = "product",
+):
+    """进销对比分析导出 Excel：沿用报表权限、筛选、分组与口径。"""
+    w.need("report.view", "sale.view", "buy.view")
+    w.need_cost()
+    if since > until:
+        raise Stop(422, "开始日期不能晚于结束日期")
+
+    from . import sheets
+
+    first: dict | None = None
+
+    async def read(page: int):
+        nonlocal first
+        res = await compare(
+            w,
+            since=since,
+            until=until,
+            warehouse=warehouse,
+            category=category,
+            brand=brand,
+            maker=maker,
+            note=note,
+            q=q,
+            group=group,
+            page=page,
+            size=EXPORT_PAGE_SIZE,
+        )
+        if first is None:
+            first = res
+        return res
+
+    rows = await sheets.everything(read, EXPORT_LIMIT)
+    assert first is not None
+    totals = first["totals"]
+    count = first["count"]
+
+    if group == "product":
+        head = ["商品编号", "商品名称", "品牌", "规格", "基本单位", *METRIC_HEADS]
+        body = [[r["code"], r["name"], r["brand"], r["spec"], r["unit"], *_metric_cells(r)] for r in rows]
+        body.append([f"合计（{count} 项）", "", "", "", "", *_metric_cells(totals)])
+    else:
+        dim = "日期" if group == "day" else "月份"
+        head = [dim, *METRIC_HEADS]
+        body = [[r["name"], *_metric_cells(r)] for r in rows]
+        body.append([f"合计（{count} 项）", *_metric_cells(totals)])
+
+    filters: list[str] = []
+    if warehouse is not None and (w.warehouses is None or warehouse in w.warehouses):
+        wh_name = await w.db.fetchval("SELECT name FROM warehouse WHERE id = $1", warehouse)
+        if wh_name:
+            filters.append(f"仓库：{wh_name}")
+    if category is not None:
+        cat_name = await w.db.fetchval("SELECT name FROM category WHERE id = $1", category)
+        if cat_name:
+            filters.append(f"分类：{cat_name}")
+    if brand.strip():
+        filters.append(f"品牌：{brand.strip()}")
+    if maker is not None:
+        maker_name = await w.db.fetchval(f"SELECT s.name FROM {SALES_STAFF} s WHERE s.account = $1", maker)
+        if maker_name:
+            filters.append(f"制单人：{maker_name}")
+    if note.strip():
+        filters.append(f"备注：{note.strip()}")
+    if q.strip():
+        filters.append(f"关键词：{q.strip()}")
+
+    title = w.settings.get("print_title") or w.me["tenant_name"]
+    summary = f"进销对比分析　{title}　{since} 至 {until}　{GROUP_LABELS[group]}（共 {count} 项）"
+    if filters:
+        summary += "　" + "，".join(filters)
+    note_text = f"{summary}\n口径：数量按商品基本单位汇总；退货率=退货量/原量，均价=原单额/原量，毛利率=毛利/销售净额；比率单位为 %（如 25 表示 25%）；分母不大于零时均价与比率留空，不计作 0。"
+    return await sheets.sheet("进销对比分析", head, body, note_text)

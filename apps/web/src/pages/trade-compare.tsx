@@ -1,8 +1,9 @@
+import { Download } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { useGet, type Row } from '../api'
+import { download, useGet, type Row } from '../api'
 import { big, money, price, qty } from '../format'
 import { useMe } from '../session'
-import { Badge, List, Page, Pick, Range, Search, useFilters, type Column } from '../ui'
+import { Badge, List, Page, Pick, Range, Search, useFilters, useSubmit, type Column } from '../ui'
 import './reports.css'
 
 type Group = 'product' | 'day' | 'month'
@@ -36,6 +37,7 @@ type CompareRow = CompareMetrics & {
   name: string
   code: string
   spec: string
+  brand?: string
   unit: string
 }
 
@@ -106,14 +108,38 @@ function Side({ row: r, side }: { row: CompareRow; side: 'sale' | 'buy' }) {
 
 export default function TradeCompare() {
   const { today } = useMe()
-  const [f, set, page] = useFilters({ group: 'product', since: today.slice(0, 8) + '01', until: today, warehouse: '', category: '', q: '' })
+  const [f, set, page] = useFilters({
+    group: 'product',
+    since: today.slice(0, 8) + '01',
+    until: today,
+    warehouse: '',
+    category: '',
+    brand: '',
+    maker: '',
+    note: '',
+    q: '',
+  })
   const group: Group = f.group === 'day' || f.group === 'month' ? f.group : 'product'
-  const ask = { group, since: f.since || '2000-01-01', until: f.until || today, warehouse: f.warehouse, category: f.category, q: f.q }
+  const ask = {
+    group,
+    since: f.since || '2000-01-01',
+    until: f.until || today,
+    warehouse: f.warehouse,
+    category: f.category,
+    brand: f.brand,
+    maker: f.maker,
+    note: f.note,
+    q: f.q,
+  }
   const data = useGet<CompareResponse>('/reports/compare', { ...ask, page, size: 50 }, { keep: false })
-  const homes = useGet('/warehouses'), groups = useGet('/categories')
+  const homes = useGet('/warehouses'), groups = useGet('/categories'), people = useGet('/members')
+  const [save, busy] = useSubmit(() => download('/export/compare', ask))
   const d = data.data, t = d?.totals
+  const members: Row[] = people.data?.rows ?? []
   const isProduct = group === 'product'
   const what = group === 'day' ? '日期' : group === 'month' ? '月份' : '商品'
+  const hasFilter = Boolean(f.warehouse || f.category || f.brand || f.maker || f.note || f.q)
+  const canExport = !busy && !data.isFetching && !!d && !data.error
 
   const columns: Column[] = [
     {
@@ -128,7 +154,7 @@ export default function TradeCompare() {
               {tag && <Badge tone={tag[0]}>{tag[1]}</Badge>}
             </div>
             {isProduct
-              ? (r.spec || r.code || r.unit) && <span className="sub">{[r.spec, r.code, r.unit].filter(Boolean).join(' · ')}</span>
+              ? (r.brand || r.spec || r.code || r.unit) && <span className="sub">{[r.brand, r.spec, r.code, r.unit].filter(Boolean).join(' · ')}</span>
               : <span className="sub">销 {r.sale_docs} 单 · 进 {r.buy_docs} 单</span>}
           </>
         )
@@ -139,7 +165,15 @@ export default function TradeCompare() {
   const foot = d && t ? [`合计（${d.count} 项）`, ...figures.map(([, cell]) => cell(t))] : undefined
 
   return (
-    <Page title="进销对比分析">
+    <Page
+      title="进销对比分析"
+      actions={
+        <button type="button" className="btn" aria-label="导出" disabled={!canExport} onClick={() => save()}>
+          <Download size={16} />
+          {busy ? '导出中…' : '导出'}
+        </button>
+      }
+    >
       <div className="filters card report-period" style={{ marginBottom: 16 }}>
         <Range since={f.since} until={f.until} today={today} onChange={(since, until) => set({ since, until })} />
         <Pick aria-label="怎么汇总" value={group} onChange={(v) => set({ group: v })} options={GROUPS} />
@@ -149,7 +183,27 @@ export default function TradeCompare() {
         {(groups.data?.rows.length ?? 0) > 0 && (
           <Pick aria-label="分类" value={f.category} empty="全部分类" onChange={(category) => set({ category })} options={groups.data.rows.map((c: Row) => [c.id, c.name])} />
         )}
-        <Search value={f.q} onChange={(q) => set({ q })} placeholder="搜商品名称、编号、规格或拼音" />
+        {members.length > 0 && (
+          <Pick
+            aria-label="制单人"
+            value={f.maker}
+            empty="全部制单人"
+            onChange={(maker) => set({ maker })}
+            options={members.map((m: Row) => [m.account, m.active === false ? `${m.name}（已停用）` : m.name])}
+          />
+        )}
+        <Search value={f.q} onChange={(q) => set({ q })} placeholder="搜商品名称、编号、规格、条码或拼音" />
+        <Search value={f.brand} onChange={(brand) => set({ brand })} placeholder="按品牌筛选" />
+        <Search value={f.note} onChange={(note) => set({ note })} placeholder="搜单据或行备注" />
+        {hasFilter && (
+          <button
+            type="button"
+            className="btn tiny"
+            onClick={() => set({ warehouse: '', category: '', brand: '', maker: '', note: '', q: '' })}
+          >
+            清空筛选
+          </button>
+        )}
       </div>
 
       {d && t && d.count > 0 && (
@@ -193,7 +247,7 @@ export default function TradeCompare() {
           foot={foot}
           dense
           onPage={(n) => set({ page: String(n) })}
-          empty="这段时间没有进销数据"
+          empty={hasFilter ? '没有符合筛选条件的进销数据' : '这段时间没有进销数据'}
           card={(row) => {
             const r = row as CompareRow
             const tag = tagOf(r)
@@ -209,7 +263,7 @@ export default function TradeCompare() {
                 </div>
                 <div className="line soft">
                   <small className="ell">
-                    {isProduct ? [r.spec, r.code, u && `基本单位 ${u}`].filter(Boolean).join(' · ') : `销 ${r.sale_docs} 单 · 进 ${r.buy_docs} 单`}
+                    {isProduct ? [r.brand, r.spec, r.code, u && `基本单位 ${u}`].filter(Boolean).join(' · ') : `销 ${r.sale_docs} 单 · 进 ${r.buy_docs} 单`}
                   </small>
                   <small className="n">成本 {money(r.sale_cost)} · 毛利率 {rate(r.gross_margin)}</small>
                 </div>
