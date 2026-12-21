@@ -1050,6 +1050,114 @@
     "title": "PasswordIn",
     "type": "object"
    },
+   "PlanDisableIn": {
+    "properties": {
+     "effective_to": {
+      "anyOf": [
+       {
+        "format": "date",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Effective To"
+     },
+     "rev": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Rev"
+     }
+    },
+    "title": "PlanDisableIn",
+    "type": "object"
+   },
+   "PlanIn": {
+    "properties": {
+     "account": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Account"
+     },
+     "basis": {
+      "enum": [
+       "sales",
+       "profit"
+      ],
+      "title": "Basis",
+      "type": "string"
+     },
+     "effective_from": {
+      "format": "date",
+      "title": "Effective From",
+      "type": "string"
+     },
+     "effective_to": {
+      "anyOf": [
+       {
+        "format": "date",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Effective To"
+     },
+     "key": {
+      "anyOf": [
+       {
+        "maxLength": 64,
+        "minLength": 8,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Key"
+     },
+     "note": {
+      "default": "",
+      "maxLength": 200,
+      "title": "Note",
+      "type": "string"
+     },
+     "rate": {
+      "anyOf": [
+       {
+        "maximum": 100.0,
+        "minimum": 0.0,
+        "type": "number"
+       },
+       {
+        "type": "string"
+       }
+      ],
+      "title": "Rate"
+     }
+    },
+    "required": [
+     "basis",
+     "rate",
+     "effective_from"
+    ],
+    "title": "PlanIn",
+    "type": "object"
+   },
    "ProductIn": {
     "properties": {
      "active": {
@@ -2285,6 +2393,194 @@
     "summary": "在几家企业之间切换",
     "tags": [
      "登录和员工"
+    ]
+   }
+  },
+  "/api/commission/plans": {
+   "get": {
+    "operationId": "list_plans_api_commission_plans_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "account",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Account"
+      }
+     },
+     {
+      "in": "query",
+      "name": "scope",
+      "required": false,
+      "schema": {
+       "default": "",
+       "enum": [
+        "",
+        "default",
+        "member"
+       ],
+       "title": "Scope",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "status",
+      "required": false,
+      "schema": {
+       "default": "",
+       "enum": [
+        "",
+        "active",
+        "inactive"
+       ],
+       "title": "Status",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "page",
+      "required": false,
+      "schema": {
+       "default": 1,
+       "maximum": 100000,
+       "minimum": 1,
+       "title": "Page",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "size",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "maximum": 500,
+       "minimum": 1,
+       "title": "Size",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "查询提成方案及生效日期",
+    "tags": [
+     "库存和报表"
+    ]
+   },
+   "post": {
+    "operationId": "create_plan_api_commission_plans_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PlanIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "保存新的提成方案版本",
+    "tags": [
+     "库存和报表"
+    ]
+   }
+  },
+  "/api/commission/plans/{ref}/disable": {
+   "post": {
+    "operationId": "disable_plan_api_commission_plans__ref__disable_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ref",
+      "required": true,
+      "schema": {
+       "title": "Ref",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PlanDisableIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "停用指定的提成方案版本",
+    "tags": [
+     "库存和报表"
     ]
    }
   },
@@ -4847,6 +5143,169 @@
     ]
    }
   },
+  "/api/reports/commission": {
+   "get": {
+    "operationId": "commission_report_api_reports_commission_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "since",
+      "required": true,
+      "schema": {
+       "format": "date",
+       "title": "Since",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "until",
+      "required": true,
+      "schema": {
+       "format": "date",
+       "title": "Until",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "by",
+      "required": false,
+      "schema": {
+       "default": "salesman",
+       "enum": [
+        "salesman",
+        "maker"
+       ],
+       "title": "By",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "view",
+      "required": false,
+      "schema": {
+       "default": "summary",
+       "enum": [
+        "summary",
+        "detail"
+       ],
+       "title": "View",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "account",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Account"
+      }
+     },
+     {
+      "in": "query",
+      "name": "warehouse",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Warehouse"
+      }
+     },
+     {
+      "in": "query",
+      "name": "q",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Q",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "sort",
+      "required": false,
+      "schema": {
+       "default": "",
+       "enum": [
+        "",
+        "commission",
+        "net_sales",
+        "profit",
+        "docs",
+        "date"
+       ],
+       "title": "Sort",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "page",
+      "required": false,
+      "schema": {
+       "default": 1,
+       "maximum": 100000,
+       "minimum": 1,
+       "title": "Page",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "size",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "maximum": 500,
+       "minimum": 1,
+       "title": "Size",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "按员工或业务员核对提成及来源明细",
+    "tags": [
+     "库存和报表"
+    ]
+   }
+  },
   "/api/reports/flow": {
    "get": {
     "description": "收发存：期初 + 进来的 − 出去的 = 期末。",
@@ -6041,6 +6500,9 @@
  },
  "tags": [
   {
+   "name": "库存和报表"
+  },
+  {
    "name": "厂商后台"
   },
   {
@@ -6060,9 +6522,6 @@
   },
   {
    "name": "收付款和收支"
-  },
-  {
-   "name": "库存和报表"
   },
   {
    "name": "设置和日志"
