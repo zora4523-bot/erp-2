@@ -59,7 +59,7 @@ function key(overrides = {}) {
 test('快捷键清单覆盖全部收银动作，且不使用全局单字母键', () => {
   const actions = new Set(POS_SHORTCUTS.map((s) => s.action))
   for (const required of [
-    'help', 'fullscreen', 'focusScan', 'focusNote', 'focusParty',
+    'help', 'fullscreen', 'preferences', 'refresh', 'focusScan', 'focusNote', 'focusParty',
     'focusDiscount', 'roundDown', 'hold', 'resume', 'checkout',
   ]) {
     assert.equal(actions.has(required), true, `缺少快捷键定义: ${required}`)
@@ -84,6 +84,8 @@ test('正常映射 F2、Alt 组合键（兼容 macOS Option 特殊字符）和�
 
   // 常规 Windows / Linux Alt+字母
   const pairs = [
+    ['p', 'KeyP', 'preferences'],
+    ['r', 'KeyR', 'refresh'],
     ['u', 'KeyU', 'fullscreen'],
     ['s', 'KeyS', 'focusScan'],
     ['b', 'KeyB', 'focusNote'],

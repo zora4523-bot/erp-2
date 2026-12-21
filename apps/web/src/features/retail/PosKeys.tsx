@@ -1,4 +1,4 @@
-import { Keyboard, Maximize2, Minimize2 } from 'lucide-react'
+import { Keyboard, Maximize2, Minimize2, RefreshCw, Settings2 } from 'lucide-react'
 import { useEffect } from 'react'
 import { Badge, Sheet } from '../../ui'
 import {
@@ -26,13 +26,17 @@ const GROUP_TITLES: readonly [PosShortcutGroup, string][] = [
 type BarProps = {
   fullscreen: boolean
   disabled?: boolean
+  title: string
+  onPreferences: () => void
+  onRefresh: () => void
   onHelp: () => void
   onToggleFullscreen: () => void
 }
 
-export function PosKeysBar({ fullscreen, disabled, onHelp, onToggleFullscreen }: BarProps) {
+export function PosKeysBar({ title, fullscreen, disabled, onPreferences, onRefresh, onHelp, onToggleFullscreen }: BarProps) {
   return (
     <div className="pos-keys-bar" role="region" aria-label="收银快捷操作">
+      {title && <strong className="pos-local-title">{title}</strong>}
       <div className="pos-keys-hints" aria-hidden="true">
         {BAR_HINTS.map(([k, label]) => (
           <span className="pos-keys-hint" key={k}>
@@ -42,6 +46,12 @@ export function PosKeysBar({ fullscreen, disabled, onHelp, onToggleFullscreen }:
         ))}
       </div>
       <div className="pos-keys-actions">
+        <button type="button" className="btn tiny" disabled={disabled} onClick={onRefresh} title="刷新资料，保留当前购物栏 (Alt+R)" aria-label="刷新收银资料">
+          <RefreshCw size={14} />刷新
+        </button>
+        <button type="button" className="btn tiny" disabled={disabled} onClick={onPreferences} title="本机偏好 (Alt+P)" aria-label="收银本机偏好">
+          <Settings2 size={14} />设置
+        </button>
         <button
           type="button"
           className="btn tiny"

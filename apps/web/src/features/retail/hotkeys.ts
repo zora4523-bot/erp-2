@@ -1,6 +1,8 @@
 export type PosHotkeyAction =
   | 'help'
   | 'fullscreen'
+  | 'preferences'
+  | 'refresh'
   | 'focusScan'
   | 'focusNote'
   | 'focusParty'
@@ -27,6 +29,8 @@ export type PosShortcutDef = {
 export const POS_SHORTCUTS: readonly PosShortcutDef[] = [
   { action: 'help', keys: 'F2', label: '快捷键帮助', group: 'window', note: '打开或关闭本说明' },
   { action: 'fullscreen', keys: 'Alt + U', label: '全屏切换', group: 'window', note: '进入或退出收银独立全屏' },
+  { action: 'preferences', keys: 'Alt + P', label: '本机偏好', group: 'window', note: '为本机当前企业与账号设置默认值' },
+  { action: 'refresh', keys: 'Alt + R', label: '刷新资料', group: 'window', note: '更新可用资料，保留购物栏、挂单与手工选择' },
   { action: 'focusScan', keys: 'Alt + S', label: '聚焦扫码框', group: 'focus', note: '快速回到条码扫描输入框' },
   { action: 'focusParty', keys: 'Alt + K', label: '聚焦客户', group: 'focus', note: '切换散客或会员客户' },
   { action: 'focusNote', keys: 'Alt + B', label: '聚焦备注', group: 'focus', note: '填写小票备注' },
@@ -39,6 +43,8 @@ export const POS_SHORTCUTS: readonly PosShortcutDef[] = [
 
 export const ALT_LETTER_ACTIONS: Readonly<Record<string, PosHotkeyAction>> = {
   u: 'fullscreen',
+  p: 'preferences',
+  r: 'refresh',
   s: 'focusScan',
   b: 'focusNote',
   k: 'focusParty',

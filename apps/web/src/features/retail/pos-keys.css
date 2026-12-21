@@ -10,6 +10,12 @@
   background: var(--card);
 }
 
+.pos-local-title {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  color: var(--main);
+}
+
 .pos-keys-hints {
   display: flex;
   align-items: center;

@@ -1,7 +1,8 @@
+import { Link } from 'react-router'
 import { useIsFetching } from '@tanstack/react-query'
 import { Barcode, Check, Gift, Minus, Pause, Play, Plus, Printer, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { api, ApiError, newKey, post, query, refresh, useGet, type Row } from '../../api'
+import { api, ApiError, client, newKey, post, query, refresh, useGet, type Row } from '../../api'
 import { big, half, money, packed, plain, price as showPrice, qty as showQty } from '../../format'
 import { useMe } from '../../session'
 import { ask, Badge, Combo, Empty, Field, Loading, Num, Pick, Sheet, Text, toast, useNarrow, useSame, useSubmit } from '../../ui'
@@ -16,6 +17,8 @@ import {
 import { PosCheckoutConfirmSheet, PosKeysBar, PosKeysHelpSheet } from './PosKeys'
 import { useScanQueue } from '../useScanQueue'
 import QuickGoods from './QuickGoods'
+import PosPreferences from './PosPreferences'
+import { readPreferences, savePreferences, resolveFund } from './pos-preferences'
 import { KitPicker, kitGroups, scanKit, withoutItem, type KitItem } from '../KitPicker'
 import { TicketDetail } from './TicketDetail'
 
@@ -27,6 +30,10 @@ type Props = {
 export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: Props) {
   const me = useMe(), small = useNarrow()
   const book = `${me.company.edition ?? 0}:${me.company.generation ?? 0}`
+  const scope = { companyId: me.company.id, accountId: me.account.id }
+  const [prefs, setPrefs] = useState(() => readPreferences(scope))
+  const [showPrefs, setShowPrefs] = useState(false)
+  const [printOffer, setPrintOffer] = useState(false)
   const homesQ = useGet('/warehouses')
   const fundsQ = useGet('/funds')
   const custsQ = useGet('/parties', { kind: 'customer', size: 50, hot: true })
@@ -86,8 +93,15 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
   }, [walkin, party])
 
   useEffect(() => {
-    if (!paidFund && activeFunds.length) setPaidFund((activeFunds.find((f) => f.is_default) ?? activeFunds[0]).id)
-  }, [activeFunds, paidFund])
+    if (!fundsQ.data) return
+    if (paidFund && !activeFunds.some(f => f.id === paidFund)) {
+      // 已经在录入时不允许静默换到其他收款账户。
+      setPaidFund(null)
+      if (lines.length) toast('原收款账户已停用，请重新选择', 'bad')
+    } else if (!paidFund && !lines.length) {
+      setPaidFund(resolveFund(activeFunds, prefs))
+    }
+  }, [activeFunds, fundsQ.data, paidFund, prefs, lines.length])
 
   const ids = [...new Set(lines.map((l) => l.product))].sort((a, b) => a - b).join()
   const prodCtx = { warehouse: warehouse || undefined, party: party?.id, kind: 'sale' }
@@ -166,7 +180,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
     if (live.current.length + items.length > 500) throw new Error('加入套餐后将超过每单 500 行的上限')
     setShortIds([])
     setLines((all) => [...all, ...items])
-    scanRef.current?.focus()
+    if (prefs.autoFocusScan) scanRef.current?.focus()
   }
 
   const lookBarcode = async (raw: string): Promise<boolean> => {
@@ -190,7 +204,18 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
     return true
   }
 
-  const scan = (code: string) => enqueue(() => lookBarcode(code))
+  const scan = (code: string) => enqueue(async () => {
+    const ok = await lookBarcode(code)
+    const el = scanRef.current
+    if (ok && el && !hasOpenModal(document) && isWorkspaceActive(rootRef.current, document)) {
+      if (prefs.autoFocusScan && document.activeElement === document.body) el.focus()
+      if (!prefs.autoFocusScan && document.activeElement === el && !el.value) el.blur()
+    }
+    return ok
+  }).catch((error) => {
+    toast(error instanceof Error ? error.message : '扫码失败，请重试', 'bad')
+    return false
+  })
 
   const locked = (l: CartLine) =>
     !!l.kit || !canPrice && !!info[l.product] && (!!info[l.product].tier_price?.[l.unit] || big(info[l.product].retail_price).gt(0) || big(info[l.product].trade_price).gt(0))
@@ -213,7 +238,10 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
     setKey(newKey())
     setParty(walkin ? { id: walkin.id, name: walkin.name, walkin: true, level: walkin.level ?? 'retail' } : null)
     lastParty.current = null
-    requestAnimationFrame(() => scanRef.current?.focus())
+    setPaidFund(resolveFund(activeFunds, prefs))
+    if (prefs.autoFocusScan && !small) requestAnimationFrame(() => {
+      if (!hasOpenModal(document)) scanRef.current?.focus()
+    })
   }
 
   const persistHolds = (next: HeldTicket[]) => {
@@ -341,6 +369,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
       const res = await post<CheckoutResult>('/retail/checkout', body)
       await refresh()
       setReceipt({ ...res, partyName: party.name, walkin: party.walkin })
+      setPrintOffer(prefs.promptPrint && !res.repeated)
       toast(res.repeated ? `该笔小票已结清：${res.no}` : `结账成功：${res.no}`)
       clearCart()
     } catch (e) {
@@ -349,7 +378,17 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
     }
   })
 
-  const updating = busy || resuming || scanning
+  const [reload, reloading] = useSubmit(async () => {
+    if (!navigator.onLine) throw new ApiError(0, '当前已离线，无法刷新资料')
+    await client.refetchQueries({
+      type: 'active',
+      predicate: ({ queryKey: [path] }) => typeof path === 'string'
+        && (['/me', '/warehouses', '/funds', '/parties', '/categories', '/products'].includes(path)
+          || path.startsWith('/retail/') || path.startsWith('/kits')),
+    }, { throwOnError: true })
+    toast('已刷新资料，当前购物栏保持不变')
+  })
+  const updating = busy || resuming || scanning || reloading
   const canSettle = canCheckout && !updating && lines.length > 0 && !!got.data && !!party && lastParty.current === party.id
   const scanDirty = scanText.trim().length > 0
   const pricePending = lines.length > 0 && (!got.data || !party || lastParty.current !== party.id)
@@ -505,7 +544,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
   }
 
   hotkeyCtxRef.current = {
-    busy: busy || resuming,
+    busy: busy || resuming || reloading,
     scanning,
     scanDirty,
     productQueryPending,
@@ -524,6 +563,12 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
           break
         case 'fullscreen':
           void handleToggleFullscreen()
+          break
+        case 'preferences':
+          setShowPrefs(true)
+          break
+        case 'refresh':
+          void reload()
           break
         case 'focusScan':
           focusEl(scanRef.current, true)
@@ -700,7 +745,34 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
         </div>
       )}
 
+      {showPrefs && (
+        <PosPreferences
+          value={prefs}
+          funds={fundsQ.data.rows}
+          onClose={() => setShowPrefs(false)}
+          onSave={(next) => {
+            if (!savePreferences(scope, next)) return false
+            setPrefs(next)
+            if (!lines.length && !note && !discount && !scanDirty) setPaidFund(resolveFund(activeFunds, next))
+            toast('已保存本机偏好')
+            return true
+          }}
+        />
+      )}
+
+      {printOffer && receipt && (
+        <Sheet title="需要打印小票吗？" small onClose={() => setPrintOffer(false)} foot={<>
+          <button type="button" className="btn" onClick={() => setPrintOffer(false)}>暂不打印</button>
+          <Link className="btn main" to={`/print/doc/${receipt.id}`} onClick={() => setPrintOffer(false)}>打开打印页</Link>
+        </>}>
+          <p>小票 {receipt.no} 已结清，实收 ¥{money(receipt.paid)}。在打印页确认后再打印。</p>
+        </Sheet>
+      )}
+
       <PosKeysBar
+        title={prefs.title}
+        onPreferences={() => setShowPrefs(true)}
+        onRefresh={() => void reload()}
         fullscreen={fullscreen}
         disabled={updating}
         onHelp={() => setHelpOpen(true)}
@@ -715,7 +787,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
               <input
                 ref={scanRef}
                 value={scanText}
-                autoFocus={!small}
+                autoFocus={!small && prefs.autoFocusScan}
                 placeholder="扫条码回车加入"
                 aria-label="扫描商品条码"
                 onChange={(e) => setScanText(e.target.value)}
@@ -859,7 +931,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
             <Field label="收款账户">
               <div className="retail-funds">
                 {activeFunds.map((f) => (
-                  <button type="button" key={f.id} className={`chip ${paidFund === f.id ? 'on' : ''}`} onClick={() => setPaidFund(f.id)}>
+                  <button type="button" key={f.id} aria-pressed={paidFund === f.id} className={`chip ${paidFund === f.id ? 'on' : ''}`} onClick={() => setPaidFund(f.id)}>
                     {f.name}
                   </button>
                 ))}
