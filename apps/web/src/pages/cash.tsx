@@ -149,7 +149,7 @@ export function Funds() {
   const { can, today } = useMe(), [f, set, page] = useFilters({ fund: '', since: '', until: '' }), funds = useGet('/funds'), data = useGet('/funds/moves', { ...f, page, size: 30 }), d = data.data
   const [form, setForm] = useState<{ what: string; fund?: Row } | null>(null), rows: Row[] = funds.data?.rows ?? []
   return (
-    <Page title="资金账户" actions={<>{can('cash.edit') && <button className="btn" onClick={() => setForm({ what: 'move' })}><ArrowLeftRight size={16} />互转</button>}{can('setting.edit') && <button className="btn main" onClick={() => setForm({ what: 'fund' })}><Plus size={16} />新建账户</button>}</>}>
+    <Page title="资金账户" actions={<><Link className="btn" to="/funds/transfers">调拨记录</Link>{can('cash.edit') && <button className="btn" onClick={() => setForm({ what: 'move' })}><ArrowLeftRight size={16} />互转</button>}{can('setting.edit') && <button className="btn main" onClick={() => setForm({ what: 'fund' })}><Plus size={16} />新建账户</button>}</>}>
       <div className="stats" style={{ marginBottom: 16 }}>
         <button className="stat" onClick={() => set({ fund: '' })} style={f.fund ? undefined : { borderColor: 'var(--main)' }}><span>全部账户</span><b>{money(rows.reduce((a, r) => a.plus(big(r.balance)), big(0)).toString())}</b></button>
         {rows.filter((r) => r.active).map((r) => <button className="stat" key={r.id} onClick={() => set({ fund: String(r.id) })} style={f.fund === String(r.id) ? { borderColor: 'var(--main)' } : undefined}><span>{r.name}{r.is_default && '（默认）'}</span><b className={big(r.balance).lt(0) ? 'bad-text' : ''}>{money(r.balance)}</b></button>)}

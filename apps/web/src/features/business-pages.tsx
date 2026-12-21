@@ -1,4 +1,4 @@
-import { BadgePercent, ChartNoAxesCombined, ClipboardList, FileText, Gift, PackageOpen, ReceiptText, ScanBarcode, Tags, Warehouse, type LucideIcon } from 'lucide-react'
+import { ArrowLeftRight, BadgePercent, ChartNoAxesCombined, ClipboardList, FileText, Gift, PackageOpen, ReceiptText, ScanBarcode, Tags, Warehouse, type LucideIcon } from 'lucide-react'
 import { lazy, Suspense, type ComponentType } from 'react'
 import { useMe } from '../session'
 import { Empty, Loading } from '../ui'
@@ -14,6 +14,11 @@ type BusinessPage = {
 
 /** 电脑菜单、手机“更多”和直接访问页面使用同一份权限条件。 */
 export const businessPages: BusinessPage[] = [
+  {
+    section: '资金', name: '资金调拨', to: '/funds/transfers', icon: ArrowLeftRight,
+    allowed: m => m.can('cash.view'),
+    Screen: lazy(() => import('../pages/transfer-log')),
+  },
   {
     section: '销售', name: '零售收银', to: '/retail', icon: ScanBarcode,
     allowed: m => m.can('sale.view'),
