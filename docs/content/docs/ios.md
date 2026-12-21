@@ -53,7 +53,7 @@ flowchart TB
 | 原生代码 | Swift | | 只写外壳和插件不够用的地方 |
 | 扫码 | @capacitor-mlkit/barcode-scanning | 9.0.0 | 用摄像头扫商品条码 |
 | 蓝牙小票打印 | @capacitor-community/bluetooth-le | 9.0.0 | 小票指令（ESC/POS）自己生成 |
-| A4、三联单打印 | @capgo/capacitor-printer | 9.0.2 | 走 iPhone 自带的 AirPrint |
+| 单据和对账单 | UIPrintInteractionController | 系统自带 | 通过 AirPrint 打印当前单据 |
 | 导出 Excel | @capacitor/filesystem、@capacitor/share | 9.0.0、9.0.2 | 存到手机，或分享到微信 |
 | 推送 | @capacitor/push-notifications | 9.0.2 | 走苹果推送 |
 | 面容 ID 登录 | LocalAuthentication、钥匙串 | iOS 自带 | 在 `FaceLogin.swift`。有触控 ID 的 iPhone 一样能用 |
