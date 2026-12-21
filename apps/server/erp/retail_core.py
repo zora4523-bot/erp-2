@@ -67,6 +67,8 @@ async def checkout(w: Work, body: docs.DocIn):
     w.need("sale.view", "sale.edit")
     if body.type != "sale" or not body.party or body.src or body.fee or body.to_warehouse or body.salesman:
         raise Stop(422, "零售收银请选择客户和仓库，不支持转单、额外费用或代开")
+    if any(getattr(x, "warehouse", None) not in (None, body.warehouse) for x in body.lines):
+        raise Stop(422, "同一张零售小票请使用同一仓库")
     if any(x.src_line for x in body.lines) or getattr(body, "redeem", 0) or getattr(body, "expenses", None):
         raise Stop(422, "零售收银不支持引用明细、储值抵扣或额外费用")
     await engine.lock_party(w, body.party)
@@ -74,7 +76,10 @@ async def checkout(w: Work, body: docs.DocIn):
     mark = docs.digest(body)
     if seen := await prior(w, body.key, "sale", mark):
         return seen
-    result = await docs.create(w, body.model_copy(update={"approve": True}))
+    changes = {"approve": True}
+    if "price_level" in docs.DocIn.model_fields:
+        changes["price_level"] = "retail"
+    result = await docs.create(w, body.model_copy(update=changes))
     d = await w.db.fetchrow("SELECT * FROM doc WHERE id=$1", result["id"])
     if d["total"] != d["paid"] or d["status"] != "done":
         raise Stop(422, "请核对实收金额，零售小票须当场结清")
@@ -129,7 +134,8 @@ async def quote(w, b, d, ticket):
         x = by_number.pop(i.src_line, None)
         if not x or i.qty <= 0:
             raise Stop(422, "退货明细不存在、重复或数量不正确")
-        base = (i.qty * x["factor"]).quantize(Decimal("0.000001"), ROUND_HALF_UP)
+        unit = Decimal(1).scaleb(-max(6, getattr(w, "qty_digits", 6)))
+        base = (i.qty * x["factor"]).quantize(unit, ROUND_HALF_UP)
         left = x["base"] - x["done"]
         if not 0 < base <= left:
             raise Stop(409, f"{x['name']} 超过可退数量或数量过小")
@@ -147,6 +153,8 @@ async def quote(w, b, d, ticket):
     body = docs.DocIn(key=b.key, type="sale_return", party=d["party"], src=b.src, lines=lines, warehouse=d["warehouse"],
                       paid=paid, paid_fund=b.paid_fund or d["paid_fund"], discount=max(goods-paid, ZERO),
                       fee=max(paid-goods, ZERO), note=b.note, approve=True)
+    if "price_level" in docs.DocIn.model_fields:
+        body.price_level = "retail"
     return body, values, shares
 
 
