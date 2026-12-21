@@ -2476,6 +2476,199 @@
     "title": "SignupIn",
     "type": "object"
    },
+   "TierBulkApplyIn": {
+    "properties": {
+     "allow_below_min": {
+      "default": false,
+      "title": "Allow Below Min",
+      "type": "boolean"
+     },
+     "base": {
+      "enum": [
+       "retail",
+       "trade"
+      ],
+      "title": "Base",
+      "type": "string"
+     },
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/TierBulkItemExpect"
+      },
+      "maxItems": 200,
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "key": {
+      "maxLength": 64,
+      "minLength": 8,
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "title": "Key",
+      "type": "string"
+     },
+     "mode": {
+      "enum": [
+       "price",
+       "discounted"
+      ],
+      "title": "Mode",
+      "type": "string"
+     },
+     "rate": {
+      "anyOf": [
+       {
+        "exclusiveMinimum": 0.0,
+        "maximum": 100.0,
+        "type": "number"
+       },
+       {
+        "type": "string"
+       }
+      ],
+      "title": "Rate"
+     },
+     "tier_version": {
+      "minimum": 1.0,
+      "title": "Tier Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "key",
+     "tier_version",
+     "base",
+     "rate",
+     "mode",
+     "items"
+    ],
+    "title": "TierBulkApplyIn",
+    "type": "object"
+   },
+   "TierBulkItemExpect": {
+    "properties": {
+     "expected_price": {
+      "anyOf": [
+       {
+        "exclusiveMinimum": 0.0,
+        "type": "number"
+       },
+       {
+        "type": "string"
+       }
+      ],
+      "title": "Expected Price"
+     },
+     "item_version": {
+      "anyOf": [
+       {
+        "minimum": 1.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Item Version"
+     },
+     "old_mode": {
+      "anyOf": [
+       {
+        "enum": [
+         "price",
+         "discounted"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Old Mode"
+     },
+     "old_price": {
+      "anyOf": [
+       {
+        "exclusiveMinimum": 0.0,
+        "type": "number"
+       },
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Old Price"
+     },
+     "product": {
+      "title": "Product",
+      "type": "integer"
+     },
+     "product_version": {
+      "minimum": 1.0,
+      "title": "Product Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "product",
+     "product_version",
+     "expected_price"
+    ],
+    "title": "TierBulkItemExpect",
+    "type": "object"
+   },
+   "TierBulkPreviewIn": {
+    "properties": {
+     "base": {
+      "enum": [
+       "retail",
+       "trade"
+      ],
+      "title": "Base",
+      "type": "string"
+     },
+     "mode": {
+      "enum": [
+       "price",
+       "discounted"
+      ],
+      "title": "Mode",
+      "type": "string"
+     },
+     "products": {
+      "items": {
+       "type": "integer"
+      },
+      "maxItems": 200,
+      "minItems": 1,
+      "title": "Products",
+      "type": "array"
+     },
+     "rate": {
+      "anyOf": [
+       {
+        "exclusiveMinimum": 0.0,
+        "maximum": 100.0,
+        "type": "number"
+       },
+       {
+        "type": "string"
+       }
+      ],
+      "title": "Rate"
+     }
+    },
+    "required": [
+     "products",
+     "base",
+     "rate",
+     "mode"
+    ],
+    "title": "TierBulkPreviewIn",
+    "type": "object"
+   },
    "TierIn": {
     "properties": {
      "active": {
@@ -4186,6 +4379,106 @@
      }
     },
     "summary": "修改名称或启停客户价格等级",
+    "tags": [
+     "客户和供应商"
+    ]
+   }
+  },
+  "/api/customer-prices/tiers/{tier}/discount/apply": {
+   "post": {
+    "operationId": "apply_discount_api_customer_prices_tiers__tier__discount_apply_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "tier",
+      "required": true,
+      "schema": {
+       "title": "Tier",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TierBulkApplyIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "核对商品和原配置后一次性更新所选等级商品价",
+    "tags": [
+     "客户和供应商"
+    ]
+   }
+  },
+  "/api/customer-prices/tiers/{tier}/discount/preview": {
+   "post": {
+    "operationId": "preview_discount_api_customer_prices_tiers__tier__discount_preview_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "tier",
+      "required": true,
+      "schema": {
+       "title": "Tier",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TierBulkPreviewIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "预览指定商品按基本单位价格和比例计算的客户等级价",
     "tags": [
      "客户和供应商"
     ]

@@ -1,4 +1,6 @@
 """多级客户商品定价：命名等级、客户归属、等级×商品价格表与当前适用价查询。"""
+import hashlib
+import json
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from typing import Annotated, Literal
 
@@ -7,16 +9,21 @@ from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
 from .auth import route
-from .db import Args, Work
+from .db import Args, Work, plain
 from .rules import ZERO, Stop
 
 router = APIRouter(prefix="/api/customer-prices")
 Page = Annotated[int, Query(ge=1, le=100000)]
 Size = Annotated[int, Query(ge=1, le=200)]
 PositivePrice = Annotated[Decimal, Field(gt=0, max_digits=12, decimal_places=4)]
+Percent = Annotated[Decimal, Field(gt=0, le=100, max_digits=7, decimal_places=4)]
+BulkKey = Annotated[str, Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")]
+BasePriceKind = Literal["retail", "trade"]
+FillMode = Literal["price", "discounted"]
 Q4 = Decimal("0.0001")
 FULL = Decimal(100)
 MODES = ("price", "discounted")
+BULK_LOG_ACTION = "批量更新等级折扣"
 
 
 def _dec(x) -> Decimal:
@@ -429,6 +436,380 @@ async def delete_item(w: Work, tier: int, product: int):
     await w.db.execute("DELETE FROM customer_price_item WHERE tier = $1 AND product = $2", tier, product)
     await w.log("清除等级商品定价", t["name"])
     return {"ok": True}
+
+
+# ---------- 按比例批量更新折扣 ----------
+
+class TierBulkPreviewIn(BaseModel):
+    products: list[int] = Field(min_length=1, max_length=200)
+    base: BasePriceKind
+    rate: Percent
+    mode: FillMode
+
+
+class TierBulkItemExpect(BaseModel):
+    product: int
+    product_version: int = Field(ge=1)
+    item_version: int | None = Field(default=None, ge=1)
+    old_price: PositivePrice | None = None
+    old_mode: FillMode | None = None
+    expected_price: PositivePrice
+
+
+class TierBulkApplyIn(BaseModel):
+    key: BulkKey
+    tier_version: int = Field(ge=1)
+    base: BasePriceKind
+    rate: Percent
+    mode: FillMode
+    allow_below_min: bool = False
+    items: list[TierBulkItemExpect] = Field(min_length=1, max_length=200)
+
+
+def _bulk_digest(edition: int, tier: int, body: TierBulkApplyIn) -> str:
+    payload = {
+        "edition": edition,
+        "tier": tier,
+        "tier_version": body.tier_version,
+        "base": body.base,
+        "rate": plain(body.rate),
+        "mode": body.mode,
+        "allow_below_min": body.allow_below_min,
+        "items": [
+            {
+                "product": x.product,
+                "product_version": x.product_version,
+                "item_version": x.item_version,
+                "old_price": plain(x.old_price) if x.old_price is not None else None,
+                "old_mode": x.old_mode,
+                "expected_price": plain(x.expected_price),
+            }
+            for x in sorted(body.items, key=lambda r: r.product)
+        ],
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.blake2b(raw, digest_size=32).hexdigest()
+
+
+async def _find_bulk_replay(w: Work, edition: int, key: str, mark: str, tier: int, body: TierBulkApplyIn) -> dict | None:
+    row = await w.db.fetchrow(
+        """SELECT maker, request, created, updated, skipped
+           FROM tier_batch_receipt WHERE key = $1 AND edition = $2""",
+        key, edition,
+    )
+    if row is None:
+        return None
+    if row["maker"] != w.account or row["request"] != mark:
+        raise Stop(409, "这次请求编号已经用于另一批等级折扣更新，请重新预览后再确认", code="repeated")
+    c, u, s = row["created"], row["updated"], row["skipped"]
+    return {
+        "tier": tier,
+        "tier_version": body.tier_version,
+        "base": body.base,
+        "rate": body.rate,
+        "mode": body.mode,
+        "total": c + u + s,
+        "created": c,
+        "updated": u,
+        "unchanged": s,
+        "repeated": True,
+    }
+
+
+@route(router, "POST", "/tiers/{tier}/discount/preview")
+async def preview_discount(w: Work, tier: int, body: TierBulkPreviewIn):
+    manage_gate(w)
+    if len(set(body.products)) != len(body.products):
+        raise Stop(422, "同一个商品不能重复选择")
+    t = await w.db.fetchrow("SELECT id, name, active, version FROM customer_price_tier WHERE id = $1", tier)
+    if t is None:
+        raise Stop(404, "找不到这个客户等级")
+    if not t["active"]:
+        raise Stop(409, f"客户等级“{t['name']}”已停用，不能按比例更新折扣", code="inactive")
+
+    prods = {
+        r["id"]: dict(r)
+        for r in await w.db.fetch(
+            "SELECT id, code, name, spec, unit, trade_price, retail_price, min_price, active, version FROM product WHERE id = ANY($1)",
+            body.products,
+        )
+    }
+    if len(prods) != len(body.products):
+        raise Stop(404, "找不到选中的商品，请刷新后再试")
+
+    unit_rows = await w.db.fetch(
+        "SELECT product, name, factor, trade_price, retail_price FROM product_unit WHERE product = ANY($1) ORDER BY factor",
+        body.products,
+    )
+    units_by_prod: dict[int, list[dict]] = {}
+    for u in unit_rows:
+        units_by_prod.setdefault(u["product"], []).append(dict(u))
+
+    existing = {
+        r["product"]: r
+        for r in await w.db.fetch(
+            "SELECT product, price, mode, version FROM customer_price_item WHERE tier = $1 AND product = ANY($2)",
+            tier,
+            body.products,
+        )
+    }
+
+    base_col = "retail_price" if body.base == "retail" else "trade_price"
+    base_label = "零售价" if body.base == "retail" else "批发价"
+    can_below_min = w.can("price.low")
+    out_rows = []
+    for pid in body.products:
+        p = prods[pid]
+        cur = existing.get(pid)
+        configured = cur is not None
+        old_price = cur["price"] if cur else None
+        old_mode = cur["mode"] if cur else None
+        item_version = cur["version"] if cur else None
+        base_price = _dec(p[base_col])
+        min_price = _dec(p["min_price"])
+
+        issues: list[str] = []
+        issue_texts: list[str] = []
+        if not p["active"]:
+            issues.append("inactive")
+            issue_texts.append("商品已停用")
+
+        if base_price <= 0:
+            new_price = None
+            issues.append("zero_base")
+            issue_texts.append(f"基本单位{base_label}为 0")
+        else:
+            calc = (base_price * body.rate / FULL).quantize(Q4, ROUND_HALF_UP)
+            if calc <= 0:
+                new_price = ZERO
+                issues.append("zero_new")
+                issue_texts.append("折后新价为 0")
+            else:
+                new_price = calc
+
+        below_min = bool(new_price is not None and new_price > 0 and min_price > 0 and new_price < min_price)
+        if below_min:
+            issues.append("below_min")
+            issue_texts.append("低于最低售价" if can_below_min else "低于最低售价（无权写入）")
+
+        blocked = any(x in ("inactive", "zero_base", "zero_new") for x in issues) or (below_min and not can_below_min)
+        valid_new = new_price is not None and new_price > 0
+        changed = bool(valid_new and (not configured or old_price != new_price or old_mode != body.mode))
+
+        fill_price, fill_rate = None, None
+        if valid_new:
+            entry = compute_tier_entry(new_price, body.mode, p, None, Decimal(1), body.base, t["id"], t["name"])
+            fill_price, fill_rate = entry["price"], entry["rate"]
+
+        units_out = []
+        for u in units_by_prod.get(pid, []):
+            f = _dec(u["factor"])
+            units_out.append({
+                "name": u["name"],
+                "factor": f,
+                "old_price": (old_price * f).quantize(Q4, ROUND_HALF_UP) if old_price is not None else None,
+                "new_price": (new_price * f).quantize(Q4, ROUND_HALF_UP) if valid_new else None,
+            })
+
+        out_rows.append({
+            "product": pid,
+            "code": p["code"],
+            "name": p["name"],
+            "spec": p["spec"],
+            "unit": p["unit"],
+            "active": p["active"],
+            "product_version": p["version"],
+            "trade_price": p["trade_price"],
+            "retail_price": p["retail_price"],
+            "min_price": min_price,
+            "base_price": base_price,
+            "configured": configured,
+            "old_price": old_price,
+            "old_mode": old_mode,
+            "item_version": item_version,
+            "new_price": new_price,
+            "new_mode": body.mode,
+            "below_min": below_min,
+            "changed": changed,
+            "blocked": blocked,
+            "issues": issues,
+            "issue_text": "；".join(issue_texts),
+            "fill_price": fill_price,
+            "fill_rate": fill_rate,
+            "units": units_out,
+        })
+
+    summary = {
+        "total": len(out_rows),
+        "configured": sum(1 for r in out_rows if r["configured"]),
+        "unconfigured": sum(1 for r in out_rows if not r["configured"]),
+        "create_count": sum(1 for r in out_rows if not r["configured"] and not r["blocked"]),
+        "update_count": sum(1 for r in out_rows if r["configured"] and r["changed"] and not r["blocked"]),
+        "unchanged_count": sum(1 for r in out_rows if r["configured"] and not r["changed"] and not r["blocked"]),
+        "below_min_count": sum(1 for r in out_rows if r["below_min"]),
+        "blocked_count": sum(1 for r in out_rows if r["blocked"]),
+    }
+    return {
+        "tier": {"id": t["id"], "name": t["name"], "active": t["active"], "version": t["version"]},
+        "base": body.base,
+        "rate": body.rate,
+        "mode": body.mode,
+        "can_below_min": can_below_min,
+        "summary": summary,
+        "rows": out_rows,
+    }
+
+
+@route(router, "POST", "/tiers/{tier}/discount/apply")
+async def apply_discount(w: Work, tier: int, body: TierBulkApplyIn):
+    manage_gate(w)
+    if body.allow_below_min:
+        w.need("price.low")
+    if len({x.product for x in body.items}) != len(body.items):
+        raise Stop(422, "同一个商品只能提交一行")
+    for x in body.items:
+        if x.item_version is None:
+            if x.old_price is not None or x.old_mode is not None:
+                raise Stop(422, "未配置商品的原配置参数不对")
+        elif x.old_price is None or x.old_mode is None:
+            raise Stop(422, "已配置商品缺少原配置信息，请重新预览")
+
+    edition = await w.db.fetchval("SELECT business_edition()")
+    mark = _bulk_digest(edition, tier, body)
+    # 先串行化本企业的同一请求，避免不同等级各自持锁、同时通过重试检查。
+    await w.db.execute(
+        "SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", f"tier_batch:{w.company}", body.key,
+    )
+
+    # 固定加锁顺序：等级(FOR NO KEY UPDATE) → 商品(ORDER BY id FOR SHARE) → 等级明细(ORDER BY product FOR NO KEY UPDATE)
+    t = await w.db.fetchrow(
+        "SELECT id, name, active, version FROM customer_price_tier WHERE id = $1 FOR NO KEY UPDATE",
+        tier,
+    )
+    if t is None:
+        raise Stop(404, "找不到这个客户等级")
+
+    replay = await _find_bulk_replay(w, edition, body.key, mark, tier, body)
+    if replay is not None:
+        return replay
+
+    if not t["active"]:
+        raise Stop(409, f"客户等级“{t['name']}”已停用，不能按比例更新折扣", code="inactive")
+    if t["version"] != body.tier_version:
+        raise Stop(409, f"客户等级“{t['name']}”刚刚改过，请重新预览后再确认", code="changed")
+
+    by_pid = {x.product: x for x in body.items}
+    ordered = sorted(by_pid)
+    prods = {
+        r["id"]: r
+        for r in await w.db.fetch(
+            "SELECT id, name, trade_price, retail_price, min_price, active, version FROM product WHERE id = ANY($1) ORDER BY id FOR SHARE",
+            ordered,
+        )
+    }
+    existing = {
+        r["product"]: r
+        for r in await w.db.fetch(
+            "SELECT product, price, mode, version FROM customer_price_item WHERE tier = $1 AND product = ANY($2) ORDER BY product FOR NO KEY UPDATE",
+            tier,
+            ordered,
+        )
+    }
+
+    base_col = "retail_price" if body.base == "retail" else "trade_price"
+    base_label = "零售价" if body.base == "retail" else "批发价"
+    plan = []
+    below_min_names: list[str] = []
+    for pid in ordered:
+        exp = by_pid[pid]
+        p = prods.get(pid)
+        if p is None:
+            raise Stop(404, "找不到选中的商品，整批未写入")
+        if not p["active"]:
+            raise Stop(409, f"{p['name']} 已停用，整批未写入", code="inactive")
+        if p["version"] != exp.product_version:
+            raise Stop(409, f"{p['name']} 的商品资料刚刚改过，请重新预览后再确认", code="changed")
+
+        cur = existing.get(pid)
+        if exp.item_version is None:
+            if cur is not None:
+                raise Stop(409, f"{p['name']} 已被同事设置了等级价，请重新预览后再确认", code="changed")
+        elif (
+            cur is None
+            or cur["version"] != exp.item_version
+            or cur["price"] != exp.old_price
+            or cur["mode"] != exp.old_mode
+        ):
+            raise Stop(409, f"{p['name']} 的等级价刚刚改过，请重新预览后再确认", code="changed")
+
+        base_price = _dec(p[base_col])
+        if base_price <= 0:
+            raise Stop(422, f"{p['name']} 的基本单位{base_label}为 0，不能按比例定价，整批未写入", code="zero_price")
+        new_price = (base_price * body.rate / FULL).quantize(Q4, ROUND_HALF_UP)
+        if new_price <= 0:
+            raise Stop(422, f"{p['name']} 折后新价为 0，不能写入，整批未写入", code="zero_price")
+        if new_price != exp.expected_price:
+            raise Stop(409, f"{p['name']} 的计算结果与预览不一致，请重新预览后再确认", code="changed")
+
+        min_price = _dec(p["min_price"])
+        if min_price > 0 and new_price < min_price:
+            below_min_names.append(p["name"])
+
+        plan.append((pid, cur, new_price))
+
+    if below_min_names and not body.allow_below_min:
+        names = "、".join(below_min_names[:3]) + (f" 等 {len(below_min_names)} 个商品" if len(below_min_names) > 3 else "")
+        raise Stop(409, f"{names} 折后价低于最低售价，不能静默覆盖", code="low")
+
+    created, updated, unchanged = 0, 0, 0
+    for pid, cur, new_price in plan:
+        if cur is None:
+            await w.db.execute(
+                """INSERT INTO customer_price_item(company, tier, product, price, mode, updated_at)
+                   VALUES ($1, $2, $3, $4, $5, now())""",
+                w.company,
+                tier,
+                pid,
+                new_price,
+                body.mode,
+            )
+            created += 1
+        elif cur["price"] != new_price or cur["mode"] != body.mode:
+            await w.db.execute(
+                """UPDATE customer_price_item
+                   SET price = $3, mode = $4, version = version + 1, updated_at = now()
+                   WHERE tier = $1 AND product = $2""",
+                tier,
+                pid,
+                new_price,
+                body.mode,
+            )
+            updated += 1
+        else:
+            unchanged += 1
+
+    mode_label = "单价" if body.mode == "price" else "折后单价"
+    total = len(plan)
+    await w.db.execute(
+        """INSERT INTO tier_batch_receipt(company, key, maker, request, created, updated, skipped)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)""",
+        w.company, body.key, w.account, mark, created, updated, unchanged,
+    )
+    detail = f"基本单位{base_label} × {plain(body.rate)}%（{mode_label}），共 {total} 项（新增 {created}，更新 {updated}，不变 {unchanged}）"
+    await w.log(BULK_LOG_ACTION, t["name"], detail)
+
+    return {
+        "tier": tier,
+        "tier_version": t["version"],
+        "base": body.base,
+        "rate": body.rate,
+        "mode": body.mode,
+        "total": total,
+        "created": created,
+        "updated": updated,
+        "unchanged": unchanged,
+        "repeated": False,
+    }
 
 
 # ---------- 查询可见客户当前适用价 ----------

@@ -149,6 +149,8 @@ NAMES = {
     "GET /api/export/compare": "按品牌、制单人、备注等条件导出进销对比分析",
     "GET /api/retail/export": "按当前筛选导出零售或退货小票及商品明细",
     "GET /api/export/inventory": "导出按商品、按来源或逐商品分来源的进销存表",
+    "POST /api/customer-prices/tiers/{tier}/discount/preview": "预览指定商品按基本单位价格和比例计算的客户等级价",
+    "POST /api/customer-prices/tiers/{tier}/discount/apply": "核对商品和原配置后一次性更新所选等级商品价",
 }
 GROUPS = [  # 按路径开头分组，先写的先匹配
     ("/api/transfers", "收付款和收支"),
