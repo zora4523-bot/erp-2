@@ -19,6 +19,7 @@ SUITES += line_import
 SUITES += bundles
 SUITES += sales_activity
 SUITES += return_import
+SUITES += compare_stock
 PORT ?= 1313
 HOST ?= 127.0.0.1
 APP_PORT ?= 8000

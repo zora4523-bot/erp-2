@@ -71,12 +71,15 @@ def opt_num(val: str | None) -> D | None:
     return None if val is None else D(val)
 
 
-def parse_compare_sheet(rows: list[list], group: str):
+def parse_compare_sheet(rows: list[list], group: str, *, stock: bool):
     """解析进销对比导出表：返回说明、表头、数据行字典列表、合计行字典。"""
     assert len(rows) >= 3, f"导出行数不足: {len(rows)}"
     note = rows[0][0]
     head = rows[1]
     want_head = PRODUCT_HEAD if group == "product" else (["日期", *METRIC_HEAD] if group == "day" else ["月份", *METRIC_HEAD])
+    if stock:
+        assert group == "product"
+        want_head = [*want_head, "当前库存"]
     assert head == want_head, f"表头不符：{head} != {want_head}"
     body = [dict(zip(head, r)) for r in rows[2:-1]]
     total = dict(zip(head, rows[-1]))
@@ -145,7 +148,7 @@ class CompareTools(unittest.TestCase):
 
         _, ws, rows = read_book(resp.content)
         self.assertEqual(ws.title, "进销对比分析")
-        note, head, body, total = parse_compare_sheet(rows, group)
+        note, head, body, total = parse_compare_sheet(rows, group, stock="stock" in api_res)
         self.assertIn(f"{params['since']} 至 {params['until']}", note)
         self.assertIn("%", note)
 
@@ -157,6 +160,8 @@ class CompareTools(unittest.TestCase):
                 self.assertEqual(srow["品牌"] or "", arow["brand"])
                 self.assertEqual(srow["规格"] or "", arow["spec"])
                 self.assertEqual(srow["基本单位"] or "", arow["unit"])
+                if "stock" in api_res:
+                    self.assertEqual(num_cell(srow["当前库存"]), D(arow["stock"]))
             else:
                 dim = "日期" if group == "day" else "月份"
                 self.assertEqual(srow[dim] or "", arow["name"])
@@ -165,6 +170,8 @@ class CompareTools(unittest.TestCase):
         dim0 = head[0]
         self.assertEqual(total[dim0], f"合计（{api_res['count']} 项）")
         assert_metrics_match_row(self, total, api_res["totals"], f"{group} 合计")
+        if "stock" in api_res:
+            self.assertEqual(num_cell(total["当前库存"]), D(api_res["stock"]))
         return api_res, ws, note, body, total
 
     def test_download_contract_and_no_circular_import(self):
@@ -578,7 +585,7 @@ class CompareTools(unittest.TestCase):
             (raws[3], "乙饼干", "甲可乐", D("84")),
         ):
             _, _, rows = read_book(raw)
-            _, _, body, total = parse_compare_sheet(rows, "product")
+            _, _, body, total = parse_compare_sheet(rows, "product", stock=True)
             self.assertEqual([r["商品名称"] for r in body], [want_name])
             self.assertNotIn(bad_name, str(rows))
             self.assertEqual(num_cell(total["销售净额"]), want_sale)
