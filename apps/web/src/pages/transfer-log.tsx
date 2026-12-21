@@ -1,7 +1,9 @@
-import { ArrowLeftRight, ArrowRight, Download } from 'lucide-react'
-import { useState } from 'react'
+import { ArrowLeftRight, ArrowRight, Copy, Download } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { download, post, refresh, useGet, type Row } from '../api'
+import { planTransferCopy, type FundOption, type TransferDraftSeed } from '../features/transfer-tools/model'
+import '../features/transfer-tools/transfer-tools.css'
 import { big, day, money, time } from '../format'
 import { useMe } from '../session'
 import { ask, Badge, Empty, List, Loading, Page, Pick, Range, Search, Sheet, Stat, toast, useFilters, useNarrow, useSubmit, type Column } from '../ui'
@@ -21,11 +23,18 @@ const DIRECTIONS: [string, string][] = [
 ]
 
 export default function TransferLog() {
-  const { can, own, today } = useMe()
+  const { can, own, today, company, account } = useMe()
   const small = useNarrow()
   const canView = can('cash.view')
   const canEdit = can('cash.edit')
-  const [creating, setCreating] = useState(false)
+  const [createState, setCreateState] = useState<{ seq: number; initial: TransferDraftSeed | null } | null>(null)
+  const createSeqRef = useRef(0)
+
+  const openCreate = (initial: TransferDraftSeed | null = null) => {
+    if (!canEdit) return
+    createSeqRef.current += 1
+    setCreateState({ seq: createSeqRef.current, initial })
+  }
 
   const [f, set, page] = useFilters({
     q: '',
@@ -157,7 +166,7 @@ export default function TransferLog() {
             {exporting ? '导出中…' : '导出'}
           </button>
           {canEdit && (
-            <button type="button" className="btn main" onClick={() => setCreating(true)}>
+            <button type="button" className="btn main" onClick={() => openCreate(null)}>
               <ArrowLeftRight size={16} />
               {small ? '互转' : '新增互转'}
             </button>
@@ -280,7 +289,7 @@ export default function TransferLog() {
             empty={hasFilter ? '没有符合条件的资金调拨记录' : '还没有资金调拨记录'}
             emptyAction={
               !hasFilter && canEdit ? (
-                <button type="button" className="btn main" onClick={() => setCreating(true)}>
+                <button type="button" className="btn main" onClick={() => openCreate(null)}>
                   <ArrowLeftRight size={16} />
                   新增账户互转
                 </button>
@@ -312,14 +321,47 @@ export default function TransferLog() {
         )}
       </div>
 
-      {creating && <CashForm type="move" onClose={() => setCreating(false)} />}
-      {f.open && <TransferDetailSheet id={Number(f.open)} onClose={() => set({ open: '', page: page > 1 ? String(page) : '' })} />}
+      {createState && canEdit && (
+        <CashForm
+          key={`${company.id}:${account.id}:${createState.seq}`}
+          type="move"
+          initialMove={createState.initial}
+          onClose={() => setCreateState(null)}
+        />
+      )}
+      {f.open && !createState && (
+        <TransferDetailSheet
+          id={Number(f.open)}
+          canEdit={canEdit}
+          onCopy={(draft) => {
+            set({ open: '', page: page > 1 ? String(page) : '' })
+            openCreate(draft)
+          }}
+          onClose={() => set({ open: '', page: page > 1 ? String(page) : '' })}
+        />
+      )}
     </Page>
   )
 }
 
-function TransferDetailSheet({ id, onClose }: { id: number; onClose: () => void }) {
-  const { data: c, error, refetch } = useGet<Row>(`/transfers/${id}`, undefined, { keep: false })
+function TransferDetailSheet({
+  id,
+  canEdit,
+  onCopy,
+  onClose,
+}: {
+  id: number
+  canEdit: boolean
+  onCopy: (draft: TransferDraftSeed) => void
+  onClose: () => void
+}) {
+  const small = useNarrow()
+  const { data: c, error, refetch, isFetching: detailFetching } = useGet<Row>(`/transfers/${id}`, undefined, { keep: false })
+  const fundsQ = useGet(canEdit ? '/funds' : null, undefined, { fresh: true })
+  const copyLockRef = useRef(false)
+  useEffect(() => {
+    copyLockRef.current = false
+  }, [id])
   const [doVoid, voiding] = useSubmit(async () => {
     await post(`/cash/${id}/void`)
     await refresh()
@@ -346,6 +388,17 @@ function TransferDetailSheet({ id, onClose }: { id: number; onClose: () => void 
     )
   }
 
+  const fundsReady = Boolean(fundsQ.data) && !fundsQ.error
+  const fundsLoading = fundsQ.isPending || fundsQ.isFetching
+  const copyPlan = canEdit && fundsReady ? planTransferCopy(c, (fundsQ.data?.rows ?? []) as FundOption[]) : null
+  const copyDisabled = !canEdit || voiding || detailFetching || fundsLoading || !fundsReady || !copyPlan?.ok
+
+  const handleCopy = () => {
+    if (copyLockRef.current || copyDisabled || !copyPlan?.ok) return
+    copyLockRef.current = true
+    onCopy(copyPlan.draft)
+  }
+
   const handleVoid = async () => {
     const yes = await ask({
       title: `作废资金调拨 ${c.no}？`,
@@ -363,17 +416,29 @@ function TransferDetailSheet({ id, onClose }: { id: number; onClose: () => void 
       title={`资金调拨 ${c.no}`}
       onClose={onClose}
       foot={
-        <>
+        <div className="transfer-sheet-foot">
           {c.can_void && (
             <button type="button" className="btn warn-line" disabled={voiding} onClick={handleVoid}>
-              {voiding ? '作废中…' : '作废冲回'}
+              {voiding ? '作废中…' : small ? '作废' : '作废冲回'}
             </button>
           )}
           <span className="push" />
-          <Link className="btn" to={`/cash?open=${c.id}`} onClick={onClose}>
-            查看收付款原单
+          <Link className={`btn ${!c.can_void && !canEdit ? 'transfer-foot-primary' : ''}`} to={`/cash?open=${c.id}`} onClick={onClose}>
+            {small ? '原单' : '查看收付款原单'}
           </Link>
-        </>
+          {canEdit && (
+            <button
+              type="button"
+              className={`btn main ${c.can_void ? 'transfer-foot-primary' : ''}`}
+              disabled={copyDisabled}
+              title={copyPlan && !copyPlan.ok ? copyPlan.message : undefined}
+              onClick={handleCopy}
+            >
+              <Copy size={15} />
+              按此新建
+            </button>
+          )}
+        </div>
       }
     >
       <dl className="facts" style={{ padding: '0 0 14px' }}>
@@ -449,6 +514,18 @@ function TransferDetailSheet({ id, onClose }: { id: number; onClose: () => void 
         ))}
         <p className="transfer-audit-note">已入账资金流水不支持删除；作废时按原金额记相反方向冲回流水，冲回后有效金额为 0.00。</p>
       </div>
+
+      {canEdit && fundsQ.error && (
+        <div className="transfer-warn-note transfer-detail-note">
+          <span>资金账户加载失败，暂不能按此新建：{fundsQ.error.message}</span>
+          <button type="button" className="btn tiny" onClick={() => void fundsQ.refetch()}>
+            重试
+          </button>
+        </div>
+      )}
+      {canEdit && !fundsLoading && copyPlan && !copyPlan.ok && (
+        <div className="transfer-warn-note transfer-detail-note">{copyPlan.message}</div>
+      )}
     </Sheet>
   )
 }
