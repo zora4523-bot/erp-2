@@ -24,19 +24,22 @@ export function DocView() {
   const collect = k.owe && k.party && d.status === 'done' && big(d.open).gt(0) && can('cash.edit')
   const risky = async (what: string, title: string, body: string, ok: string, done: string) => (await ask({ title, body, ok, danger: true })) && act(what, done)
   const turns: Record<string, string> = { sale: '转成销售单', purchase: '转成进货单', sale_return: '退货', purchase_return: '退货' }
+  const ticketNames: Record<string, string> = { sale: '零售小票', sale_return: '零售退货', exchange: '积分兑换' }
   const cut = d.lines.some((x: Row) => !big(x.rate ?? 100).eq(100))
   const line = (x: Row) => <>{x.name}{x.gift && <> <Badge tone="main">赠品</Badge></>}<span className="sub">{[x.spec, x.code, x.note].filter(Boolean).join(' · ')}</span></>
   const many = (x: Row) => <>{qty(x.qty)} {x.unit}{!big(x.factor).eq(1) && <span className="sub">{qty(x.base)} {x.base_unit}</span>}</>
   return (
-    <Page back title={`${k.name} ${d.no}`} sub={<span className="row"><Badge tone={STATUS[d.status][1]}>{STATUS[d.status][0]}</Badge>{d.closed && <Badge>已终止</Badge>}{k.owe && <PayBadge r={d} />}</span>}
+    <Page back title={`${ticketNames[d.ticket_kind] ?? k.name} ${d.no}`} sub={<span className="row"><Badge tone={STATUS[d.status][1]}>{STATUS[d.status][0]}</Badge>{d.closed && <Badge>已终止</Badge>}{k.owe && <PayBadge r={d} />}</span>}
       actions={<>
         {d.can.approve && <button className="btn main" disabled={busy} onClick={() => act('approve', '已审核')}><Check size={16} />审核</button>}
         {collect && <button className="btn main" onClick={() => setPaying(true)}>{{ sale: '收款', purchase: '付款', sale_return: '退款', purchase_return: '收回退款' }[d.type as string]}</button>}
         {d.can.turn.map((t: string) => <Link key={t} className={`btn ${order ? 'main' : ''}`} to={`/docs/${t}/new?src=${id}`}>{turns[t]}</Link>)}
+        {d.can.retail_return && <Link className="btn main" to={`/retail/returns?src=${id}`}>零售退货</Link>}
+        {d.can.exchange && <Link className="btn main" to={`/exchange?open=${id}`}>查看兑换单</Link>}
         {d.can.edit && <Link className="btn" to={`/doc/${id}/edit`}><Pencil size={15} />修改</Link>}
         {d.type !== 'debt' && <a className="btn" href={`/print/doc/${id}`} target="_blank" rel="noreferrer"><Printer size={16} />打印</a>}
-        {d.type !== 'debt' && <Menu button={<>更多<ChevronDown size={15} /></>}>{(close) => <>
-          {can(k.module + '.edit') && !['count'].includes(d.type) && <Link to={`/docs/${d.type}/new?copy=${id}`}><Copy size={16} />照这张再开一张</Link>}
+        {d.type !== 'debt' && (!d.ticket_kind || d.can.void) && <Menu button={<>更多<ChevronDown size={15} /></>}>{(close) => <>
+          {!d.ticket_kind && can(k.module + '.edit') && !['count'].includes(d.type) && <Link to={`/docs/${d.type}/new?copy=${id}`}><Copy size={16} />照这张再开一张</Link>}
           {d.can.unapprove && <button onClick={() => (close(), risky('unapprove', '反审核这张单？', '库存、欠款和当场收付的钱都会退回到开单前，改好后可以重新审核。', '反审核', '已退回草稿'))}><Undo2 size={16} />反审核</button>}
           {order && d.status === 'done' && can(k.module + '.edit') && (d.closed ? <button onClick={() => (close(), act('reopen', '已恢复'))}><RotateCcw size={16} />恢复订单</button>
             : <button onClick={() => (close(), risky('close', '终止这张订单？', '还没交的数量不再交了，以后可以恢复。', '终止', '已终止'))}><Ban size={16} />终止订单</button>)}
@@ -85,7 +88,7 @@ export function DocView() {
         {d.money.map((x: Row) => can('cash.view') && !x.type.startsWith('offset_') ? <Link key={x.id} to={`/cash?open=${x.id}`}><span>{x.type_name} {x.no} <span className="mute">{x.date}</span></span><span className="n">{money(x.amount)}</span></Link> : <a key={x.id}><span>{x.type_name} {x.no} <span className="mute">{x.date}</span></span><span className="n">{money(x.amount)}</span></a>)}
       </div></div>}
       {paying && <CashForm type={{ sale: 'receive', purchase: 'pay', sale_return: 'refund', purchase_return: 'pay_back' }[d.type as string]!} party={{ id: d.party, name: d.party_name }} doc={Number(id)} onClose={() => setPaying(false)} />}
-      {d.status === 'draft' && !d.can.approve && <p className="soft" style={{ marginTop: 14 }}>这张单还没生效，等有审核权限的同事处理。<button className="link" onClick={() => go(`/docs/${d.type}`)}>回到列表</button></p>}
+      {d.status === 'draft' && !d.can.approve && !d.can.exchange && <p className="soft" style={{ marginTop: 14 }}>这张单还没生效，等有审核权限的同事处理。<button className="link" onClick={() => go(`/docs/${d.type}`)}>回到列表</button></p>}
     </Page>
   )
 }

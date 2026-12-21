@@ -28,7 +28,9 @@ type: docs
 | `erp/commission.py` | 按员工、业务员和生效方案核对提成与退货冲回 |
 | `erp/invoices.py` | 按客户或供应商登记和撤销发票，核对已开和未开金额 |
 | `erp/product_kits.py` | 套餐组成、条码、定价与拆分开单 |
-| `erp/retail.py` | 零售小票和商品明细、扫码收银、挂单与取单 |
+| `erp/retail.py` | 零售小票和商品明细查询 |
+| `erp/kit_sales.py` | 核对套餐版本、组成和价格，关联销售单上的整组商品 |
+| `erp/report_scope.py` | 按账套实际支持的仓库字段选择单据行或表头仓库 |
 | `erp/exchange.py` | 会员用积分换商品、审核和作废 |
 | `erp/sheets.py` | Excel 模板、导入和导出 |
 | `erp/profit_export.py` | 经营利润导出 Excel，复用经营利润报表口径与权限 |
@@ -53,7 +55,13 @@ type: docs
 | `kinds.ts` | 单据种类的名字和颜色 |
 | `pages/` | 各个页面：首页、单据列表和开单、单据详情、商品、往来、库存、收付款、报表、员工和设置、打印、厂商后台 |
 | `features/sales-analysis/` | 销售统计的按天曲线图表、分页取齐与局部样式 |
-| `style.css` | 全部样式 |
+| `features/retail/`、`pages/retail.tsx` | 扫码收银、挂单取单、零售退货和小票记录 |
+| `features/KitPicker.tsx`、`pages/doc-edit.tsx` | 套餐选择、等级价、扫码和草稿回填 |
+| `pages/product-kits.tsx`、`pages/customer-prices.tsx` | 维护套餐和客户等级定价 |
+| `pages/exchange.tsx`、`pages/invoices.tsx` | 积分兑换与销售、进货开票登记 |
+| `pages/order-report.tsx`、`pages/trade-compare.tsx`、`pages/commission.tsx` | 订单履约、进销对比和业绩提成 |
+| `pages/inventory-flow.tsx`、`pages/stock.tsx` | 进销存变动、来源汇总和出入流水 |
+| `style.css` | 全站共用样式 |
 
 ## 测试 `apps/server/tests`
 
@@ -68,6 +76,8 @@ type: docs
 | `test_sheets.py` | Excel 导入导出，以及算钱用的小函数 |
 | `test_profit_export.py` | 经营利润导出 Excel：口径核对、费用增减、退货、空期间、跨企业隔离与权限拒绝 |
 | `test_retail_core.py` | 收银重试、并发退货、分摊尾差、作废冲回、散客和企业隔离 |
+
+全部测试组及运行命令见[测试](/verify/labs/)。零售及报表的页面入口、操作顺序和金额核对见[收银、退货和对账](/business/retail/)。
 
 ## 工具和文档
 

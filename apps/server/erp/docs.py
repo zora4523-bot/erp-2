@@ -507,6 +507,16 @@ async def detail(w: Work, ref: int) -> dict:
     out["can"] = {"edit": ours and d["status"] == "draft" and w.can(k.module + ".edit"), "approve": ours and d["status"] == "draft" and may_approve(w, d["type"]),
                   "unapprove": ours and d["status"] == "done" and w.can(k.module + ".approve"), "void": ours and d["status"] != "void" and w.can(k.module + (".approve" if d["status"] == "done" else ".edit")),
                   "turn": [t for t in TURNS.get(d["type"], ()) if d["status"] == "done" and not d["closed"] and w.can(k.module + ".edit") and any(x["done"] < x["base"] for x in lines)]}
+    # 普通货单页能联查小票，但退款要按原单分摊，兑换须同步冲回积分。
+    if d["type"] in ("sale", "sale_return", "stock_out"):
+        ticket = await w.db.fetchval("SELECT kind FROM retail_ticket WHERE doc=$1", ref)
+        if ticket:
+            out["ticket_kind"] = ticket
+            can = out["can"]
+            can["retail_return"] = ticket == "sale" and "sale_return" in can["turn"] and may_approve(w, "sale_return")
+            can["exchange"] = ticket == "exchange" and all(w.can(p) for p in ("sale.view", "sale.edit", "stock.view", "stock.edit"))
+            can.update(turn=[], edit=False, approve=False, unapprove=False,
+                       void=ticket != "exchange" and can["void"] and w.can("sale.edit"))
     return out
 
 

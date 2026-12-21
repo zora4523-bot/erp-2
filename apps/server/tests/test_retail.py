@@ -134,6 +134,31 @@ class RetailTickets(unittest.TestCase):
         self.assertEqual((D(sale_reopen["left_qty"]), sale_reopen["refundable"]), (D("4"), True))
         check(self, s.id)
 
+    def test_doc_links_and_dates(self):
+        s = self.s
+        ticket = self.checkout()["id"]
+        path = f"/docs/{ticket}"
+        def permits():
+            d = s.get(path)
+            self.assertEqual(d["ticket_kind"], "sale")
+            self.assertEqual(d["can"]["turn"], [])
+            self.assertFalse(d["can"]["unapprove"])
+            return d["can"]["retail_return"]
+
+        self.assertTrue(permits())
+        viewer = s.staff("sales", perms=["sale.view"], own_only=False)
+        self.assertFalse(viewer.get(path)["can"]["retail_return"])
+        with self.assertRaises(Fail):
+            s.get(path + "/turn", to="sale_return")
+        _, ret = self.preview_and_return(ticket, [dict(src_line=1, qty=2)])
+        self.assertFalse(permits())
+        self.assertEqual(s.get(f"/docs/{ret['id']}")["ticket_kind"], "sale_return")
+        s.act(ret["id"], "void")
+        self.assertTrue(permits())
+        with self.assertRaisesRegex(Fail, "开始日期"):
+            s.get("/retail/tickets", since="2026-02-01", until="2026-01-01")
+        check(self, s.id)
+
     def test_search_filters_and_pagination(self):
         """单号、客户、商品（含条码/大单位条码）、日期、仓库搜索与分页；明细搜索只汇总命中商品行。"""
         s = self.s

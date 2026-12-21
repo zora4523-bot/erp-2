@@ -6,6 +6,7 @@ from fastapi import APIRouter, Query
 
 from .auth import route
 from .db import Args, Work
+from .rules import Stop
 
 router = APIRouter(prefix="/api/retail")
 Page = Annotated[int, Query(ge=1, le=100000)]
@@ -27,6 +28,8 @@ async def tickets(
     size: Size = 20,
 ):
     """只读零售小票：仅含本企业 retail_ticket 的销售与退货，不含批发与积分兑换。"""
+    if since and until and since > until:
+        raise Stop(422, "开始日期不能晚于结束日期")
     a = Args(kind)
     where = ["t.kind = $1", "d.type = $1", f"d.status = {a(status)}" if status else "d.status = 'done'"]
     if warehouse is not None:

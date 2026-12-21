@@ -217,7 +217,9 @@ class ProductKits(unittest.TestCase):
         # 通过调整同一员工的角色/权限/数据范围，验证全部拒绝矩阵（控制在试用 5 席位内）
         probe = s.staff("buyer")
         def set_probe(role="buyer", **kw):
-            s.put(f"/members/{probe.account}", {"name": "测试员", "role": role, "active": True, **kw})
+            # 同一账号连续模拟不同授权，显式恢复岗位预设，避免上一次的自定义权限残留。
+            s.put(f"/members/{probe.account}", {"name": "测试员", "role": role, "active": True,
+                                             "perms": None, "own_only": None, **kw})
 
         # 限仓、空仓、限本人、缺任一维护权限，一律不能维护
         denied_maint = [
@@ -514,6 +516,14 @@ class ProductKits(unittest.TestCase):
                     await conn.execute("SELECT set_config('app.company', $1, true)", str(s2.id))
                     self.assertIsNone(await conn.fetchrow("SELECT id FROM product_kit WHERE id = $1", r1["id"]))
                     self.assertIsNone(await conn.fetchrow("SELECT kit FROM product_kit_item WHERE kit = $1", r1["id"]))
+                async with conn.transaction():
+                    await conn.execute("SELECT set_config('app.company', $1, true)", str(s1.id))
+                    self.assertTrue(await conn.fetchval("SELECT EXISTS(SELECT FROM product_kit WHERE id=$1)", r1["id"]))
+                    await conn.execute("SELECT set_config('app.edition', '99', true)")
+                    self.assertFalse(await conn.fetchval("SELECT EXISTS(SELECT FROM product_kit)"))
+                    self.assertFalse(await conn.fetchval("SELECT EXISTS(SELECT FROM product_kit_item)"))
+                    await conn.execute("SELECT set_config('app.id_shift', '1000000000000', true)")
+                    self.assertGreater(await conn.fetchval("SELECT extension_id()"), 10**12)
                 with self.assertRaises(asyncpg.InsufficientPrivilegeError):
                     async with conn.transaction():
                         await conn.execute("SELECT set_config('app.company', $1, true)", str(s1.id))

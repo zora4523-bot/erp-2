@@ -446,6 +446,39 @@ if __name__ == "__main__":
 
 
 class RetailFlow(unittest.TestCase):
+    def test_exchange_source_and_void(self):
+        import uuid
+        s = Shop()
+        s.put("/settings", {"points_rate": "1"})
+        c = s.party(name="老顾客")
+        p = s.product("赠品", retail_price="9", opening=[dict(warehouse=s.wh, qty=8, price=3)])
+        s.post("/retail/checkout", dict(key=uuid.uuid4().hex, type="sale", party=c, warehouse=s.wh,
+               lines=[dict(product=p, qty=2, price=9)], paid=18))
+        ref = s.post("/exchanges", dict(key=uuid.uuid4().hex, party=c, warehouse=s.wh, approve=True,
+                     lines=[dict(product=p, qty=2, unit_points=5)]))["id"]
+        day = dict(since=s.today, until=s.today)
+        rows = {x["kind"]: x for x in s.get("/reports/inventory", group="kind", **day)["rows"]}
+        self.assertEqual(set(rows), {"exchange", "retail", "opening"})
+        self.assertEqual((D(rows["exchange"]["out_qty"]), D(rows["exchange"]["out_amount"])), (2, 6))
+        moves = s.get("/stock/moves", source="exchange", **day)["rows"]
+        self.assertEqual([(r["doc"], r["party_name"], D(r["cost"])) for r in moves], [(ref, "老顾客", -6)])
+        can = s.get(f"/docs/{ref}")["can"]
+        self.assertTrue(can["exchange"])
+        self.assertFalse(can["void"] or can["unapprove"])
+        keeper = s.staff("keeper", perms=["stock.view", "stock.edit"])
+        self.assertIsNone(keeper.get("/stock/moves", source="exchange", **day)["rows"][0]["party_name"])
+        self.assertFalse(keeper.get(f"/docs/{ref}")["can"]["exchange"])
+        s.post(f"/exchanges/{ref}/act", {"do": "unapprove"})
+        self.assertFalse(s.get(f"/docs/{ref}")["can"]["approve"])
+        s.post(f"/exchanges/{ref}/act", {"do": "approve"})
+        s.post(f"/exchanges/{ref}/act", {"do": "void"})
+        after = s.get("/reports/inventory", group="kind", **day)
+        self.assertNotIn("exchange", [x["kind"] for x in after["rows"]])
+        self.assertEqual((D(after["close_qty"]), D(after["close_amount"])), (6, 18))
+        history = s.get("/stock/moves", source="exchange", **day)["rows"]
+        self.assertEqual((len(history), sum(D(r["qty"]) for r in history)), (4, 0))
+        check(self, s.id)
+
     def test_source_drilldown_separates_retail_and_wholesale(self):
         import uuid
         s = Shop()

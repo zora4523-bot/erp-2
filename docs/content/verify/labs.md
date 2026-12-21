@@ -1,6 +1,6 @@
 ---
 title: "测试"
-description: "七组测试各测什么，怎么只跑一组，业务测试核对哪些账。"
+description: "18 组服务端测试各测什么，怎么只跑一组，业务测试核对哪些账。"
 weight: 10
 type: docs
 ---
@@ -8,7 +8,7 @@ type: docs
 ## 怎么跑
 
 ```sh
-make -j6 test-app            # 并行跑七组测试
+make -j6 test-app            # 并行跑全部服务端测试
 make test-app-move           # 只跑迁移、单户恢复和附件
 make test-app-flow           # 只跑业务流程这一组
 cd apps/server && ../../.venv-app/bin/python -m unittest tests.test_flow.Flow.test_average_cost_sample   # 只跑一个
@@ -16,7 +16,7 @@ cd apps/server && ../../.venv-app/bin/python -m unittest tests.test_flow.Flow.te
 
 每组测试自己在临时目录里起一个 PostgreSQL 18，关掉落盘同步换取速度，跑完就删，不碰 `.lab/` 里的数据。程序用真实的 HTTP 服务跑在随机端口上，测试像页面一样调接口。每个测试开一家新企业，彼此不影响。
 
-## 七组测试
+## 服务端测试分组
 
 | 组 | 测什么 |
 |---|---|
@@ -27,6 +27,17 @@ cd apps/server && ../../.venv-app/bin/python -m unittest tests.test_flow.Flow.te
 | `move` | 一边开单一边在两个业务库之间来回搬，不丢不重；搬家失败不影响使用；只找回一家，别家不动；图片存取。对象存储用的是测试里的替身，不是真的 OSS |
 | `sheets` | Excel 模板、导入、导出，以及分摊、取整这些算钱的小函数 |
 | `profit_export` | 经营利润导出 Excel：逐项核对报表口径、收支明细、新增费用、退货、空期间、跨企业隔离与权限拒绝 |
+| `fund_transfer` | 账户互转的重复请求、并发、权限与双边冲销 |
+| `retail_core` | 收银、分次退款、积分尾差、原单保护和企业搬库 |
+| `retail` | 小票和商品明细查询、仅本人、限仓、零售退货入口 |
+| `exchange` | 三种积分、余额不足、并发兑换、反审核和作废 |
+| `product_kits` | 套餐条码互斥、价格分摊、整组校验、退货与还原 |
+| `invoices` | 同一往来单位批量登记、部分开票、退货超额、批量撤销和原单保护 |
+| `order_report` | 按订单行核对预定、已转、待交、待收、终止和可见库存 |
+| `trade_compare` | 进销对比、退货率、成本、毛利、空分母及权限 |
+| `commission` | 个人与默认方案、生效期、退货冲回和成本保护 |
+| `inventory_flow` | 收发数量、金额、来源，核对零售、兑换、调拨与盘点的流水 |
+| `customer_prices` | 等级分配、商品适用价、单位换算、试算及开单限制 |
 
 ## 销售统计曲线
 
