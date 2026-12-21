@@ -40,7 +40,8 @@ async def _migrate():
 asyncio.run(_migrate())
 PORT = free_port()
 _server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=PORT, log_level="error"))
-threading.Thread(target=_server.run, daemon=True).start()
+_server_thread = threading.Thread(target=_server.run, daemon=True)
+_server_thread.start()
 while not _server.started:
     time.sleep(0.02)
 
@@ -48,7 +49,8 @@ while not _server.started:
 @atexit.register
 def _stop():
     _server.should_exit = True
-    time.sleep(0.2)
+    # 等待 lifespan 关闭连接池。并行跑浏览器用例时，固定等待可能让 PostgreSQL 先退出。
+    _server_thread.join(timeout=10)
     DB.stop()
     _box.cleanup()
 
