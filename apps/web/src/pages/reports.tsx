@@ -73,7 +73,7 @@ export function Profit() {
   const line = (name: string, x: string, sign = '', sub = false) => (sub && big(x).eq(0) && !all ? null : <div className={`sum-line ${sub ? 'sub-line' : ''}`} key={name}><span>{name}</span><span className="n">{money(sign === '-' ? big(x).times(-1).toString() : x)}</span></div>)
   return (
     <Page title="经营利润" actions={<button className="btn" aria-label="导出" disabled={busy || !d} onClick={() => save()}><Download size={16} />{!small && '导出'}</button>}>
-      <div className="filters card" style={{ marginBottom: 16 }}><Range since={f.since} until={f.until} today={today} onChange={(since, until) => set({ since, until })} /></div>
+      <div className="filters card report-period" style={{ marginBottom: 16 }}><Range since={f.since} until={f.until} today={today} onChange={(since, until) => set({ since, until })} /></div>
       {!d ? <Loading /> : <div className="card pl">
         {line('销售额', d.sale)}{line('销售退货', d.sale_return, '-')}{line('卖出商品的成本', d.cost, '-')}
         <div className="sum-line total"><span>毛利</span><span className="n">{money(d.gross)}</span></div>

@@ -244,7 +244,7 @@ class ProfitExport(unittest.TestCase):
         self.assertEqual(only_ret[("销售", "销售额")][0], D("0"))
         self.assertEqual(only_ret[("销售", "销售退货")][0], D("-12"))
         self.assertEqual(only_ret[("销售", "销售净额")][0], D("-12"))
-        self.assertEqual(only_ret[("成本", "卖出商品的成本")][0], D("7"))
+        self.assertEqual(only_ret[("成本", "卖出商品的成本")], (D("7"), "退货冲回成本"))
         self.assertEqual(only_ret[("汇总", "毛利")][0], D("-5"))
         self.assertEqual(only_ret[("汇总", "利润")][0], D("-5"))
         check(self, s.id)

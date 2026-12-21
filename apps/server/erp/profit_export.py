@@ -25,7 +25,7 @@ def build_rows(r: dict) -> list[list]:
         ["销售", "销售额", r["sale"], f"销售单 {r['orders']} 张"],
         ["销售", "销售退货", _neg(r["sale_return"]), "减项"],
         ["销售", "销售净额", r["revenue"], "已扣除销售退货"],
-        ["成本", "卖出商品的成本", _neg(r["cost"]), "减项"],
+        ["成本", "卖出商品的成本", _neg(r["cost"]), "退货冲回成本" if r["cost"] < 0 else "减项"],
         ["汇总", "毛利", r["gross"], "已扣除销售成本"],
         ["其他收入", "其他收入", r["income"], "加项"],
         *income_items,
