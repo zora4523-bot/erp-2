@@ -2,6 +2,8 @@
 
 给中小企业用的在线进销存。一家企业买回去，可以给员工开多个账号，电脑和手机用浏览器打开就能用。很多家企业共用一套程序，各家的数据互相看不到。
 
+**现行架构**采用 React 和 TypeScript 网页、FastAPI 和 asyncpg 服务端、Pigsty 4.7.0 管理的 PostgreSQL 18。平台库记录企业路由，业务库按企业编号启用行级安全（RLS）。本机开发直接运行 PostgreSQL。云上试用从一台数据库主机开始，收费前首组须通过三节点验收，之后按组扩容。详见[部署手册](docs/content/docs/pigsty.md)和[单企业恢复](docs/content/decisions/tenant.md)。
+
 **现在能用的功能**
 
 - 销售、进货：订单、出入库单、退货，订单可以分几次交货，定金自动抵
@@ -32,6 +34,7 @@ make app
 | 命令 | 什么时候用 |
 |---|---|
 | `make -j6 test-app` | 改完代码，用临时数据库跑全部测试 |
+| `make test-app-move` | 单独验证跨库迁移、单企业恢复和附件 |
 | `make web` | 改了页面，重新打包 |
 | `make api` | 改了接口，重新导出接口说明 |
 | `make serve` | 在本机打开开发手册，[http://127.0.0.1:1313/](http://127.0.0.1:1313/) |
@@ -47,6 +50,7 @@ make app
 |---|---|
 | [apps/server](apps/server) | 服务器程序，Python 和 FastAPI。记账规则在 `erp/engine.py`，表结构在 `erp/migrations/`，测试在 `tests/` |
 | [apps/web](apps/web) | 页面，React 和 TypeScript，电脑和手机共用一套 |
+| [ops/pigsty](ops/pigsty) | 部署模板、备份告警与操作步骤。正式配置和密钥在仓库外生成 |
 | [tools](tools) | 导出接口说明、生成和检查文档站 |
 | [docs](docs) | 开发手册源文件。生成的站点不入库 |
 

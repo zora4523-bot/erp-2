@@ -71,6 +71,7 @@ Capacitor 9 的工程，只是个壳：把 `apps/web` 打包好的页面装进�
 
 | 位置 | 内容 |
 |---|---|
+| `ops/pigsty/` | 集群与告警模板、操作步骤。见 [Pigsty 部署](/docs/pigsty/) |
 | `tools/app_openapi.py` | 从程序导出接口说明到 `docs/static/openapi/app.json`，每个接口一句中文说明 |
 | `tools/docs.sh`、`tools/check_site.py` | 生成文档站、检查站内链接 |
 | `docs/` | 本站源文件。生成的 `docs/public/` 不入库 |
@@ -82,4 +83,4 @@ Capacitor 9 的工程，只是个壳：把 `apps/web` 打包好的页面装进�
 - 新的钱的单：在 `rules.py` 的 `CASHES` 里登记，记账写在 `engine.py`。
 - 新的权限：加进 `rules.py` 的 `PERMS`，再决定哪些岗位默认带上。页面按权限显示菜单。
 - 新的报表：写在 `reports.py`，只读已审核的单据和流水，不另存一份数字。
-- 新的表或字段：在 `migrations/biz/` 新增脚本。新表要带 `company` 列、打开行级隔离，并给 `erp_app` 最小的权限。
+- 新的表或字段：在 `migrations/biz/` 新增脚本。新明细表用 `company` 隔离，企业主表用 `tenant.id`。启用 RLS，逐表授予 `erp_app` 最小权限，核对外键复制顺序和[恢复测试](/verify/labs/)。

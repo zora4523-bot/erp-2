@@ -1,20 +1,27 @@
 ---
 title: "技术架构"
-description: "一个程序服务所有企业。网页版电脑和手机共用，数据放在 PostgreSQL，一台服务器起步。"
+description: "React 网页与 FastAPI 共用一套业务规则。Pigsty 管理 PostgreSQL，平台库路由到按企业隔离的共享业务库。"
 weight: 20
 type: docs
 ---
 
-ERP 2 只有一个服务器程序。它同时服务所有企业，提供接口，也把网页发给浏览器。每家企业的数据带着企业编号，放在同一个业务库里，由数据库挡住互相查看。第一版先装在一台服务器上，客户多了再加机器，不用改代码。
+电脑和手机使用同一套 React 页面。FastAPI 校验身份、执行业务事务并提供打包好的静态文件。每家企业只有一个活动业务库，多个企业可共享该库。应用主机和数据库主机分别扩容。
 
 ```mermaid
-flowchart LR
-  B[浏览器 · 电脑和手机] -->|HTTPS| P[反向代理 · 上线时加]
-  P --> A[进销存程序 · FastAPI]
-  A -->|账号、企业、登录| PL[(平台库 platform)]
-  A -->|所有企业的业务数据| BZ[(业务库 biz0)]
-  A --> F[商品图片 · 对象存储]
-  V[厂商后台] --> A
+flowchart TB
+  B[浏览器 · React] -->|HTTPS| P[反向代理]
+  P --> A[FastAPI · asyncpg]
+  A -->|5433| H[应用机 HAProxy]
+  H -->|6432| G[pg-erp 当前主库的 PgBouncer]
+  G --> PL[(platform · 账号与企业路由)]
+  G --> Z[(biz0 · 共享业务库)]
+  A -->|5441| H1[应用机 HAProxy · 扩容后]
+  H1 -->|6432| G1[pg-biz1 当前主库的 PgBouncer]
+  G1 --> O[(biz1 · 共享业务库)]
+  A --> F[附件桶]
+  M[Pigsty · PostgreSQL 18] -.-> G
+  M -.-> G1
+  M --> R[pgBackRest · 独立备份桶]
 ```
 
 ## 技术栈
@@ -24,7 +31,7 @@ flowchart LR
 | 服务器语言 | Python | 3.12 | 金额全部用 `Decimal`，不用浮点数 |
 | 接口框架 | FastAPI、Starlette、Pydantic | 0.168.3、1.11.2、2.14.4 | Pydantic 校验每个请求，错误转成中文提示 |
 | 运行 | uvicorn，带 uvloop 和 httptools | 0.58.0 | 状态都在数据库里，可以开多个进程 |
-| 数据库 | PostgreSQL | 18 | 本机用临时实例。上线用 [Pigsty](https://pigsty.cc/) 安装和备份 |
+| 数据库 | PostgreSQL | 18 | 本机开发使用持久化实例，测试使用临时实例。部署用 [Pigsty](https://pigsty.cc/) 4.7.0 |
 | 数据库驱动 | asyncpg | 0.32.0 | 直接写 SQL，没有 ORM，值一律走参数 |
 | 图片存储 | boto3 | 1.45.5 | 连对象存储。图片名字随机、只写一次，数据库恢复到以前也对得上 |
 | Excel 和搜索 | openpyxl、pypinyin | 3.1.5、0.56.0 | 导入导出 Excel；商品和客户可按拼音首字母搜 |
@@ -34,20 +41,20 @@ flowchart LR
 | Windows 客户端 | Electron | 45 | 把同一套页面装进 Windows 程序，能直接打到指定的打印机 |
 | 文档 | Hugo、OINK 主题 | 0.172.4、1.9.1 | 就是本站 |
 
-服务器依赖固定在 `apps/server/requirements.txt`，页面依赖固定在 `apps/web/package-lock.json`。上线后服务器上只需要 Python 和 PostgreSQL。页面已经打包成静态文件，由同一个程序发出。
+服务器依赖固定在 `apps/server/requirements.txt`，页面依赖固定在 `apps/web/package-lock.json`。页面已经打包成静态文件，由同一个程序发出。
 
 刻意没用的东西：Redis、消息队列、微服务、ORM、界面组件库。第一版的规模用不上它们，少一样就少一处会坏的地方。
 
-## 两个数据库
+## 平台库和业务库
 
 | 库 | 放什么 | 谁来连 |
 |---|---|---|
 | 平台库 `platform` | 登录账号、买家企业（账号数、到期日、暂停）、谁在哪家企业上班、登录凭证摘要、输错密码计数 | 程序和厂商后台 |
-| 业务库 `biz0` | 每家企业的员工权限、商品、客户、仓库、单据、三本流水、日志、图片记录 | 程序 |
+| 业务库 `biz0`、`biz1` 等 | 每家企业的员工权限、商品、客户、仓库、单据、三本流水、日志、图片记录 | 程序 |
 
-业务库的每张表都有 `company` 列，并打开 PostgreSQL 行级隔离。每个请求一开始调用 `enter(企业, 账号)`，在本事务内写入当前企业。之后的每条查询都自动只看本企业的行，程序哪里忘了写企业条件也查不到别家。详见[企业之间怎么隔开](/decisions/tenant/)。
+业务库的企业主表使用 `tenant.id`，其余业务表使用 `company`，均启用 PostgreSQL 行级安全（RLS）。每个请求一开始调用 `enter(企业, 账号)`，在本事务内写入当前企业。之后的每条查询都自动只看本企业的行，程序哪里忘了写企业条件也查不到别家。详见[企业之间怎么隔开](/decisions/tenant/)。
 
-程序平时用 `erp_app` 身份连库。它不能建表改表，流水和日志只能新增，不能修改和删除。建表和升级用另一个身份 `erp_owner`，只在执行 `python -m erp migrate` 时使用。
+程序平时用 `erp_app` 身份连库。它不能建表改表，流水和日志只能新增，不能修改和删除。建表升级、迁移和恢复使用独立运维身份 `erp_owner`，通过所属集群的 5436 主库入口连接。
 
 ## 一个请求怎么走
 
@@ -81,9 +88,10 @@ flowchart LR
 
 | 变量 | 作用 | 默认 |
 |---|---|---|
-| `DB_URLS` | 程序连各库的地址，JSON，例如 `{"platform": "...", "biz0": "..."}` | 空 |
-| `DB_OWNER_URLS` | 建表升级用的地址，格式同上 | 空 |
-| `DB_POOL_MAX` | 每个库的连接数上限 | 10 |
+| `DB_URLS` | 运行服务按库配置 JSON。platform 和 biz0 用 5433，biz1 用 5441 | 空 |
+| `DB_OWNER_URLS` | 仅运维命令使用的直连地址，格式同上 | 空 |
+| `ERP_RESTORE_URL` | 仅恢复命令使用，指向隔离还原的业务库 | 空 |
+| `DB_POOL_MAX` | 每个进程对每个库的连接数上限 | 10 |
 | `ERP_TIMEZONE` | “今天”按哪里算 | Asia/Shanghai |
 | `ERP_HTTPS` | 对外用 HTTPS 时必须打开 | 关 |
 | `ERP_OPEN_SIGNUP` | 允许自己注册企业。正式收费时关掉，由厂商后台开通 | 关 |
@@ -98,20 +106,8 @@ flowchart LR
 | `ERP_APP_ORIGINS` | 允许哪些 App 页面跨域调接口，逗号隔开 | `capacitor://localhost,https://localhost` |
 | `ERP_MIN_APP_VERSION` | App 低于这个版本就请用户升级 | 空，不检查 |
 
-## 先用一台服务器
+## 部署和扩容
 
-还没有上线。计划是把程序和数据库装在同一台服务器上：
+本机用 `make app`。云上试用为独立应用主机和一台数据库主机。收费前把首组扩到三节点，实测同步复制、主库故障和备份恢复。高峰 CPU 超过 50%、单库超过 500 GB，或磁盘余量不足时提前评估升配或增加业务库组。
 
-1. 用 Pigsty 装 PostgreSQL 18，建 `platform` 和 `biz0` 两个库，以及 `erp_owner`、`erp_app` 两个身份，打开每日备份。
-2. 设好环境变量，执行 `python -m erp migrate` 建表，`python -m erp vendor 手机号 姓名` 建厂商账号。
-3. 在 `apps/server` 里用 `uvicorn erp.main:app --workers 4 --proxy-headers` 运行程序，交给 systemd 管理，开机自启、挂了自动拉起。
-4. 前面放一个反向代理负责 HTTPS 证书，打开 `ERP_HTTPS`。服务器在大陆时，域名要先备案。
-
-上线前要做的事见[上线清单](/verify/gates/)。
-
-## 以后怎么加机器
-
-1. 同一台机器多开几个程序进程。
-2. 数据库搬到单独的机器，程序这边不改。
-3. 程序放到几台机器上，前面加负载均衡。这之前必须已经用上对象存储，否则几台主机互相看不到图片。
-4. 一个业务库装不下时，新建 `biz1`。平台库的 `company.db` 记着每家企业在哪个库，程序按它连接，同一家企业的数据始终在一个库里。用 `python -m erp move` 搬企业，见[企业之间怎么隔开](/decisions/tenant/#搬家和找回)。
+按 [Pigsty 部署](/docs/pigsty/)配置网络、身份、连接、备份与监控，按[企业隔离与恢复](/decisions/tenant/)迁移和找回单户。开通收费以[上线清单](/verify/gates/)为准。

@@ -1,0 +1,134 @@
+---
+# 进销存数据库：Pigsty v4.7.0 + PostgreSQL 18，系统用 Debian 13
+# 一个文件用到底：先 1 台；打开【二】变 3 台；打开【三】再加一组。不换库，不重装。
+# 用法见同目录《数据库规划.md》。放到 ~/pigsty/conf/erp.yml，用 ./configure -c erp -g 生成正式配置：
+#   DBUser.* / S3User.* 和下面几个默认密码会自动换成随机密码；<尖括号> 要自己填。
+all:
+  children:
+
+    # 监控和告警
+    infra:
+      hosts:
+        10.10.10.10: { infra_seq: 1 }
+        #【二】10.10.10.11: { infra_seq: 2, repo_enabled: false }
+
+    # 投票决定谁当主库，台数必须是单数
+    etcd:
+      hosts:
+        10.10.10.10: { etcd_seq: 1 }
+        #【二】10.10.10.11: { etcd_seq: 2 }
+        #【二】10.10.10.12: { etcd_seq: 3 }
+      vars: { etcd_cluster: etcd, etcd_safeguard: true }
+
+    # 第一组数据库：平台库 + 第一个业务库
+    pg-erp:
+      hosts:
+        10.10.10.10: { pg_seq: 1, pg_role: primary }
+        #【二】10.10.10.11: { pg_seq: 2, pg_role: replica }
+        #【二】10.10.10.12: { pg_seq: 3, pg_role: replica }
+      vars:
+        pg_cluster: pg-erp
+        pg_databases:
+          - { name: platform, owner: erp_owner, revokeconn: true, parameters: { timezone: Asia/Shanghai }, comment: 登录账号、企业名单、企业在哪个业务库 }
+          - { name: biz0    , owner: erp_owner, revokeconn: true, parameters: { timezone: Asia/Shanghai }, comment: 商品、库存、单据，每行带企业编号 }
+
+    # 第二组（打开【三】）。以后再加就照抄一段，换编号、地址和库名
+    #【三】pg-biz1:
+    #【三】  hosts:
+    #【三】    10.10.10.21: { pg_seq: 1, pg_role: primary }
+    #【三】    10.10.10.22: { pg_seq: 2, pg_role: replica }
+    #【三】  vars:
+    #【三】    pg_cluster: pg-biz1
+    #【三】    pg_databases:
+    #【三】      - { name: biz1, owner: erp_owner, revokeconn: true, parameters: { timezone: Asia/Shanghai } }
+
+    # 程序主机：每台本地放一个数据库入口。platform 和 biz0 经 5433，biz1 经 5441，组内切主不改地址
+    app:
+      hosts: { 10.10.10.41: {} }          # 程序主机多了，地址接着往里加
+      vars:
+        node_firewall_mode: none          # 程序主机原有的防火墙、软件源、域名解析都不动
+        node_repo_remove: false
+        node_dns_method: none
+        haproxy_services:
+          - name: pg-erp
+            ip: 127.0.0.1
+            port: 5433
+            options: [ option httpchk, http-check send meth OPTIONS uri /primary, http-check expect status 200 ]
+            default: inter 2s fastinter 1s downinter 1s rise 1 fall 2 on-marked-down shutdown-sessions
+            servers:
+              - { name: pg-erp-1, ip: 10.10.10.10, port: 6432, options: check port 8008 }
+              #【二】- { name: pg-erp-2, ip: 10.10.10.11, port: 6432, options: check port 8008 }
+              #【二】- { name: pg-erp-3, ip: 10.10.10.12, port: 6432, options: check port 8008 }
+          #【三】- name: pg-biz1
+          #【三】  ip: 127.0.0.1
+          #【三】  port: 5441
+          #【三】  options: [ option httpchk, http-check send meth OPTIONS uri /primary, http-check expect status 200 ]
+          #【三】  default: inter 2s fastinter 1s downinter 1s rise 1 fall 2 on-marked-down shutdown-sessions
+          #【三】  servers:
+          #【三】    - { name: pg-biz1-1, ip: 10.10.10.21, port: 6432, options: check port 8008 }
+          #【三】    - { name: pg-biz1-2, ip: 10.10.10.22, port: 6432, options: check port 8008 }
+
+    # 恢复数据、做演练用的临时机器（打开【恢复】），用完退租
+    #【恢复】pg-tmp:
+    #【恢复】  hosts: { 10.10.10.30: { pg_seq: 1, pg_role: primary } }
+    #【恢复】  vars: { pg_cluster: pg-tmp, pg_crontab: [], pg_safeguard: false, pgbackrest_init_backup: false }
+
+  vars:
+    version: v4.7.0
+    admin_ip: 10.10.10.10
+    region: china
+    infra_portal: { home: { domain: i.pigsty } }
+    repo_extra_packages: [ pg18-main ]
+    grafana_anon_enabled: false           # 默认不登录也能看监控
+    node_tune: oltp
+    node_timezone: Asia/Shanghai          # 备份几点跑、“今天”从几点算，都按北京时间
+    node_ntp_servers: [ server ntp.cloud.aliyuncs.com iburst, server ntp7.cloud.aliyuncs.com iburst ]   # 阿里云内网对时。默认的要连外网
+    node_firewall_public_port: [ 22 ]     # 只是第二道门，第一道是云安全组（见说明）
+
+    pg_version: 18
+    pg_conf: oltp.yml
+    pg_locale: C.UTF-8                    # 建库后改不了。用默认的 C，中文搜索的索引会失效
+    pg_lc_collate: C.UTF-8
+    pg_lc_ctype: C.UTF-8
+    pg_rpo: 0                             # 收费前实测同步提交与故障接管，单节点无同步保障
+    pg_safeguard: true                    # 防止误删整组数据库
+
+    pg_users:
+      - { name: erp_owner, password: DBUser.Meta, pgbouncer: false, comment: 仅建表升级、迁移与恢复使用，程序里不放它的密码 }
+      - { name: erp_app  , password: DBUser.Supa, pgbouncer: true , comment: 程序日常用，只看得到当前企业的数据, parameters: { statement_timeout: 30s, idle_in_transaction_session_timeout: 60s } }
+    # 不要给 erp_app 加 dbrole_readwrite：Pigsty 会把每张新表自动开放给那个角色，漏写一条规则就串数据
+    pg_hba_rules:
+      - { user: erp_app  , db: all, addr: localhost, auth: pwd, order: 700, title: 程序只能经连接池进来 }
+      - { user: erp_owner, db: all, addr: intra    , auth: ssl, order: 710, title: 建表改表走内网加密连接 }
+
+    pg_crontab:                           # 周一全量，其余每天增量；改动随时上传
+      - '00 03 * * 1           /pg/bin/pg-backup full'
+      - '00 03 * * 2,3,4,5,6,7 /pg/bin/pg-backup'
+    pgbackrest_method: s3                 # 默认只备在本机，机器没了备份也没了，所以放对象存储
+    pgbackrest_repo:
+      s3:
+        type: s3
+        s3_endpoint: oss-<地域>-internal.aliyuncs.com
+        s3_region: oss-<地域>
+        s3_bucket: <备份专用的桶>
+        s3_key: <只能读写这个桶的 AccessKey>
+        s3_key_secret: <对应的 Secret>
+        s3_uri_style: host
+        path: /pgbackrest
+        bundle: y
+        bundle_limit: 20MiB
+        bundle_size: 128MiB
+        cipher_type: aes-256-cbc
+        cipher_pass: S3User.Data          # 备份的加密密码，丢了备份就打不开，抄一份离线保存
+        retention_full_type: time
+        retention_full: 35                # 目标保留 35 天，须验证备份与 WAL 连续性
+
+    grafana_admin_password: pigsty
+    grafana_view_password: DBUser.Viewer
+    pg_admin_password: DBUser.DBA
+    pg_monitor_password: DBUser.Monitor
+    pg_replication_password: DBUser.Replicator
+    patroni_password: Patroni.API
+    haproxy_admin_password: pigsty
+    etcd_root_password: Etcd.Root
+...

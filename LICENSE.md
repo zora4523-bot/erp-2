@@ -6,9 +6,9 @@ Copyright © 2026 ERP 2 contributors.
 
 | 范围 | 文件 | 许可正文 |
 |---|---|---|
-| 服务器程序、测试、工具与构建配置 | `apps/server/`、`tools/` 和根目录构建配置 | [AGPL-3.0-only](LICENSES/AGPL-3.0-only.txt) |
+| 服务器程序、测试、工具与构建配置 | `apps/server/`、`ops/pigsty/*.yml`、`tools/` 和根目录构建配置 | [AGPL-3.0-only](LICENSES/AGPL-3.0-only.txt) |
 | 页面、手机 App 与接口说明 | `apps/web/`、`apps/mobile/`、`docs/static/openapi/` | [Apache-2.0](LICENSES/Apache-2.0.txt) |
-| 自编开发文档、原创图示和配套文档站文件 | 根目录说明文档与 `docs/` 中的文档源文件，接口说明按上一行 | [CC BY 4.0](LICENSES/CC-BY-4.0.txt) |
+| 自编开发文档、原创图示和配套文档站文件 | 根目录说明文档、`ops/pigsty/*.md` 与 `docs/` 中的文档源文件，接口说明按上一行 | [CC BY 4.0](LICENSES/CC-BY-4.0.txt) |
 
 文档建议署名为“ERP 2 contributors，《ERP 2 开发手册》，[项目来源](https://github.com/zora4523-bot/erp-2)，[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)”。改编时请注明所作更改。
 

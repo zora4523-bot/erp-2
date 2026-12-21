@@ -2,9 +2,10 @@
 
 ## 改动入口
 
-- 先读[从这里开始](docs/content/docs/start.md)、[技术架构](docs/content/docs/architecture.md)和[代码地图](docs/content/docs/modules.md)。确定这次修改针对哪个动作、哪个岗位、哪家企业，以及一条必须被拒绝的路径。
-- 服务器在 `apps/server`，页面在 `apps/web`。每张业务表都带企业编号并打开行级隔离；库存、往来、资金三本流水只增不改；金额用 Decimal，接口里用字符串。库存、成本、往来和资金只在 `erp/engine.py` 里变动，并按固定顺序加锁。
-- 新增会动账的动作时，重复提交、同时操作和越权各写一条测试。新表要带 `company` 列、打开行级隔离，并只给 `erp_app` 需要的权限。表结构改动写成 `erp/migrations/` 里编号更大的新脚本。
+- 先读[从这里开始](docs/content/docs/start.md)、[技术架构](docs/content/docs/architecture.md)、[代码地图](docs/content/docs/modules.md)、[Pigsty 部署](docs/content/docs/pigsty.md)和[上线清单](docs/content/verify/gates.md)。确定这次修改针对哪个动作、哪个岗位、哪家企业，以及一条必须被拒绝的路径。
+- 服务器在 `apps/server`，页面在 `apps/web`。平台库通过 `company.db` 定位唯一活动业务库。业务库用 `tenant.id` 和明细表的 `company` 做 RLS 隔离。库存、往来、资金三本流水只增不改；金额用 Decimal，接口里用字符串。库存、成本、往来和资金只在 `erp/engine.py` 里变动，并按固定顺序加锁。
+- 新增会动账的动作时，重复提交、同时操作和越权各写一条测试。新业务明细表要带 `company` 列、打开行级隔离，并只给 `erp_app` 需要的权限。表结构改动写成 `erp/migrations/` 里编号更大的新脚本。
+- 调整业务表时同步验证搬库和单企业恢复，保留外键校验及当前授权。运行服务只用 `erp_app`。迁移和恢复用单独的 `erp_owner` 运维环境。调整拓扑时同步 `ops/pigsty/`、部署手册和验收用例。
 - 不要把密钥、用户凭据、真实客户数据、第三方安装包或本地路径放进代码、示例和提交。
 
 ## 验证
