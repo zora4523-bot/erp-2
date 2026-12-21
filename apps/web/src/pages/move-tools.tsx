@@ -14,6 +14,8 @@ export type MoveFilters = {
   product_q: string
   product_note: string
   doc_note: string
+  brand: string
+  match_products: string
   category: string
   party: string
   party_name: string
@@ -33,6 +35,8 @@ export const EMPTY_MOVE_FILTERS: MoveFilters = {
   product_q: '',
   product_note: '',
   doc_note: '',
+  brand: '',
+  match_products: '',
   category: '',
   party: '',
   party_name: '',
@@ -71,6 +75,8 @@ export function moveQueryParams(f: MoveFilters) {
     product_q: f.product_q,
     product_note: f.product_note,
     doc_note: f.doc_note,
+    brand: f.brand,
+    match_products: f.match_products === '1' ? '1' : '',
     category: f.category,
     party: f.party,
     account: f.account,
@@ -95,7 +101,7 @@ export function MoveFilterBar({
   warehouses: Row[]
   can: (perm: string) => boolean
 }) {
-  const extraCount = Number(!!f.category) + Number(!!f.account) + Number(!!f.party)
+  const extraCount = Number(!!f.category) + Number(!!f.account) + Number(!!f.party) + Number(!!f.brand)
   const [more, setMore] = useState(extraCount > 0)
   const groups = useGet(more ? '/categories' : null)
   const people = useGet(more ? '/members' : null)
@@ -118,7 +124,8 @@ export function MoveFilterBar({
         : defaultKind
 
   const hasAny = Boolean(
-    f.product || f.warehouse || f.kind || f.source || f.product_q || f.product_note || f.doc_note || f.category || f.party || f.account || f.q || f.since || f.until,
+    f.product || f.warehouse || f.kind || f.source || f.product_q || f.product_note || f.doc_note || f.category ||
+    f.party || f.account || f.q || f.since || f.until || f.brand || f.match_products,
   )
 
   return (
@@ -163,6 +170,7 @@ export function MoveFilterBar({
       )}
       {more && (
         <>
+          <Search value={f.brand} onChange={(brand) => set({ brand })} placeholder="品牌全称" />
           {(groups.data?.rows.length ?? 0) > 0 && (
             <Pick
               aria-label="类别"

@@ -7651,6 +7651,26 @@
      },
      {
       "in": "query",
+      "name": "brand",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Brand",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "match_products",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Match Products",
+       "type": "boolean"
+      }
+     },
+     {
+      "in": "query",
       "name": "category",
       "required": false,
       "schema": {
@@ -13923,6 +13943,26 @@
        "default": "",
        "title": "Doc Note",
        "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "brand",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Brand",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "match_products",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Match Products",
+       "type": "boolean"
       }
      },
      {

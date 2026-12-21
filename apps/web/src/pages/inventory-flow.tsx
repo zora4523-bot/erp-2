@@ -182,24 +182,25 @@ export default function InventoryFlow() {
     hasMoney(netAmount) ? money(netAmount) : '',
   ] : undefined
 
-  const topMoves = movesUrl({
+  const moveFilters = {
     since: ask.since,
     until: ask.until,
     warehouse: f.warehouse,
     category: f.category,
+    brand: f.brand,
     product: f.product,
     name: f.product_name,
     product_q: f.q,
     account: f.maker,
-    q: f.note,
-  })
+    doc_note: noteTrim,
+  }
 
   return (
     <Page
       title="商品收发分析"
       actions={
         <>
-          <Link className="btn" to={topMoves}>收发明细</Link>
+          <Link className="btn" to={movesUrl(moveFilters)}>{hasDocFilter ? '查匹配流水' : '收发明细'}</Link>
           <button
             type="button"
             className="btn"
@@ -344,7 +345,7 @@ export default function InventoryFlow() {
                   }
                   to={(r) => (
                     byKind
-                      ? (r.kind === 'fix' ? null : movesUrl({ source: r.kind, since: ask.since, until: ask.until, warehouse: f.warehouse, product: f.product, name: f.product_name, product_q: f.q }))
+                      ? (r.kind === 'fix' ? null : movesUrl({ ...moveFilters, source: r.kind, match_products: hasDocFilter ? '1' : '' }))
                       : movesUrl({ product: String(r.id), name: r.name, since: ask.since, until: ask.until, warehouse: f.warehouse })
                   )}
                   card={(r) => (

@@ -6,7 +6,7 @@ from typing import Literal
 from fastapi import APIRouter, Response
 
 from .auth import route
-from .catalog import Page, Size, words
+from .catalog import Page, Size
 from .db import Args, Work
 from .docs import DOC_HANDLERS
 from .report_scope import DOC_MAKER, SALES_STAFF
@@ -54,8 +54,17 @@ def _num(x: Decimal) -> Decimal:
     return ZERO if x == 0 else x
 
 
-def _like(token: str) -> str:
+def inventory_like(token: str) -> str:
     return "%" + token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def inventory_words(a: Args, text: str, *cols: str) -> list[str]:
+    """收发汇总与流水联查时用相同的字面词匹配规则。"""
+    out = []
+    for token in text.split()[:5]:
+        p = a(inventory_like(token))
+        out.append("(" + " OR ".join(f"{c} ILIKE {p} ESCAPE '\\'" for c in cols) + ")")
+    return out
 
 
 def _doc_vis(w: Work, a: Args, *, move_alias: str = "m2", doc_alias: str = "d2") -> str:
@@ -68,27 +77,30 @@ def _doc_vis(w: Work, a: Args, *, move_alias: str = "m2", doc_alias: str = "d2")
     return "(" + " AND ".join(vis_parts) + ")"
 
 
-def _doc_exists(
+def matching_products(
     w: Work,
     a: Args,
     *,
     whs: list[int] | None,
     warehouse: int | None,
-    empty_scope: bool,
+    since: dt.date | None,
+    until: dt.date | None,
     maker: int | None,
     note_tokens: list[str],
 ) -> str:
     """按同仓可见、本期内同一张有效可见单据的制单人与备注组合筛选命中商品。"""
-    if empty_scope:
+    if whs is not None and (not whs or (warehouse is not None and warehouse not in whs)):
         return "false"
     doc_where = [
-        "m2.date >= $1",
-        "m2.date <= $2",
         "m2.warehouse IS NOT NULL",
         "d2.status = 'done'",
         "d2.date = m2.date",
         _doc_vis(w, a, move_alias="m2", doc_alias="d2"),
     ]
+    if since is not None:
+        doc_where.append(f"m2.date >= {a(since)}")
+    if until is not None:
+        doc_where.append(f"m2.date <= {a(until)}")
     if whs is not None:
         doc_where.append(f"m2.warehouse = ANY({a(whs)}::bigint[])")
     if w.warehouses is not None and w.warehouses != whs:
@@ -99,7 +111,7 @@ def _doc_exists(
         doc_maker = DOC_MAKER.replace("d.", "d2.")
         doc_where.append(f"{doc_maker} = {a(maker)}")
     for tok in note_tokens:
-        doc_where.append(f"d2.note ILIKE {a(_like(tok))} ESCAPE '\\'")
+        doc_where.append(f"d2.note ILIKE {a(inventory_like(tok))} ESCAPE '\\'")
     # 先按商品和单据汇出有效发生，避免在外层的每条历史流水上重算一遍整段期间。
     return (
         "p.id IN ("
@@ -111,10 +123,14 @@ def _doc_exists(
     )
 
 
-def _gate(w: Work, since: dt.date, until: dt.date):
+def require_inventory(w: Work):
     w.need("report.view", "stock.view")
     if w.own:
         raise Stop(403, "这张表看的是所有人的单，你只能看自己经手的")
+
+
+def _gate(w: Work, since: dt.date, until: dt.date):
+    require_inventory(w)
     if since > until:
         raise Stop(422, "开始日期不能晚于结束日期")
 
@@ -174,15 +190,16 @@ async def inventory(
         prod_where.append(f"p.category = {a(category)}")
     if brand_clean:
         prod_where.append(f"p.brand = {a(brand_clean)}")
-    prod_where += words(a, q, "p.name", "p.code", "p.spec", "p.barcode", "p.pinyin", "p.brand")
+    prod_where += inventory_words(a, q, "p.name", "p.code", "p.spec", "p.barcode", "p.pinyin", "p.brand")
     if maker is not None or note_tokens:
         prod_where.append(
-            _doc_exists(
+            matching_products(
                 w,
                 a,
                 whs=whs,
                 warehouse=warehouse,
-                empty_scope=empty_scope,
+                since=since,
+                until=until,
                 maker=maker,
                 note_tokens=note_tokens,
             )

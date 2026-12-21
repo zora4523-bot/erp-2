@@ -6,7 +6,9 @@ from typing import Literal
 from fastapi import APIRouter, Response
 
 from .auth import route
-from .inventory_flow import FLOW_FROM, FLOW_SOURCE, KIND_LABELS
+from .inventory_flow import (
+    FLOW_FROM, FLOW_SOURCE, KIND_LABELS, inventory_like, inventory_words, matching_products, require_inventory,
+)
 from .catalog import Page, Size, words
 from .db import ZONE, Args, Work
 from .docs import DOC_HANDLERS, mine
@@ -97,18 +99,6 @@ async def _moves_after_cost(w: Work, products: list[int], ids: list[int]) -> dic
     return {r["id"]: r["after_cost"] for r in rows}
 
 
-def _move_like(token: str) -> str:
-    return "%" + token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-
-
-def _move_words(a: Args, text: str, *cols: str) -> list[str]:
-    out = []
-    for token in text.split()[:5]:
-        p = a(_move_like(token))
-        out.append("(" + " OR ".join(f"{c} ILIKE {p} ESCAPE '\\'" for c in cols) + ")")
-    return out
-
-
 @route(router, "GET", "/stock/moves", "stock.view")
 async def moves(
     w: Work,
@@ -119,6 +109,8 @@ async def moves(
     product_q: str = "",
     product_note: str = "",
     doc_note: str = "",
+    brand: str = "",
+    match_products: bool = False,
     category: int | None = None,
     party: int | None = None,
     account: int | None = None,
@@ -141,8 +133,18 @@ async def moves(
         where.append(f"m.kind = ANY({a(kind.split(','))}::text[])")
     if source:
         where.append(f"({FLOW_SOURCE}) = {a(source)}")
-    where += _move_words(a, product_q, "p.name", "p.code", "p.spec", "p.barcode", "p.pinyin", "p.brand")
-    where += _move_words(a, product_note, "p.note")
+    if brand.strip():
+        where.append(f"p.brand = {a(brand.strip())}")
+    where += inventory_words(a, product_q, "p.name", "p.code", "p.spec", "p.barcode", "p.pinyin", "p.brand")
+    where += inventory_words(a, product_note, "p.note")
+    if match_products and (account is not None or doc_note.strip()):
+        # 来自收发存的来源行。制单人和备注用于选商品，来源用于查这些商品的流水。
+        require_inventory(w)
+        where.append(matching_products(
+            w, a, whs=whs, warehouse=warehouse, since=since, until=until,
+            maker=account, note_tokens=doc_note.split()[:5],
+        ))
+        account, doc_note = None, ""
     if since:
         where.append(f"m.date >= {a(since)}")
     if until:
@@ -160,10 +162,10 @@ async def moves(
         if account is not None:
             where.append(f"({doc_vis} AND {DOC_MAKER} = {a(account)})")
         for token in doc_note.split()[:5]:
-            p = a(_move_like(token))
+            p = a(inventory_like(token))
             where.append(f"({doc_vis} AND d.note ILIKE {p} ESCAPE '\\')")
         for token in q.split()[:5]:
-            p = a(_move_like(token))
+            p = a(inventory_like(token))
             where.append(
                 f"(p.brand ILIKE {p} ESCAPE '\\'"
                 f" OR ({doc_vis} AND (d.no ILIKE {p} ESCAPE '\\' OR d.note ILIKE {p} ESCAPE '\\' OR coalesce(mk.name, '') ILIKE {p} ESCAPE '\\'))"
@@ -277,6 +279,8 @@ async def export_stock_moves(
     product_q: str = "",
     product_note: str = "",
     doc_note: str = "",
+    brand: str = "",
+    match_products: bool = False,
     category: int | None = None,
     party: int | None = None,
     account: int | None = None,
@@ -300,6 +304,8 @@ async def export_stock_moves(
             product_q=product_q,
             product_note=product_note,
             doc_note=doc_note,
+            brand=brand,
+            match_products=match_products,
             category=category,
             party=party,
             account=account,
@@ -346,6 +352,8 @@ async def export_stock_moves(
         for x in rows
     ]
     note = _move_export_note(w, since, until, len(rows), cost_note)
+    if match_products and (account is not None or doc_note.strip()):
+        note += "　按制单人或单据备注筛选商品后，再列出这些商品在当前范围内的流水"
     return await sheets.sheet("商品收发明细", head, body, note)
 
 

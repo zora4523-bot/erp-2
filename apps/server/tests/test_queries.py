@@ -37,6 +37,7 @@ class Queries(unittest.TestCase):
         cls.values = {
             "source": ["sale", "retail", "opening"], "product_q": ["水", "sy"],
             "product_note": ["水", "%_"], "doc_note": ["客户", "%_"],
+            "brand": ["清泉"],
             "q": ["水", "sy", "%_'\\"], "code": ["690000001", "790000001"], "ids": [f"{goods[0]},{goods[1]}", "x"], "category": [group], "warehouse": [s.wh, van], "party": [buyer, seller], "salesman": [s.account], "account": [s.account], "product": [goods[0]],
             "fund": [s.funds["现金"]], "item": [items[0]["id"]], "since": ["2020-01-01"], "until": [s.today], "page": [2], "size": [5], "to": ["sale"], "status": ["draft", "done", "void"], "pay": ["open"], "progress": ["open"],
             "group": ["product", "category", "party", "salesman", "day", "month"], "sort": ["amount", "qty", "profit"], "state": ["low", "have"], "kind": ["sale", "purchase"],

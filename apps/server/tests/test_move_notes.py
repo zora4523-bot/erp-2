@@ -239,6 +239,43 @@ class MoveNotesAndImages(unittest.TestCase):
         self.assertEqual(num_cell(combo_rows[2][idx["变动数量"]]), D("-4"))
         check(self, s.id)
 
+    def test_inventory_source_drill_uses_matched_products_and_retains_brand(self):
+        s = Shop("从收发存查来源")
+        v, c, other = s.party("supplier"), s.party(), s.warehouse("另一仓")
+        p = s.product("水", code="100%_水", brand="泉", buy_price="3", trade_price="6")
+        q = s.product("茶", code="1000茶", brand="泉水", buy_price="4", trade_price="8")
+        buy = s.doc("purchase", [(p, 9, 3), (q, 7, 4)], party=v)
+        s.doc("purchase", [(p, 1, 3)], party=v, warehouse=other)
+        sale = s.doc("sale", [(p, 2, 6), (q, 2, 8)], party=c, note="送货 95%")
+        span = dict(since=s.today, until=s.today, warehouse=s.wh)
+        pick = dict(**span, account=s.account, doc_note="送货 95%", brand="泉")
+        rows = s.get("/stock/moves", **pick)["rows"]
+        self.assertEqual([(r["doc"], r["product"]) for r in rows], [(sale, p)])
+        self.assertEqual(s.get("/stock/moves", **pick, source="purchase")["count"], 0)
+
+        source = dict(**pick, source="purchase", match_products=True)
+        moves = s.get("/stock/moves", **source)
+        self.assertEqual([(r["doc"], r["product"]) for r in moves["rows"]], [(buy, p)])
+        self.assertEqual(D(moves["came"]), 9)
+        self.assertEqual(s.get("/stock/moves", **(source | {"brand": "泉水"}))["rows"][0]["product"], q)
+        self.assertEqual(s.get("/stock/moves", **(source | {"warehouse": other}))["count"], 0)
+        self.assertEqual(s.get("/stock/moves", **(source | {"account": -1}))["count"], 0)
+        self.assertEqual(s.get("/stock/moves", **(source | {"brand": "", "product_q": "%_"}))["count"], 1)
+        inventory = s.get("/reports/inventory", **span, group="kind", maker=s.account, note="95%", q="%_")
+        self.assertEqual(D(inventory["in_qty"]), D(moves["came"]))
+        _, _, book = read_book(self.export_raw(s, **source).content)
+        self.assertIn("筛选商品", book[0][0])
+        self.assertEqual(len(book), 3)
+        self.assertEqual(book[2][book[1].index("商品编号")], "100%_水")
+        self.assertEqual(D(book[2][book[1].index("变动数量")]), 9)
+
+        restricted = s.staff("sales", name="普通销售", perms=["stock.view", "sale.view"])
+        for fn, args in ((restricted.get, ("/stock/moves",)), (self.export_raw, (restricted,))):
+            self.refused(403, "查看报表", fn, *args, **source)
+        s.act(sale, "void")
+        self.assertEqual(s.get("/stock/moves", **source)["count"], 0)
+        check(self, s.id)
+
     def test_duplicate_product_lines_never_amplify_or_cross_party(self):
         """同一张单重复录入同一商品多行时，绝不放大流水行数、合计或串出其他客户。"""
         s = Shop("重复行防放大")
