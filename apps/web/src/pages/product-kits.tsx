@@ -1,7 +1,7 @@
 import { Eye, ImagePlus, Layers, Plus, ScanBarcode, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
-import { api, ApiError, newKey, post, put, query, refresh, useGet, type Row } from '../api'
+import { api, ApiError, newKey, post, put, query, refresh, useFile, useGet, type Row } from '../api'
 import { big, money, plain, price, qty } from '../format'
 import { useMe } from '../session'
 import { ask, Badge, Combo, Empty, Field, FormSheet, List, Loading, Num, Page, Pick, Search, Sheet, Text, toast, useFilters, useNarrow, useSame, useSubmit } from '../ui'
@@ -22,7 +22,7 @@ type KitItem = {
 const statusBadge = (r: Row) =>
   !r.active ? <Badge>已停用</Badge> : !r.usable ? <Badge tone="warn">含停用商品</Badge> : <Badge tone="ok">在用</Badge>
 
-const useKitImageUrl = (id: number | null | undefined) => (id ? `/api/files/${id}` : null)
+const useKitImageUrl = (id: number | null | undefined) => useFile(id ?? null)
 
 function KitThumb({ id, alt = '' }: { id: number | null | undefined; alt?: string }) {
   const src = useKitImageUrl(id)

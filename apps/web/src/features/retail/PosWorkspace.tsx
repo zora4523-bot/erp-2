@@ -1,3 +1,5 @@
+import { Scan } from '../../mobile'
+import { inApp, scope as serverScope, server } from '../../native'
 import { Link } from 'react-router'
 import { useIsFetching } from '@tanstack/react-query'
 import { Barcode, Check, Gift, Minus, Pause, Play, Plus, Printer, Trash2, X } from 'lucide-react'
@@ -5,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiError, client, newKey, post, query, refresh, useGet, type Row } from '../../api'
 import { big, half, money, packed, plain, price as showPrice, qty as showQty } from '../../format'
 import { useMe } from '../../session'
+import { useExitGuard } from '../../use-exit-guard'
 import { ask, Badge, Combo, Empty, Field, Loading, Num, Pick, Sheet, Text, toast, useNarrow, useSame, useSubmit } from '../../ui'
 import {
   canApproveSale, MAX_HOLDS, holdTotal, lineAmount, loadHolds, resolveRetailPrice, roundDownDiscount, saveHolds, uid, unitFactor,
@@ -29,8 +32,8 @@ type Props = {
 
 export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: Props) {
   const me = useMe(), small = useNarrow()
-  const book = `${me.company.edition ?? 0}:${me.company.generation ?? 0}`
-  const scope = { companyId: me.company.id, accountId: me.account.id }
+  const book = `${serverScope()}${me.company.edition ?? 0}:${me.company.generation ?? 0}`
+  const scope = { server: server() || undefined, companyId: me.company.id, accountId: me.account.id }
   const [prefs, setPrefs] = useState(() => readPreferences(scope))
   const [showPrefs, setShowPrefs] = useState(false)
   const [printOffer, setPrintOffer] = useState(false)
@@ -389,6 +392,15 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
     toast('已刷新资料，当前购物栏保持不变')
   })
   const updating = busy || resuming || scanning || reloading
+  useExitGuard(() => {
+    if (busy || resuming || scanning) {
+      toast('正在处理收银操作，请稍后再离开')
+      return true
+    }
+    if (!lines.length && !discount && !note) return false
+    toast('购物栏还有未结算内容，请先挂单、结算或清空再离开')
+    return true
+  })
   const canSettle = canCheckout && !updating && lines.length > 0 && !!got.data && !!party && lastParty.current === party.id
   const scanDirty = scanText.trim().length > 0
   const pricePending = lines.length > 0 && (!got.data || !party || lastParty.current !== party.id)
@@ -740,7 +752,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
           </span>
           <span className="push" />
           <button type="button" className="btn tiny" onClick={() => setViewDoc({ id: receipt.id, points: receipt.points })}>查看明细</button>
-          <a className="btn tiny" href={`/print/doc/${receipt.id}`} target="_blank" rel="noreferrer"><Printer size={14} />打印小票</a>
+          <Link className="btn tiny" to={`/print/doc/${receipt.id}`} target={inApp ? undefined : '_blank'} rel="noreferrer"><Printer size={14} />打印小票</Link>
           <button type="button" className="icon-btn" aria-label="关闭提示" onClick={() => setReceipt(null)}><X size={16} /></button>
         </div>
       )}
@@ -800,6 +812,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
                   void scan(v)
                 }}
               />
+              <Scan compact disabled={updating || scanDirty} onCode={scan} />
               {scanText && <button type="button" aria-label="清空条码" onClick={() => setScanText('')}><X size={14} /></button>}
             </span>
             <Combo

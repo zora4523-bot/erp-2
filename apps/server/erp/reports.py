@@ -450,6 +450,23 @@ async def home(w: Work):
         top = await w.db.fetch(f"""SELECT l.product AS id, max(l.name) AS name, (SELECT p.unit FROM product p WHERE p.id = l.product) AS unit, sum(CASE d.type WHEN 'sale' THEN l.base ELSE -l.base END) AS qty, sum(CASE d.type WHEN 'sale' THEN l.net ELSE -l.net END) AS amount
             FROM (SELECT id, type FROM doc WHERE type IN ('sale', 'sale_return') AND status = 'done' AND date >= $3 AND {scope}) d JOIN doc_line l ON l.doc = d.id GROUP BY l.product ORDER BY amount DESC LIMIT 5""", *args, month)
         out["top"] = [dict(r) for r in top]
+    if w.can("stock.view") and w.cost and w.warehouses is None:
+        out["stock_value"] = await w.db.fetchval("SELECT coalesce(sum(value), 0) FROM product_cost")
+    if w.can("cash.view"):
+        out["receivable"] = await w.db.fetchval("SELECT coalesce(sum(balance), 0) FROM party WHERE kind = 'customer' AND balance > 0 AND ($1::bigint IS NULL OR salesman IS NULL OR salesman = $1)", args[1])
+        if w.cost:
+            out["payable"] = await w.db.fetchval("SELECT coalesce(sum(balance), 0) FROM party WHERE kind = 'supplier' AND balance > 0")
+        if not w.own:
+            out["funds"] = await w.db.fetchval("SELECT coalesce(sum(balance), 0) FROM fund WHERE active")
+    out["todo"] = await todos(w)
+    out["ready"] = {"products": bool(await w.db.fetchval("SELECT 1 FROM product LIMIT 1")), "docs": bool(await w.db.fetchval("SELECT 1 FROM doc WHERE type = 'sale' LIMIT 1"))}
+    return out
+
+
+async def todos(w: Work) -> list[dict]:
+    """首页和手机提醒只查当前岗位能看的待办。"""
+    scope = "($1::bigint[] IS NULL OR warehouse = ANY($1)) AND ($2::bigint IS NULL OR $2 IN (maker, salesman))"
+    args = (w.warehouses, w.account if w.own else None)
     todo = []
     seen = [t for t, k in DOCS.items() if t != "debt" and w.can(k.module + ".view")]
     for r in await w.db.fetch(f"SELECT type, count(*) AS n FROM doc WHERE status = 'draft' AND type = ANY($3) AND {scope} GROUP BY type ORDER BY type", *args, seen):
@@ -461,14 +478,11 @@ async def home(w: Work):
         low = await w.db.fetchval("SELECT count(*) FROM product p WHERE p.active AND p.low_stock > 0 AND coalesce((SELECT sum(qty) FROM stock s WHERE s.product = p.id AND ($1::bigint[] IS NULL OR s.warehouse = ANY($1))), 0) < p.low_stock", w.warehouses)
         if low:
             todo.append({"type": "low", "name": "库存不足的商品", "count": low, "to": "/stock?state=low"})
-        if w.cost and w.warehouses is None:
-            out["stock_value"] = await w.db.fetchval("SELECT coalesce(sum(value), 0) FROM product_cost")
-    if w.can("cash.view"):
-        out["receivable"] = await w.db.fetchval("SELECT coalesce(sum(balance), 0) FROM party WHERE kind = 'customer' AND balance > 0 AND ($1::bigint IS NULL OR salesman IS NULL OR salesman = $1)", args[1])
-        if w.cost:
-            out["payable"] = await w.db.fetchval("SELECT coalesce(sum(balance), 0) FROM party WHERE kind = 'supplier' AND balance > 0")
-        if not w.own:
-            out["funds"] = await w.db.fetchval("SELECT coalesce(sum(balance), 0) FROM fund WHERE active")
-    out["todo"] = todo
-    out["ready"] = {"products": bool(await w.db.fetchval("SELECT 1 FROM product LIMIT 1")), "docs": bool(await w.db.fetchval("SELECT 1 FROM doc WHERE type = 'sale' LIMIT 1"))}
-    return out
+    return todo
+
+
+@route(router, "GET", "/home/reminders")
+async def reminders(w: Work):
+    """后台只需比较分类数量，暂停或换企业沿用正常鉴权。"""
+    items = await todos(w)
+    return {"scope": f"{w.account}:{w.company}", "counts": {i["to"]: i["count"] for i in items}}

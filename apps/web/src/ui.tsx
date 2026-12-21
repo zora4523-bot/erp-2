@@ -3,6 +3,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Searc
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type InputHTMLAttributes, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
+import { BACK, canGoBack, bars, goBack, nativeBars, useBack, useModal } from './native'
 import { ApiError, refresh, useGet, type Params, type Row } from './api'
 import { range } from './format'
 
@@ -72,7 +73,7 @@ export function useSame<T>() {
 // ---------- 提示和确认 ----------
 
 type Toast = { id: number; text: string; kind: 'ok' | 'bad' }
-type Ask = { title: string; body?: ReactNode; ok?: string; danger?: boolean; tell?: boolean; done: (yes: boolean) => void }
+type Ask = { title: string; body?: ReactNode; ok?: string; no?: string; other?: string; danger?: boolean; tell?: boolean; done: (yes: boolean | 'other') => void }      // no 是“取消”按钮的字；other 给了就多一个按钮，点它得到 'other'
 let toasts: Toast[] = []
 let asking: Ask | null = null
 const ears = new Set<() => void>()
@@ -95,7 +96,7 @@ function hush() {
 
 /** 问一句再做。tell 是只告诉他一件事，没有取消 */
 export const ask = (a: Omit<Ask, 'done'>) =>
-  new Promise<boolean>((resolve) => {
+  new Promise<boolean | 'other'>((resolve) => {
     asking = { ...a, done: (yes) => ((asking = null), tell(), resolve(yes)) }
     tell()
   })
@@ -117,7 +118,7 @@ export function Overlays() {
     <>
       {a && (
         <Sheet title={a.title} onClose={() => a.done(false)} small
-          foot={<>{!a.tell && <button className="btn" onClick={() => a.done(false)}>取消</button>}<button className={`btn ${a.danger ? 'danger' : 'main'}`} data-auto onClick={() => a.done(true)}>{a.ok ?? '确定'}</button></>}>
+          foot={<>{a.other && <button className="btn" onClick={() => a.done('other')}>{a.other}</button>}{!a.tell && <button className="btn" onClick={() => a.done(false)}>{a.no ?? '取消'}</button>}<button className={`btn ${a.danger ? 'danger' : 'main'}`} data-auto onClick={() => a.done(true)}>{a.ok ?? '确定'}</button></>}>
           {a.body && <div className="ask">{a.body}</div>}
         </Sheet>
       )}
@@ -131,6 +132,8 @@ export function Overlays() {
 /** 弹窗。电脑上居中，手机上从底部升起来。 */
 export function Sheet({ title, onClose, onLeave = onClose, children, foot, wide, small, tall }: { title: ReactNode; onClose: () => void; onLeave?: () => void; children?: ReactNode; foot?: ReactNode; wide?: boolean; small?: boolean; tall?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null)
+  useModal()
+  useBack(BACK.panel, () => (onLeave(), true))      // 面板开着时，返回就是关面板，和点空白处一样
   useEffect(() => {
     const el = ref.current!
     const from = document.activeElement as HTMLElement | null
@@ -156,16 +159,25 @@ export const Loading = ({ full }: { full?: boolean }) => <div className={full ? 
 export const Badge = ({ tone, children }: { tone?: string; children: ReactNode }) => <span className={`badge ${tone ?? ''}`}>{children}</span>
 export const Empty = ({ text, children }: { text: string; children?: ReactNode }) => <div className="empty"><p>{text}</p>{children}</div>
 
-export function Page({ title, back, actions, children, sub, flush }: { title: ReactNode; back?: boolean | string; actions?: ReactNode; children: ReactNode; sub?: ReactNode; flush?: boolean }) {
-  const go = useNavigate()
+export function Page({ title, navTitle, back, actions, children, sub, flush }: { title: ReactNode; navTitle?: string; back?: boolean | string; actions?: ReactNode; children: ReactNode; sub?: ReactNode; flush?: boolean }) {
+  const go = useNavigate(), { pathname } = useLocation()
+  const named = typeof title === 'string'
+  useBack(BACK.page, () => {
+    if (!back) return false
+    if (typeof back === 'string') go(back)
+    else if (canGoBack()) go(-1)
+    else go('/')
+    return true
+  })
   useEffect(() => {
-    if (typeof title === 'string') document.title = title
-  }, [title])
+    if (named) document.title = title
+    bars({ nav: true, title: navTitle ?? (named ? title : ''), back: !!back })      // 手机 App 里标题和返回按钮显示在原生导航栏上
+  }, [title, navTitle, named, back, pathname])      // 换了页外壳会先清空标题，这里再报一次
   return (
     <div className={`page ${flush ? 'flush' : ''}`}>
       <header className="page-head">
-        {back && <button className="icon-btn" aria-label="返回" onClick={() => (typeof back === 'string' ? go(back) : history.length > 1 ? go(-1) : go('/'))}><ChevronLeft size={22} /></button>}
-        <div className="page-title"><h1>{title}</h1>{sub}</div>
+        {back && !nativeBars && <button className="icon-btn" aria-label="返回" onClick={() => goBack()}><ChevronLeft size={22} /></button>}
+        <div className="page-title">{!(nativeBars && named) && <h1>{title}</h1>}{sub}</div>
         {actions && <div className="actions">{actions}</div>}
       </header>
       {children}
@@ -248,6 +260,8 @@ export function Range({ since, until, today, onChange, all = true }: { since: st
 /** 按钮上挂一个小菜单 */
 export function Menu({ button, children, className = 'btn', label }: { button: ReactNode; children: (close: () => void) => ReactNode; className?: string; label?: string }) {
   const [open, setOpen] = useState(false)
+  useModal(open)
+  useBack(BACK.panel, () => open && (setOpen(false), true))
   const box = useRef<HTMLSpanElement>(null)
   useEffect(() => {
     if (!open) return

@@ -1,3 +1,5 @@
+import { Link } from 'react-router'
+import { inApp } from '../../native'
 import { Check, Minus, Plus, Printer, RotateCcw } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, newKey, post, refresh, useGet, type Row } from '../../api'
@@ -329,7 +331,7 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
 
   const foot = done ? (
     <>
-      <a className="btn" href={`/print/doc/${done.id}`} target="_blank" rel="noreferrer"><Printer size={15} />打印退货单</a>
+      <Link className="btn" to={`/print/doc/${done.id}`} target={inApp ? undefined : '_blank'} rel="noreferrer"><Printer size={15} />打印退货单</Link>
       <button className="btn main" onClick={onClose}>完成</button>
     </>
   ) : guard.editable ? (

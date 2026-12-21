@@ -1,11 +1,14 @@
-"""厂商后台：给买家开通企业、续费、加账号、暂停。只有我们自己的账号能进。"""
+"""厂商后台：给买家开通企业、续费、加账号、暂停，远程下发页面。只有我们自己的账号能进。"""
 import datetime as dt
-from typing import Annotated
+import json
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 
+from . import API, bundles, config
 from .auth import PHONE, Who, create_company, current, make_password, set_password
+from .catalog import take
 from .db import ZONE, Args, Reply, books, home, platform
 from .rules import Stop
 
@@ -90,3 +93,58 @@ async def usage(who: Staff, ref: int):
         r = await db.fetchrow("""SELECT (SELECT count(*) FROM member WHERE active) AS members, (SELECT count(*) FROM warehouse WHERE active) AS warehouses, (SELECT count(*) FROM product) AS products,
             (SELECT count(*) FROM doc) AS docs, (SELECT max(at) FROM log) AS last_used""")
     return Reply(dict(r))
+
+
+# ---------- 页面版本 ----------
+
+@router.get("/bundles")
+async def bundle_list(who: Staff):
+    """各版本的状态和失败次数，各平台各版本有多少个登录在用"""
+    rows = await platform().fetch("""SELECT b.version, b.state, b.companies, b.note, b.min_native, b.api, b.signature <> '' AS signed, b.manifest, b.failures, b.created_at, a.name AS created_by, b.changed_at
+        FROM bundle b LEFT JOIN account a ON a.id = b.created_by""")
+    usage = await platform().fetch("""SELECT split_part(client, ' ', 1) AS platform, split_part(client, ' ', 2) AS version, count(*) FROM session
+        WHERE expires_at > now() AND client <> '' GROUP BY 1, 2 ORDER BY 3 DESC, 1, 2""")
+    out = []
+    for r in sorted(rows, key=lambda r: bundles.key(r["version"]), reverse=True):
+        m = json.loads(r["manifest"])
+        out.append({k: v for k, v in r.items() if k != "manifest"} | {"server": m["server"], "size": sum(f["size"] for f in m["files"])})
+    return Reply({"rows": out, "usage": [dict(u) for u in usage], "dist": bundles.dist(), "api": API, "min": config.MIN_APP_VERSION})
+
+
+@router.post("/bundles", openapi_extra={"requestBody": {"required": True, "content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}}}})
+async def upload_bundle(who: Staff, request: Request, note: Annotated[str, Query(max_length=500)] = ""):
+    """上传 make bundle 打的页面包，正文就是 zip。先存成草稿，谁也收不到"""
+    data = await take(request, bundles.MAX_BYTES, "页面包太大了，最多 30 MB")
+    raw, sig, m = await bundles.accept(data)
+    if not await platform().fetchval("""INSERT INTO bundle(version, min_native, api, manifest, signature, zip, note, created_by, changed_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
+            ON CONFLICT (version) DO NOTHING RETURNING version""", m["version"], m["minNative"], m["api"], raw, sig, data, note.strip(), who.account):
+        raise Stop(409, f"版本 {m['version']} 已经上传过了，请把 apps/web/package.json 的版本号调高再打包")
+    return Reply({"version": m["version"]})
+
+
+class BundleEdit(BaseModel):
+    state: Literal["draft", "pilot", "live", "withdrawn"]
+    companies: list[int] = Field(default=[], max_length=1000)
+    note: str = Field(default="", max_length=500)
+
+
+@router.put("/bundles/{version}")
+async def edit_bundle(who: Staff, version: str, body: BundleEdit):
+    """试点、全部发布、撤回、退回草稿，哪个状态都能改成别的。每台主机 10 秒内照着改。
+    只有试点看企业编号；别的状态不看这一项、原来的名单留着：撤回要快，不能被填错的编号挡住"""
+    companies = None
+    if body.state == "pilot":
+        companies = sorted(set(body.companies))
+        if not companies:
+            raise Stop(422, "试点要填至少一家企业的编号")
+        found = {r["id"] for r in await platform().fetch("SELECT id FROM company WHERE id = ANY($1)", companies)}
+        if lost := [c for c in companies if c not in found]:
+            raise Stop(422, f"没有编号是 {lost[0]} 的企业")
+    async with platform().acquire() as c, c.transaction():
+        kept = await c.fetchval("UPDATE bundle SET state = $2, companies = coalesce($3, companies), note = $4, changed_by = $5, changed_at = now() WHERE version = $1 RETURNING companies",
+                                version, body.state, companies, body.note.strip(), who.account)
+        if kept is None:
+            raise Stop(404, "找不到这个版本")
+        await c.execute("INSERT INTO bundle_log(version, state, companies, account) VALUES ($1, $2, $3, $4)", version, body.state, kept, who.account)
+    bundles.expire()
+    return Reply({"ok": True})

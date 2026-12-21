@@ -19,6 +19,9 @@ NAMES = {
     "GET /api/health": "检查程序和数据库是否正常",
     "POST /api/login": "手机号和密码登录",
     "POST /api/logout": "退出登录",
+    "POST /api/login/device": "面容 ID 登录：用设备钥匙换一个新的登录",
+    "POST /api/devices": "打开这台设备的面容 ID 登录，得到设备钥匙",
+    "DELETE /api/devices/{ref}": "关掉这台设备的面容 ID 登录",
     "GET /api/me": "当前账号、企业、岗位和权限",
     "POST /api/choose": "在几家企业之间切换",
     "POST /api/join": "填加入码，加入别家企业",
@@ -79,6 +82,7 @@ NAMES = {
     "GET /api/reports/sales": "销售统计",
     "GET /api/reports/purchases": "进货统计",
     "GET /api/reports/profit": "经营利润",
+    "GET /api/home/reminders": "当前账号和企业可见的待办数量",
     "GET /api/home": "首页的数字和图表",
     "GET /api/products/template": "商品导入模板",
     "GET /api/parties/template": "客户、供应商导入模板",
@@ -153,6 +157,11 @@ NAMES = {
     "POST /api/customer-prices/tiers/{tier}/discount/apply": "核对商品和原配置后一次性更新所选等级商品价",
     "GET /api/line-import/template": "按单据类型与权限下载商品行 Excel 模板",
     "POST /api/line-import/preview": "只读核对开单商品行、数量、单位、价格和权限",
+    "GET /api/vendor/bundles": "厂商后台：页面版本、在用人数和失败次数",
+    "POST /api/vendor/bundles": "厂商后台：上传页面包，存成草稿",
+    "PUT /api/vendor/bundles/{version}": "厂商后台：试点、全部发布、撤回页面版本",
+    "GET /api/app/check": "App 启动时问正在用的页面版本有没有被撤回",
+    "POST /api/app/report": "App 换上新页面没能打开、退回原来的页面时报一声",
 }
 GROUPS = [  # 按路径开头分组，先写的先匹配
     ("/api/transfers", "收付款和收支"),
@@ -167,12 +176,13 @@ GROUPS = [  # 按路径开头分组，先写的先匹配
     ("/api/products/template", "Excel"), ("/api/parties/template", "Excel"), ("/api/products", "商品"), ("/api/categories", "商品"),
     ("/api/files", "商品"), ("/api/parties", "客户和供应商"), ("/api/warehouses", "仓库"), ("/api/docs", "货单"),
     ("/api/cash", "收付款和收支"), ("/api/funds", "收付款和收支"), ("/api/stock", "库存和报表"), ("/api/reports", "库存和报表"),
-    ("/api/home", "库存和报表"), ("/api/settings", "设置和日志"), ("/api/logs", "设置和日志"), ("/api/health", "运行状态"), ("/api", "登录和员工"),
+    ("/api/home", "库存和报表"), ("/api/settings", "设置和日志"), ("/api/logs", "设置和日志"), ("/api/health", "运行状态"), ("/api/app", "页面更新"), ("/api", "登录和员工"),
 ]
 
 spec = app.openapi()
 spec["info"] |= {"version": "0.1.0", "description": "进销存程序的全部接口，由 tools/app_openapi.py 从程序里导出。路径都以 /api 开头。"
-                 "网页靠登录后的 Cookie；手机 App 登录时带请求头 x-erp-app: 1，拿到凭证后放进 Authorization: Bearer。"}
+                 "网页靠登录后的 Cookie；手机 App 登录时带请求头 x-erp-app（ios、android 或 desktop），拿到凭证后放进 Authorization: Bearer。"
+                 "页面都带 x-erp-version 说明自己是哪一版，答复里的 x-erp-bundle 是该换成的版本。"}
 missing = []
 for path, ops in spec["paths"].items():
     for method, op in ops.items():

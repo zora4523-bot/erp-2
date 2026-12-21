@@ -1,4 +1,5 @@
 import { Barcode, Check, CircleAlert, X } from 'lucide-react'
+import { Scan } from '../../mobile'
 import { useState, type RefObject } from 'react'
 import { big, plain, price, qty } from '../../format'
 import { Badge } from '../../ui'
@@ -67,6 +68,7 @@ export function ReturnScan({
               submitCurrent()
             }}
           />
+          <Scan compact disabled={disabled || !!text.trim()} onCode={onScan} />
           {text && (
             <button
               type="button"

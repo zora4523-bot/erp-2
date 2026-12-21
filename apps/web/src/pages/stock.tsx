@@ -1,3 +1,4 @@
+import { Scan } from '../mobile'
 import { Download } from 'lucide-react'
 import { lazy, Suspense, useState } from 'react'
 import { canUseRestock } from '../features/restock/model'
@@ -22,7 +23,7 @@ export function Stock() {
         <Restock initialQuery={f.q} initialWarehouse={Number(f.warehouse) || undefined} initialCategory={Number(f.category) || undefined} onClose={() => setRestock(false)} />
       </Suspense>}
       <div className="card">
-        <div className="filters"><Search value={f.q} onChange={(q) => set({ q })} placeholder="搜名称、编号、条码、拼音首字母" />
+        <div className="filters"><Search value={f.q} onChange={(q) => set({ q })} placeholder="搜名称、编号、条码、拼音首字母" /><Scan onCode={(q) => set({ q })} />
           {(homes.data?.rows.length ?? 0) > 1 && <Pick aria-label="仓库" value={f.warehouse} empty="全部仓库" onChange={(warehouse) => set({ warehouse })} options={homes.data.rows.map((w: Row) => [w.id, w.name])} />}
           {(groups.data?.rows.length ?? 0) > 0 && <Pick aria-label="分类" value={f.category} empty="全部分类" onChange={(category) => set({ category })} options={groups.data.rows.map((c: Row) => [c.id, c.name])} />}
           <div className="chips">{[['', '全部'], ['low', '不足'], ['have', '有货'], ['zero', '没货'], ['minus', '负数']].map(([v, t]) => <button key={v} className={`chip ${f.state === v ? 'on' : ''}`} onClick={() => set({ state: v })}>{t}</button>)}</div></div>

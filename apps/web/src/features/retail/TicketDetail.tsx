@@ -1,3 +1,5 @@
+import { Link } from 'react-router'
+import { inApp } from '../../native'
 import { Ban, Printer, RotateCcw } from 'lucide-react'
 import { post, refresh, useGet, type Row } from '../../api'
 import { big, money, price, qty, time } from '../../format'
@@ -39,7 +41,7 @@ export function TicketDetail({ id, points, onClose, onReturn }: Props) {
         </button>
       )}
       <span className="push" />
-      <a className="btn" href={`/print/doc/${id}`} target="_blank" rel="noreferrer"><Printer size={15} />打印</a>
+      <Link className="btn" to={`/print/doc/${id}`} target={inApp ? undefined : '_blank'} rel="noreferrer"><Printer size={15} />打印</Link>
       {canRet && <button className="btn main" onClick={() => (onClose(), onReturn!(id))}><RotateCcw size={15} />办理退货</button>}
     </>
   ) : undefined

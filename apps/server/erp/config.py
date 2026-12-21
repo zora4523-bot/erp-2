@@ -23,6 +23,11 @@ TRIAL_DAYS = int(os.environ.get("ERP_TRIAL_DAYS", "30"))
 TRIAL_SEATS = int(os.environ.get("ERP_TRIAL_SEATS", "5"))
 API_DOCS = flag("ERP_API_DOCS", False)      # 打开后可以在 /api/docs-ui 看接口说明
 SESSION_DAYS = int(os.environ.get("ERP_SESSION_DAYS", "30"))
+# 手机和电脑 App 里的页面从这些地址发请求：iOS 是 capacitor://localhost，安卓是 https://localhost。它们只用凭证登录，不带 Cookie
+APP_ORIGINS = [x.strip() for x in os.environ.get("ERP_APP_ORIGINS", "capacitor://localhost,https://localhost").split(",") if x.strip()]
+MIN_APP_VERSION = os.environ.get("ERP_MIN_APP_VERSION", "")      # App 低于这个版本就请用户升级，空着不检查
+# iPhone 记住密码要用：哪些 App 可以给这个域名存密码，写成“团队编号.包名”，逗号隔开。空着就不提供
+APPLE_APP_IDS = [x.strip() for x in os.environ.get("ERP_APPLE_APP_IDS", "").split(",") if x.strip()]
 FILES_DIR = Path(os.environ.get("ERP_FILES_DIR", ROOT / ".lab/files"))
 # 附件的对象存储，S3 协议，阿里云 OSS 也能用。正式环境要填；桶要单独一个，不和数据库备份放一起
 S3_BUCKET = os.environ.get("ERP_S3_BUCKET", "")
@@ -32,3 +37,8 @@ S3_KEY = os.environ.get("ERP_S3_KEY") or None
 S3_SECRET = os.environ.get("ERP_S3_SECRET") or None
 S3_STYLE = os.environ.get("ERP_S3_STYLE", "virtual")         # 自己搭的存储多半要填 path
 WEB_DIR = Path(os.environ.get("ERP_WEB_DIR", ROOT / "apps/web/dist"))
+# 远程下发页面。PUBLIC_URL 是这台服务器对外的 https 根地址，上传的页面包必须是给它打的；测试服务器空着，只收不写死地址的包
+PUBLIC_URL = os.environ.get("ERP_PUBLIC_URL", "").rstrip("/")
+# 页面签名公钥文件（PEM，可以放启用的和备用的两把）。设了就只收签过名的包；正式环境（ERP_HTTPS）不设就不让上传
+BUNDLE_KEYS = os.environ.get("ERP_BUNDLE_KEYS", "")
+BUNDLE_DIR = Path(os.environ.get("ERP_BUNDLE_DIR", ROOT / ".lab/bundles"))      # 每台主机把要发的版本解到这里，丢了会从平台库重新解

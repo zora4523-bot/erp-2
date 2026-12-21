@@ -10,6 +10,9 @@ type: docs
 ```mermaid
 flowchart TB
   B[浏览器 · React] -->|HTTPS| P[反向代理]
+  N[iOS、安卓 App · 原生导航与设备功能] --- W[随包安装的 React 页面]
+  W -->|HTTPS · 凭证和版本| P
+  V[厂商后台 · 开通企业、发布页面版本] --> P
   P --> A[FastAPI · asyncpg]
   A -->|5433| H[应用机 HAProxy]
   H -->|6432| G[pg-erp 当前主库的 PgBouncer]
@@ -37,6 +40,8 @@ flowchart TB
 | Excel 和搜索 | openpyxl、pypinyin | 3.1.5、0.56.0 | 导入导出 Excel；商品和客户可按拼音首字母搜 |
 | 页面 | React、TypeScript、Vite | 19.3.1、7.1.2、8.4.4 | 一套页面，电脑显示侧边菜单，手机显示底部导航 |
 | 页面里的工具 | React Router、TanStack Query、big.js、Lucide | 8.5.5、5.108.9、7.0.1、1.94.0 | 路由、接口缓存与重试、金额计算、图标。样式是手写 CSS |
+| 手机 App | Capacitor | 9.2 | 把同一套页面装进 iOS（16 及以上）和安卓（8 及以上）App，两端共用页面和原生导航协议，扫码、打印、文件这些设备能力各自接入，见 [iOS App](/docs/ios/)、[安卓 App](/docs/android/) |
+| Windows 客户端 | Electron | 45 | 把同一套页面装进 Windows 程序，能直接打到指定的打印机 |
 | 文档 | Hugo、OINK 主题 | 0.172.4、1.9.1 | 就是本站 |
 
 服务器依赖固定在 `apps/server/requirements.txt`，页面依赖固定在 `apps/web/package-lock.json`。页面已经打包成静态文件，由同一个程序发出。
@@ -47,7 +52,7 @@ flowchart TB
 
 | 库 | 放什么 | 谁来连 |
 |---|---|---|
-| 平台库 `platform` | 登录账号、买家企业（账号数、到期日、暂停）、谁在哪家企业上班、登录凭证摘要、输错密码计数 | 程序和厂商后台 |
+| 平台库 `platform` | 登录账号、买家企业（账号数、到期日、暂停）、谁在哪家企业上班、登录凭证摘要、输错密码计数、远程下发的页面版本 | 程序和厂商后台 |
 | 业务库 `biz0`、`biz1` 等 | 每家企业的员工权限、商品、客户、仓库、单据、三本流水、日志、图片记录 | 程序 |
 
 业务库的企业主表使用 `tenant.id`，其余业务表使用 `company`，均启用 PostgreSQL 行级安全（RLS）。每个请求一开始调用 `enter(企业, 账号)`，在本事务内写入当前企业。之后的每条查询都自动只看本企业的行，程序哪里忘了写企业条件也查不到别家。详见[企业之间怎么隔开](/decisions/tenant/)。
@@ -57,6 +62,7 @@ flowchart TB
 ## 一个请求怎么走
 
 1. 浏览器带着 Cookie `erp_session` 发请求。改数据的请求还要带请求头 `x-erp: 1`，别的网站伪造不了。
+   手机 App 随包安装页面，发请求时用凭证和版本号。系统检查待办也复用[这套身份和权限](/api/client/)。
 2. 程序拿凭证摘要到平台库查登录，得出账号和当前企业。库里只存凭证的 SHA-256 摘要，库被看到也拿不到能用的凭证。
 3. 同一次查询还取出这家企业在哪个业务库、账号数、到期日和是否暂停。到那个业务库开一个事务，调用 `enter`。员工被停用、企业被暂停或已过期，都在这一步挡住。
 4. 接口函数核对权限、仓库范围和能否看成本，然后做事。库存、成本、往来和资金只在 `erp/engine.py` 里变动。
@@ -94,6 +100,8 @@ flowchart TB
 | `ERP_HTTPS` | 对外用 HTTPS 时必须打开 | 关 |
 | `ERP_OPEN_SIGNUP` | 允许自己注册企业。正式收费时关掉，由厂商后台开通 | 关 |
 | `ERP_TRIAL_DAYS`、`ERP_TRIAL_SEATS` | 自己注册时的试用天数和账号数 | 30、5 |
+| `ERP_APP_ORIGINS` | 允许的 App 来源，以逗号分隔，不带 Cookie | `capacitor://localhost,https://localhost` |
+| `ERP_MIN_APP_VERSION` | App 最低版本，例如 `0.1.0`，低于此版本提示升级 | 空 |
 | `ERP_SESSION_DAYS` | 登录多久后要重新登录 | 30 |
 | `ERP_S3_BUCKET` | 放商品图片的对象存储桶。空着就放本机文件夹，正式环境要填 | 空 |
 | `ERP_S3_ENDPOINT`、`ERP_S3_REGION`、`ERP_S3_KEY`、`ERP_S3_SECRET` | 对象存储的地址、地域和钥匙。用 S3 协议 | 空 |
@@ -101,6 +109,8 @@ flowchart TB
 | `ERP_FILES_DIR` | 没填桶名时，图片放在哪个文件夹 | `.lab/files` |
 | `ERP_WEB_DIR` | 打包好的页面在哪 | `apps/web/dist` |
 | `ERP_API_DOCS` | 打开后可在 `/api/docs-ui` 看接口 | 关 |
+| `ERP_APP_ORIGINS` | 允许哪些 App 页面跨域调接口，逗号隔开 | `capacitor://localhost,https://localhost` |
+| `ERP_MIN_APP_VERSION` | App 低于这个版本就请用户升级 | 空，不检查 |
 
 ## 部署和扩容
 

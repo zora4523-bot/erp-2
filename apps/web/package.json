@@ -1,6 +1,7 @@
 {
   "name": "erp-web",
   "version": "0.1.0",
+  "minNative": 2,
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
@@ -9,6 +10,7 @@
     "build": "tsc --noEmit && vite build"
   },
   "dependencies": {
+    "@capacitor/core": "9.2.0",
     "@tanstack/react-query": "5.108.9",
     "big.js": "7.0.1",
     "lucide-react": "1.94.0",

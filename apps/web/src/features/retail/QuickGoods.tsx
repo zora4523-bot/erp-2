@@ -1,10 +1,15 @@
 import { ChevronLeft, ChevronRight, Flame, LayoutGrid, Package, Plus, UserCheck } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { useGet, type Row } from '../../api'
+import { useFile, useGet, type Row } from '../../api'
 import { big, day, half, packed, plain, price as showPrice, qty as showQty } from '../../format'
 import { Badge, Empty, Loading, Search, Sheet } from '../../ui'
 import { resolveRetailPrice, type PricingContext } from './model'
 import './quick-goods.css'
+
+function Thumbnail({ id }: { id: number }) {
+  const src = useFile(id)
+  return src ? <img className="qg-thumb" src={src} alt="" loading="lazy" /> : <Package size={18} aria-hidden />
+}
 
 export type QuickGoodsParty = {
   id: number
@@ -343,7 +348,7 @@ function QuickGoodsSheet({
                 >
                   <div className="qg-card-head">
                     {r.image
-                      ? <img className="qg-thumb" src={`/api/files/${r.image}`} alt="" loading="lazy" />
+                      ? <Thumbnail id={r.image} />
                       : <span className="qg-thumb"><Package size={16} /></span>}
                     <div className="qg-card-main">
                       <span className="qg-card-name">{r.name}</span>

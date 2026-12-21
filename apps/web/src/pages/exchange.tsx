@@ -1,6 +1,7 @@
 import { Ban, Barcode, Check, Copy, Download, Plus, Trash2, Undo2, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
+import { Scan } from '../mobile'
 import { api, ApiError, download, newKey, post, query, refresh, useGet, type Row } from '../api'
 import {
   buildCopyPlan,
@@ -598,6 +599,7 @@ function ExchangeForm({ initial, onClose, onSaved }: { initial?: ExchangeDraftSe
               </button>
             )}
           </span>
+          <Scan disabled={busy || !whId || !!scanText.trim() || pendingScans > 0} onCode={code => scanBarcode(code)} />
           <Combo text="" keep placeholder="搜索商品添加（基本单位）" load={(q, more) => ['/products', { q, warehouse: whId || undefined, size: more.size, hot: true }]}
             show={(r) => <span className="opt"><span>{r.name}{r.spec && <small>{r.spec}</small>}</span><span className="side-info">库存 {qty(r.stock)} {r.unit}</span></span>}
             onPick={addProduct}

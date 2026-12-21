@@ -1,6 +1,7 @@
 import { ExternalLink, ReceiptText, RotateCcw, ShoppingCart } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
+import { inApp } from '../native'
 import { canApproveSale } from '../features/retail/model'
 import { PosWorkspace } from '../features/retail/PosWorkspace'
 import '../features/retail/retail.css'
@@ -45,7 +46,7 @@ export default function Retail() {
               小票记录
             </button>
           </div>
-          {canCheckout && <Link className="btn" to="/retail" target="_blank" rel="noopener"><ExternalLink size={15} />独立窗口</Link>}
+          {canCheckout && !inApp && <Link className="btn" to="/retail" target="_blank" rel="noopener"><ExternalLink size={15} />独立窗口</Link>}
           <Link className="btn" to="/retail/returns"><RotateCcw size={15} />零售退货</Link>
         </>
       )}

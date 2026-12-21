@@ -1,0 +1,14 @@
+<!-- BridgeActivity 按这个布局名和 webview ID 找唯一的业务视图。原生栏占自己的空间。 -->
+<LinearLayout xmlns:tools="http://schemas.android.com/tools" tools:keep="@layout/capacitor_bridge_layout_main"
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/shell" android:orientation="vertical"
+    android:layout_width="match_parent" android:layout_height="match_parent">
+    <androidx.appcompat.widget.Toolbar android:id="@+id/toolbar" android:visibility="gone"
+        android:layout_width="match_parent" android:layout_height="?attr/actionBarSize"
+        android:background="@android:color/white" android:elevation="1dp" />
+    <com.getcapacitor.CapacitorWebView android:id="@+id/webview"
+        android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+    <LinearLayout android:id="@+id/tabs" android:orientation="horizontal" android:visibility="gone"
+        android:background="@android:color/white" android:elevation="6dp"
+        android:layout_width="match_parent" android:layout_height="wrap_content" />
+</LinearLayout>
