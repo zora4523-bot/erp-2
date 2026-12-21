@@ -22,6 +22,7 @@ SUITES += return_import
 SUITES += report_snapshot
 SUITES += ticket_info
 SUITES += profit_sources
+SUITES += order_product
 PORT ?= 1313
 HOST ?= 127.0.0.1
 APP_PORT ?= 8000
