@@ -117,6 +117,7 @@ final class WebViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(bars)
         bridge?.registerPluginInstance(FaceLoginPlugin())      // 面容 ID 登录和记住密码，见 FaceLogin.swift
+        bridge?.registerPluginInstance(SessionVaultPlugin())
         bridge?.registerPluginInstance(updater)      // 远程下发页面，见 Updater.swift
     }
 

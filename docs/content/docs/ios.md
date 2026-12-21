@@ -58,7 +58,7 @@ flowchart TB
 | 推送 | @capacitor/push-notifications | 9.0.2 | 走苹果推送 |
 | 面容 ID 登录 | LocalAuthentication、钥匙串 | iOS 自带 | 在 `FaceLogin.swift`。有触控 ID 的 iPhone 一样能用 |
 | 记住密码 | AuthenticationServices；iOS 26.2 以前用 `SecAddSharedWebCredential` | iOS 自带 | 存进 iPhone 的“密码”App，要绑定正式域名才生效 |
-| 登录凭证 | 钥匙串 | | 现在暂存在 App 自带的存储里，第 4 步换 |
+| 登录凭证 | 钥匙串 | 系统自带 | 按服务器隔离，只允许在本机解锁时读取 |
 
 ## 和网页不一样的地方
 
