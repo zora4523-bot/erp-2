@@ -8,7 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.exceptions import HTTPException
 
-from . import auth, catalog, config, db, docs, money, profit_export, reports, sheets, vendor
+from . import auth, catalog, config, db, docs, money, order_report, profit_export, reports, sheets, vendor
 from .rules import Stop
 
 log = logging.getLogger("erp")
@@ -25,7 +25,7 @@ async def life(app):
 
 app = FastAPI(title="ERP 2", lifespan=life, docs_url="/api/docs-ui" if config.API_DOCS else None, openapi_url="/api/openapi.json" if config.API_DOCS else None, redoc_url=None)
 # sheets 里有 /products/import 这样的固定路径，要排在 /products/{编号} 前面
-for part in (auth, sheets, profit_export, docs, catalog, money, reports, vendor):
+for part in (auth, sheets, profit_export, docs, catalog, money, reports, order_report, vendor):
     app.include_router(part.router)
 
 HEADERS = {

@@ -3,6 +3,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 import { client } from './api'
+import { businessPages, BusinessScreen } from './features/business-pages'
 import { Cash, Funds } from './pages/cash'
 import { DocEdit } from './pages/doc-edit'
 import { DocView } from './pages/doc-view'
@@ -54,6 +55,7 @@ function App() {
               <Route path="/members" element={<Members />} />
               <Route path="/settings" element={<Settings />} />
               <Route path="/logs" element={<Logs />} />
+              {businessPages.map(page => <Route key={page.to} path={page.to} element={<BusinessScreen page={page} />} />)}
               <Route path="/more" element={<More />} />
               <Route path="*" element={<Empty text="没有这个页面" />} />
             </Route>
