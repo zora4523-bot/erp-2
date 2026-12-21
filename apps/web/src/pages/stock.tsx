@@ -1,16 +1,25 @@
 import { Download } from 'lucide-react'
+import { lazy, Suspense, useState } from 'react'
+import { canUseRestock } from '../features/restock/model'
 import { Link } from 'react-router'
 import { download, useGet, type Row } from '../api'
 import { big, money, packed, price, qty, time } from '../format'
 import { useMe } from '../session'
 import { Badge, Combo, List, Page, Pick, Range, Search, useFilters, useNarrow, useSubmit } from '../ui'
 
+const Restock = lazy(() => import('../features/restock'))
+
 export function Stock() {
-  const { cost } = useMe(), small = useNarrow(), [f, set, page] = useFilters({ q: '', warehouse: '', category: '', state: '' })
+  const { cost, can, company } = useMe(), small = useNarrow(), [f, set, page] = useFilters({ q: '', warehouse: '', category: '', state: '' })
+  const [restock, setRestock] = useState(false)
+  const canRestock = canUseRestock({ cost, can, warehouses: company.warehouses })
   const data = useGet('/stock', { ...f, page, size: 30 }), homes = useGet('/warehouses'), groups = useGet('/categories'), d = data.data
   const [save] = useSubmit(() => download('/export/stock', f))
   return (
-    <Page title="库存查询" actions={<><Link className="btn" to="/stock/moves">出入流水</Link><button className="btn" onClick={() => save()}><Download size={16} />{!small && '导出'}</button></>}>
+    <Page title="库存查询" actions={<>{canRestock && <button className="btn main" onClick={() => setRestock(true)} aria-label="低库存补货">{small ? '补货' : '低库存补货'}</button>}<Link className="btn" to="/stock/moves">出入流水</Link><button className="btn" onClick={() => save()}><Download size={16} />{!small && '导出'}</button></>}>
+      {canRestock && restock && <Suspense fallback={<div role="status">正在载入补货单…</div>}>
+        <Restock initialQuery={f.q} initialWarehouse={Number(f.warehouse) || undefined} initialCategory={Number(f.category) || undefined} onClose={() => setRestock(false)} />
+      </Suspense>}
       <div className="card">
         <div className="filters"><Search value={f.q} onChange={(q) => set({ q })} placeholder="搜名称、编号、条码、拼音首字母" />
           {(homes.data?.rows.length ?? 0) > 1 && <Pick aria-label="仓库" value={f.warehouse} empty="全部仓库" onChange={(warehouse) => set({ warehouse })} options={homes.data.rows.map((w: Row) => [w.id, w.name])} />}
