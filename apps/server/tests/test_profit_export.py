@@ -116,6 +116,15 @@ class ProfitExport(unittest.TestCase):
         self.assertEqual([(n, v) for n, v, _ in expenses], want_expenses)
         return report, ws, summary, incomes, expenses
 
+    def test_download_contract(self):
+        """网页和客户端能根据接口声明把成功响应识别为 Excel 文件。"""
+        from erp.main import app
+
+        operation = app.openapi()["paths"]["/api/export/profit"]["get"]
+        content = operation["responses"]["200"]["content"]
+        self.assertEqual(list(content), ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"])
+        self.assertEqual(next(iter(content.values()))["schema"]["format"], "binary")
+
     def test_full_profit_workbook_matches_report(self):
         """逐项核对销售额、退货、成本、毛利、各项收支明细、收付款优惠、盘点、其他出入库与成本尾差。"""
         s = Shop("华兴商贸")

@@ -2,7 +2,7 @@
 import datetime as dt
 from decimal import Decimal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 
 from . import reports, sheets
 from .auth import route
@@ -24,9 +24,9 @@ def build_rows(r: dict) -> list[list]:
     return [
         ["销售", "销售额", r["sale"], f"销售单 {r['orders']} 张"],
         ["销售", "销售退货", _neg(r["sale_return"]), "减项"],
-        ["销售", "销售净额", r["revenue"], "销售额 − 销售退货"],
+        ["销售", "销售净额", r["revenue"], "已扣除销售退货"],
         ["成本", "卖出商品的成本", _neg(r["cost"]), "减项"],
-        ["汇总", "毛利", r["gross"], "销售净额 − 卖出商品的成本"],
+        ["汇总", "毛利", r["gross"], "已扣除销售成本"],
         ["其他收入", "其他收入", r["income"], "加项"],
         *income_items,
         ["费用支出", "费用支出", _neg(r["expense"]), "减项"],
@@ -41,7 +41,8 @@ def build_rows(r: dict) -> list[list]:
     ]
 
 
-@route(router, "GET", "/export/profit", "report.view")
+@route(router, "GET", "/export/profit", "report.view", response_class=Response,
+       responses={200: {"description": "经营利润 Excel 工作簿", "content": {sheets.XLSX: {"schema": {"type": "string", "format": "binary"}}}}})
 async def export_profit(w: Work, since: dt.date, until: dt.date):
     r = await reports.profit(w, since=since, until=until)
     title = w.settings.get("print_title") or w.me["tenant_name"]

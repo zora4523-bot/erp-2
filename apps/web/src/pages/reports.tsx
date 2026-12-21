@@ -47,11 +47,11 @@ export function Trade({ side }: { side: 'sales' | 'purchases' }) {
 export function Profit() {
   const { today } = useMe(), small = useNarrow(), [f, set] = useFilters({ since: today.slice(0, 8) + '01', until: today })
   const ask = { since: f.since || '2000-01-01', until: f.until || today }
-  const { data: d, error } = useGet<Row>('/reports/profit', ask)
+  const { data: d, error } = useGet<Row>('/reports/profit', ask, { keep: false })
   const [save, busy] = useSubmit(() => download('/export/profit', ask))
   const [all, setAll] = useState(false)
   if (error) return <Empty text={error.message} />
-  const line = (name: string, x: string, sign = '', sub = false) => (sub && big(x).eq(0) && !all ? null : <div className={`sum-line ${sub ? 'sub-line' : ''}`} key={name}><span>{name}</span><span className="n">{sign === '-' && !big(x).eq(0) ? '-' : ''}{money(x)}</span></div>)
+  const line = (name: string, x: string, sign = '', sub = false) => (sub && big(x).eq(0) && !all ? null : <div className={`sum-line ${sub ? 'sub-line' : ''}`} key={name}><span>{name}</span><span className="n">{money(sign === '-' ? big(x).times(-1).toString() : x)}</span></div>)
   return (
     <Page title="经营利润" actions={<button className="btn" aria-label="导出" disabled={busy || !d} onClick={() => save()}><Download size={16} />{!small && '导出'}</button>}>
       <div className="filters card" style={{ marginBottom: 16 }}><Range since={f.since} until={f.until} today={today} onChange={(since, until) => set({ since, until })} /></div>
