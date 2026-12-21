@@ -2,6 +2,7 @@ import { Download } from 'lucide-react'
 import { useState } from 'react'
 import { download, useGet, type Row } from '../api'
 import { SalesAnalysis, SalesViewSwitch } from '../features/sales-analysis'
+import SalesActivity from '../features/sales-activity'
 import './reports.css'
 import { big, money, qty } from '../format'
 import { useMe } from '../session'
@@ -61,6 +62,7 @@ export function Trade({ side }: { side: 'sales' | 'purchases' }) {
           </div>
         </>
       )}
+      {sale && (chart || f.group === 'day') && <SalesActivity params={ask} />}
     </Page>
   )
 }
