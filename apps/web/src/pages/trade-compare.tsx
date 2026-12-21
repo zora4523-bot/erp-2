@@ -1,6 +1,7 @@
-import { Download, Package } from 'lucide-react'
+import { Download } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { download, useFile, useGet, type Row } from '../api'
+import { download, useGet, type Row } from '../api'
+import { ProductThumb } from '../features/ProductThumb'
 import { big, money, price, qty } from '../format'
 import { useMe } from '../session'
 import { Badge, List, Page, Pick, Range, Search, useFilters, useSubmit, type Column } from '../ui'
@@ -90,14 +91,6 @@ const figures: [string, (r: CompareMetrics) => ReactNode][] = [
   ['毛利 / 毛利率', r => pair(signed(r.gross_profit, true), rate(r.gross_margin))],
 ]
 
-function Thumb({ id }: { id: number | null | undefined }) {
-  const fileId = id ?? null
-  const src = useFile(fileId)
-  return fileId && src
-    ? <img className="thumb" src={src} alt="" loading="lazy" />
-    : <span className="thumb" aria-hidden="true"><Package size={18} /></span>
-}
-
 function Side({ row: r, side }: { row: CompareRow; side: 'sale' | 'buy' }) {
   return (
     <div style={{ marginTop: 8 }}>
@@ -178,7 +171,7 @@ export default function TradeCompare() {
               : <span className="sub">销 {r.sale_docs} 单 · 进 {r.buy_docs} 单</span>}
           </div>
         )
-        return isProduct ? <div className="with-thumb"><Thumb id={r.image} />{info}</div> : info
+        return isProduct ? <div className="with-thumb"><ProductThumb id={r.image} />{info}</div> : info
       },
     },
     ...figures.map(([title, cell], i) => ({ title, num: i !== 0, show: (row: Row) => cell(row as CompareRow) })),
@@ -268,7 +261,7 @@ export default function TradeCompare() {
           <details><summary style={{ cursor: 'pointer' }}>查看数量、均价和毛利的计算方式</summary>
             <div style={{ paddingTop: 6 }}>
               {d?.basis?.note}
-              {showStock && '当前库存为所选仓与有权库存仓交集的最新基本单位结存，不随日期区间回溯。'}
+              {showStock && '当前库存按基本单位统计，只含所选范围内有权查看的仓库。变更交易日期不会回溯库存。'}
             </div>
           </details>
         </div>
@@ -310,7 +303,7 @@ export default function TradeCompare() {
             )
             return (
               <>
-                {isProduct ? <div className="with-thumb" style={{ alignItems: 'flex-start' }}><Thumb id={r.image} />{head}</div> : head}
+                {isProduct ? <div className="with-thumb" style={{ alignItems: 'flex-start' }}><ProductThumb id={r.image} />{head}</div> : head}
                 <Side row={r} side="sale" />
                 <Side row={r} side="buy" />
               </>

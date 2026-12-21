@@ -448,6 +448,9 @@ html.native-bars .sheet, html.native-bars .sheet-in {
   html.native-bars .sheet, html.native-bars .sheet-in {
     max-height: min(92dvh, calc(100dvh - env(safe-area-inset-top, 0px) - 8px));
   }
+  html.native-bars .sheet-in {
+    padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+  }
 }
 
 .barcode-input { display: flex; align-items: center; gap: 6px; }

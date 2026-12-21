@@ -263,3 +263,22 @@
     width: 100%;
   }
 }
+
+/* 横放手机时，给第一笔来源留出可见空间。 */
+@media (min-width: 520px) and (max-width: 899px) and (max-height: 500px) {
+  .ps-body { gap: 8px; }
+  .ps-summary { grid-template-columns: repeat(auto-fit, minmax(134px, 1fr)); }
+  .ps-stat, .ps-stat:nth-child(3):last-child {
+    display: flex;
+    grid-column: auto;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 8px;
+    flex-wrap: wrap;
+  }
+  .ps-stat b { margin-left: auto; }
+  .ps-foot { flex-direction: row; align-items: center; }
+  .ps-foot .btn { width: auto; flex: 0 0 84px; }
+  .sheet:has(.ps-body) header { padding-block: 5px; }
+  .sheet:has(.ps-body) footer { padding-top: 6px; padding-bottom: calc(6px + env(safe-area-inset-bottom)); }
+}
