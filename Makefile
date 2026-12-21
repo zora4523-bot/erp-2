@@ -24,6 +24,7 @@ SUITES += ticket_info
 SUITES += profit_sources
 SUITES += order_product
 SUITES += exchange_import
+SUITES += inventory_finder
 PORT ?= 1313
 HOST ?= 127.0.0.1
 APP_PORT ?= 8000
