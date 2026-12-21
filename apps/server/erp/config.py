@@ -37,3 +37,8 @@ S3_KEY = os.environ.get("ERP_S3_KEY") or None
 S3_SECRET = os.environ.get("ERP_S3_SECRET") or None
 S3_STYLE = os.environ.get("ERP_S3_STYLE", "virtual")         # 自己搭的存储多半要填 path
 WEB_DIR = Path(os.environ.get("ERP_WEB_DIR", ROOT / "apps/web/dist"))
+# 远程下发页面。PUBLIC_URL 是这台服务器对外的 https 根地址，上传的页面包必须是给它打的；测试服务器空着，只收不写死地址的包
+PUBLIC_URL = os.environ.get("ERP_PUBLIC_URL", "").rstrip("/")
+# 页面签名公钥文件（PEM，可以放启用的和备用的两把）。设了就只收签过名的包；正式环境（ERP_HTTPS）不设就不让上传
+BUNDLE_KEYS = os.environ.get("ERP_BUNDLE_KEYS", "")
+BUNDLE_DIR = Path(os.environ.get("ERP_BUNDLE_DIR", ROOT / ".lab/bundles"))      # 每台主机把要发的版本解到这里，丢了会从平台库重新解

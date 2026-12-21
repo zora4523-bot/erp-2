@@ -112,10 +112,23 @@ final class ShellViewController: UINavigationController, UITabBarDelegate {
 /// 装网页的那一层，顺便把下面的插件登记上
 final class WebViewController: CAPBridgeViewController {
     let bars = BarsPlugin()
+    private let updater = UpdaterPlugin()
 
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(bars)
         bridge?.registerPluginInstance(FaceLoginPlugin())      // 面容 ID 登录和记住密码，见 FaceLogin.swift
+        bridge?.registerPluginInstance(updater)      // 远程下发页面，见 Updater.swift
+    }
+
+    /// 冷启动时 Capacitor 在这里换到上次记住的那一版页面。先把文件夹不完整的那一版忘掉，免得白屏
+    override func updateAppLocationIfNeeded() {
+        UpdaterPlugin.forgetBroken()
+        super.updateAppLocationIfNeeded()
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        updater.checkWithdrawn()      // 用的是下发的页面，就在后台问一下这一版撤回了没有
     }
 }
 

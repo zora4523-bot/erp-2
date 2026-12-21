@@ -1,6 +1,7 @@
 import { QueryClient, useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { device } from './android'
-import { appVersion, credential, inApp, needUpgrade, save, server, serverError } from './native'
+import { appVersion, credential, inApp, platform, save, server, serverError } from './native'
+import * as update from './update'
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public body: Record<string, any> = {}) {
@@ -20,12 +21,16 @@ export function query(params?: Params) {
   return out ? '?' + out : ''
 }
 
-/** 网页靠 Cookie 登录；App 带上自己保管的凭证和版本号，不带 Cookie */
+/**
+ * 都带上页面的版本号：服务器据此给新页面、要求升级。网页靠 Cookie 登录；
+ * App 再带上平台和外壳级别（服务器只给外壳跑得动的页面）、自己保管的凭证，不带 Cookie
+ */
 function headers(json: boolean): Record<string, string> {
   const token = credential.get()
   return {
     'X-ERP': '1',
-    ...(inApp ? { 'X-ERP-App': '1', 'X-ERP-Version': appVersion } : {}),
+    'X-ERP-Version': appVersion,
+    ...(inApp ? { 'X-ERP-App': platform, 'X-ERP-Native': String(update.native) } : {}),
     ...(token ? { Authorization: 'Bearer ' + token } : {}),
     ...(json ? { 'Content-Type': 'application/json' } : {}),
   }
@@ -42,7 +47,7 @@ export const REMINDERS = ['device-reminders'] as const
 
 /**
  * 发一个请求。接口、导出、图片都从这里走：服务器地址、请求头、凭证在这里加，
- * “没登录”和“App 太旧”也在这里统一处理。网络不通时抛出 fetch 自己的错误，由调用的地方决定要不要重试。
+ * “没登录”“App 太旧”“有新页面”也在这里统一处理。网络不通时抛出 fetch 自己的错误，由调用的地方决定要不要重试。
  */
 async function send(method: string, path: string, body?: BodyInit, json = false, signal?: AbortSignal): Promise<Response> {
   if (inApp && !server()) throw new ApiError(401, '请先填服务器地址')          // App 还没填地址，先去登录页
@@ -54,7 +59,11 @@ async function send(method: string, path: string, body?: BodyInit, json = false,
     keepalive: !!device && path === '/logout',
   })
   if (inApp && (address !== server() || session !== credential.get())) throw new ApiError(401, '登录状态已改变')
-  if (r.status === 426) needUpgrade((await r.clone().json().catch(() => ({}))).need ?? '')
+  update.seen(r)
+  if (r.status === 426) {      // 这一版被撤回了，或者太旧了：能换新页面就换，换不了再请他升级
+    const b = await r.clone().json().catch(() => ({}))
+    void update.refused(b.code ?? 'upgrade', b.need ?? '', r.headers.get('X-ERP-Bundle') ?? '')
+  }
   if (r.status === 401 && !OPEN.has(path.split('?')[0])) await signedOut()
   return r
 }

@@ -116,8 +116,9 @@ public final class ReminderJob extends JobService {
             conn.setConnectTimeout(8_000);
             conn.setReadTimeout(10_000);
             conn.setRequestProperty("Authorization", "Bearer " + token);
-            conn.setRequestProperty("X-ERP-Version", BuildConfig.VERSION_NAME);
-            conn.setRequestProperty("X-ERP-App", "1");
+            conn.setRequestProperty("X-ERP-Version", UpdaterPlugin.pageVersion(this));
+            conn.setRequestProperty("X-ERP-App", "android");
+            conn.setRequestProperty("X-ERP-Native", String.valueOf(UpdaterPlugin.NATIVE));
             int status = conn.getResponseCode();
             JSONObject data = null;
             if (status == 200) {
@@ -133,7 +134,8 @@ public final class ReminderJob extends JobService {
             }
             synchronized (SessionStore.class) {
                 if (running != params || !generation.equals(prefs.getString("generation", null))) return;
-                if (status == 401 || status == 402 || status == 403 || status == 409 || status == 426) {
+                // 426：页面版本被撤回或太旧，打开 App 换上新页面后自然恢复，这次先不查，任务留着
+                if (status == 401 || status == 402 || status == 403 || status == 409) {
                     disable(this);
                 } else if (data != null) {
                     if (!data.getString("scope").equals(prefs.getString("scope", null))) disable(this);

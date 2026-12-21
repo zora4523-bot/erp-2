@@ -67,7 +67,23 @@ export const scope = () => (inApp ? server() + '|' : '')
 
 // ---------- 凭证 ----------
 
-let token = inApp && !device ? localStorage.getItem(TOKEN) : null
+/**
+ * iOS 和 Windows 客户端把凭证连同它所属的服务器一起存，只交给那一台：
+ * 换了服务器地址，或者下发来的页面连的不是同一台，就不拿出来，也不留着。安卓的凭证在系统密钥里，另外按服务器分开。
+ */
+function stored(): string | null {
+  const raw = localStorage.getItem(TOKEN)
+  if (!raw) return null
+  if (!raw.startsWith('{')) return raw      // 旧版存的是光秃秃的凭证，就是当时连的这一台的
+  try {
+    const v = JSON.parse(raw)
+    if (v.server === server() && typeof v.token === 'string') return v.token
+  } catch { /* 坏了就当没有 */ }
+  localStorage.removeItem(TOKEN)
+  return null
+}
+
+let token = inApp && !device ? stored() : null
 let tokenServer = server()
 let debug = false
 
@@ -95,7 +111,7 @@ export const credential = {
     const address = server()
     token = null
     if (device) await device.store({ server: address, token: value })
-    else if (value) localStorage.setItem(TOKEN, value)
+    else if (value) localStorage.setItem(TOKEN, JSON.stringify({ server: address, token: value }))
     else localStorage.removeItem(TOKEN)
     tokenServer = address
     token = value

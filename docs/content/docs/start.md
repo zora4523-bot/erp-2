@@ -57,6 +57,7 @@ make -j6 test-app
 | `make web` | 改了页面以后重新打包 |
 | `make android` | 生成安卓调试包，[安装到手机或模拟器](/docs/android/) |
 | `make android-check`、`make android-device` | 安卓单元测试和静态检查、专用模拟器测试 |
+| `make bundle` | 把页面打成可以[远程下发](/docs/remote/)的包 |
 | `make api` | 改了接口以后，重新导出[接口说明](/api/app/) |
 | `make serve` | 在本机打开这个文档站 |
 | `make verify` | 跑测试、核对接口说明、生成文档站并检查链接 |

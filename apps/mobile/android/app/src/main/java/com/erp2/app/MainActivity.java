@@ -10,6 +10,7 @@ import com.getcapacitor.WebViewListener;
 public final class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle state) {
+        UpdaterPlugin.guard(this); // Capacitor 读记住的页面目录之前先核对它完整
         // Builder 在插件加载后才安装页面监听器，直接在 Plugin.load 里注册会被覆盖。
         BarsPlugin bars = new BarsPlugin();
         DevicePlugin device = new DevicePlugin();
@@ -20,8 +21,10 @@ public final class MainActivity extends BridgeActivity {
             }
         });
         registerPlugin(PrinterPlugin.class);
+        registerPlugin(UpdaterPlugin.class);
         super.onCreate(state);
         if (bridge == null) return; // 设备没有可用的 WebView，保留 Capacitor 的错误页
+        UpdaterPlugin.checkServed(bridge);
         EdgeToEdge.enable(this);
         WebSettings web = bridge.getWebView().getSettings();
         web.setGeolocationEnabled(false);

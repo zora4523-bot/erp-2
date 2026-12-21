@@ -62,9 +62,15 @@ async def current(request: Request) -> Who:
     if not token:
         raise Stop(401, "请先登录")
     digest = hashlib.sha256(token.encode()).digest()
-    r = await platform().fetchrow("SELECT s.account, s.company, c.db, c.seats, c.expires, c.frozen FROM session s LEFT JOIN company c ON c.id = s.company WHERE s.token = $1 AND s.expires_at > now()", digest)
+    r = await platform().fetchrow("SELECT s.account, s.company, s.client, c.db, c.seats, c.expires, c.frozen FROM session s LEFT JOIN company c ON c.id = s.company WHERE s.token = $1 AND s.expires_at > now()", digest)
     if r is None:
         raise Stop(401, "登录已过期，请重新登录")
+    request.state.company = r["company"]        # 接口答完以后，按这家企业告诉页面该用哪一版
+    if version := request.headers.get("x-erp-version"):
+        # 记下这个登录在用哪个平台、哪一版页面、哪一级外壳，厂商后台数在用人数。变了才写
+        client = " ".join(x.replace(" ", "")[:20] for x in (request.headers.get("x-erp-app") or "web", version, request.headers.get("x-erp-native") or "0"))
+        if client != r["client"]:
+            await platform().execute("UPDATE session SET client = $2 WHERE token = $1", digest, client)
     return Who(r["account"], r["company"], digest, r if r["company"] else None)
 
 
@@ -99,7 +105,7 @@ async def open_session(account: int, company: int | None, request: Request) -> R
     token = secrets.token_urlsafe(32)
     await platform().execute("INSERT INTO session(token, account, company, agent, expires_at) VALUES ($1, $2, $3, $4, now() + $5)",
                              hashlib.sha256(token.encode()).digest(), account, company, request.headers.get("user-agent", "")[:200], dt.timedelta(days=config.SESSION_DAYS))
-    r = Reply({"ok": True, "token": token if request.headers.get("x-erp-app") == "1" else None})      # 手机 App 自己保管凭证，网页只用 Cookie
+    r = Reply({"ok": True, "token": token if request.headers.get("x-erp-app") else None})      # App 带着自己的平台名，自己保管凭证；网页只用 Cookie
     r.set_cookie(COOKIE, token, max_age=config.SESSION_DAYS * 86400, httponly=True, samesite="lax", secure=config.HTTPS, path="/")
     return r
 

@@ -4,9 +4,10 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { client, logout, post } from './api'
 import { left, renewFace, turnOffFace, turnOnFace } from './face'
 import { Reminders } from './mobile'
-import { BACK, canGoBack, bars, face, faceName, nativeBars, setTabs, useBack, useTabClick, type FaceKind, type Tab } from './native'
+import { appVersion, BACK, canGoBack, bars, face, faceName, nativeBars, setTabs, useBack, useTabClick, type FaceKind, type Tab } from './native'
 import { useMe } from './session'
 import { Badge, Field, FormSheet, Menu, Page, Sheet, Text, Toggle, toast, useNarrow } from './ui'
+import { native } from './update'
 
 type Item = { to: string; name: string; icon: LucideIcon; perm?: string[] }
 
@@ -170,7 +171,7 @@ function NativeTabs() {
   return open ? <Sheet title="开什么单" onClose={() => setOpen(false)}><div className="more-grid">{list.map(([t, name, Icon]) => <Link key={t} to={`/docs/${t}/new`} onClick={() => setOpen(false)}><Icon size={24} />{name}</Link>)}</div></Sheet> : null
 }
 
-/** 手机上的“更多” */
+/** 手机上的“更多”。最下面写着页面和 App 外壳的版本，客服问“用的哪一版”时看这里 */
 export function More() {
   const nav = useNav(), { company, companies, invites, account } = useMe()
   const [pass, setPass] = useState(false)
@@ -186,6 +187,7 @@ export function More() {
         <button onClick={leave}><LogOut size={24} />退出登录</button>
       </div></section>
       <FaceSwitch phone={account.phone} />
+      <p className="mute" style={{ textAlign: 'center', fontSize: 12.5, margin: '16px 0 4px' }}>版本 页面 {appVersion}{native > 0 && ` · 外壳 ${native}`}</p>
       {pass && <Password onClose={() => setPass(false)} />}
     </Page>
   )

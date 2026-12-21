@@ -19,12 +19,23 @@ type: docs
 
 App 里的页面不在服务器的地址上：iOS 是 `capacitor://localhost`，安卓是 `https://localhost`。服务器按 `ERP_APP_ORIGINS` 放行这些来源，不返回允许带凭据跨域的响应头。App 自己不带 Cookie，用登录凭证访问接口。
 
-- 登录时带 `X-ERP-App: 1`，把回复里的 `token` 收好，之后每个请求带 `Authorization: Bearer <token>`。退出登录时丢掉它。
-- 每个请求带 `X-ERP-Version: <App 版本>`。低于 `ERP_MIN_APP_VERSION` 时回复 426 和 `code: upgrade`，`need` 是至少要升到的版本，App 要整页提示升级。
+- 每个请求带 `X-ERP-App: ios`（或 `android`、`desktop`），登录时据此把 `token` 放在回复里。收好它，之后每个请求带 `Authorization: Bearer <token>`。退出登录时丢掉它。
+- 每个请求带 `X-ERP-Native: <外壳级别>`，见[远程下发](/docs/remote/)。
+- 低于 `ERP_MIN_APP_VERSION` 时回复 426 和 `code: upgrade`，`need` 是至少要升到的版本。App 先看有没有能远程下发的新页面，没有才整页提示去应用商店升级。
 - 导出的文件、商品图片也用同样的请求头去取，不能直接把接口地址交给图片标签或浏览器下载。
 - 面容 ID 登录：登录后 `POST /api/devices`，内容 `{"name": "iPhone"}`，回复 `{"id", "secret"}`。`secret` 只给这一次，App 存进钥匙串。下次刷脸取出来，`POST /api/login/device`，内容 `{"id", "secret"}`，回复和密码登录一样。钥匙作废或不对时回复 401，App 要删掉本机记录、改用密码登录；连错几次和密码一样回复 429。关掉用 `DELETE /api/devices/{id}`，只能关自己的。改密码、被重设密码时，这个账号的设备钥匙全部作废。
 
 这些都由 `apps/web/src/native.ts` 和 `api.ts` 处理好了，页面不用管自己在哪一端。
+
+## 页面版本
+
+网页和 App 的每个请求都带 `X-ERP-Version: <正在用的页面版本>`。服务器在回复头 `X-ERP-Bundle` 里说这个客户端该用哪一版页面（空表示不用换），客户端据此[远程下发](/docs/remote/)。正在用的版本被撤回时，除 `/api/app/` 开头的接口外一律回复 426 和 `code: reload`，客户端换回别的版本。
+
+| 接口 | 用途 |
+|---|---|
+| `GET /api/app/check?version=` | 不用登录。回复 `{"allowed": true/false}`，App 启动时原生层用它判断这一版是否已撤回 |
+| `POST /api/app/report` | 新页面试用失败时报告 `{"version", "reason"}`，登录了才计数，不会回复 401 |
+| `GET /b/<版本>/<文件>` | 下载某个页面版本的文件，含清单 `bundle.json` 和签名 `bundle.sig`，只发试点和已发布的版本 |
 
 ### 安卓后台待办
 
@@ -34,7 +45,7 @@ App 里的页面不在服务器的地址上：iOS 是 `capacitor://localhost`，
 {"scope":"1:2","counts":{"/docs/sale?status=draft":2,"/stock?state=low":1}}
 ```
 
-系统任务会比对本机登记的身份和分类数量。身份不符、登录失效、企业不可用或版本过旧时停止，网络出错则保留上次成功的结果。锁屏通知不包含账号、企业、金额、单号或具体数量。详见[安卓 App](/docs/android/)。
+系统任务会比对本机登记的身份和分类数量。身份不符、登录失效、企业不可用时停止，页面版本被撤回或太旧时跳过这一次，网络出错则保留上次成功的结果。锁屏通知不包含账号、企业、金额、单号或具体数量。详见[安卓 App](/docs/android/)。
 
 ## 数字和日期
 
@@ -81,7 +92,7 @@ Content-Type: application/json
 | 404 | 不存在。别家企业的东西也一律回复不存在 | |
 | 409 | 和现有数据冲突：库存不够、低于最低售价、已经结账、同一编号内容不同、资料被别人改过、还没选企业 | `short`、`low`、`repeated`、`changed`、`choose` |
 | 422 | 填得不对，`field` 指出是哪一项 | |
-| 426 | App 版本太旧，`need` 是至少要升到的版本 | `upgrade` |
+| 426 | 页面版本太旧，`need` 是至少要升到的版本；或者正在用的页面版本已撤回 | `upgrade`、`reload` |
 | 429 | 密码输错太多次，10 分钟后再试 | |
 | 503 | 服务器正忙，请稍后重试 | `retry` |
 

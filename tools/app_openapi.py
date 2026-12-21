@@ -95,18 +95,24 @@ NAMES = {
     "GET /api/vendor/companies/{ref}": "厂商后台：一家企业的情况",
     "PUT /api/vendor/companies/{ref}": "厂商后台：续期、改账号数、暂停",
     "POST /api/vendor/password": "厂商后台：替客户重设密码",
+    "GET /api/vendor/bundles": "厂商后台：页面版本、在用人数和失败次数",
+    "POST /api/vendor/bundles": "厂商后台：上传页面包，存成草稿",
+    "PUT /api/vendor/bundles/{version}": "厂商后台：试点、全部发布、撤回页面版本",
+    "GET /api/app/check": "App 启动时问正在用的页面版本有没有被撤回",
+    "POST /api/app/report": "App 换上新页面没能打开、退回原来的页面时报一声",
 }
 GROUPS = [  # 按路径开头分组，先写的先匹配
     ("/api/vendor", "厂商后台"), ("/api/export", "Excel"), ("/api/products/import", "Excel"), ("/api/parties/import", "Excel"),
     ("/api/products/template", "Excel"), ("/api/parties/template", "Excel"), ("/api/products", "商品"), ("/api/categories", "商品"),
     ("/api/files", "商品"), ("/api/parties", "客户和供应商"), ("/api/warehouses", "仓库"), ("/api/docs", "货单"),
     ("/api/cash", "收付款和收支"), ("/api/funds", "收付款和收支"), ("/api/stock", "库存和报表"), ("/api/reports", "库存和报表"),
-    ("/api/home", "库存和报表"), ("/api/settings", "设置和日志"), ("/api/logs", "设置和日志"), ("/api/health", "运行状态"), ("/api", "登录和员工"),
+    ("/api/home", "库存和报表"), ("/api/settings", "设置和日志"), ("/api/logs", "设置和日志"), ("/api/health", "运行状态"), ("/api/app", "页面更新"), ("/api", "登录和员工"),
 ]
 
 spec = app.openapi()
 spec["info"] |= {"version": "0.1.0", "description": "进销存程序的全部接口，由 tools/app_openapi.py 从程序里导出。路径都以 /api 开头。"
-                 "网页靠登录后的 Cookie；手机 App 登录时带请求头 x-erp-app: 1，拿到凭证后放进 Authorization: Bearer。"}
+                 "网页靠登录后的 Cookie；手机 App 登录时带请求头 x-erp-app（ios、android 或 desktop），拿到凭证后放进 Authorization: Bearer。"
+                 "页面都带 x-erp-version 说明自己是哪一版，答复里的 x-erp-bundle 是该换成的版本。"}
 missing = []
 for path, ops in spec["paths"].items():
     for method, op in ops.items():

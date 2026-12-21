@@ -16,11 +16,12 @@ import { Products } from './pages/products'
 import { Flow, Profit, Trade } from './pages/reports'
 import { Moves, Stock } from './pages/stock'
 import { Vendor } from './pages/vendor'
-import { changeServer, restoreSession, noBars, serverEditable, useUpgrade } from './native'
+import { changeServer, inApp, restoreSession, noBars, serverEditable, useUpgrade } from './native'
 import { Session } from './session'
 import { More, Shell } from './shell'
 import './style.css'
 import { Empty, Overlays } from './ui'
+import { boot, Updates } from './update'
 
 function App() {
   const need = useUpgrade()
@@ -67,9 +68,10 @@ function App() {
   )
 }
 
-/** App 版本太旧，服务器不让用了 */
+/** App 版本太旧，服务器不让用了。网页没有商店可去，重新打开就是服务器上最新的页面 */
 function Upgrade({ need }: { need: string }) {
   useEffect(noBars, [])
+  if (!inApp) return <div className="login"><div className="box"><h1>页面已更新</h1><p>请刷新后再用。</p><button className="btn main" onClick={() => location.reload()}>刷新</button></div></div>
   return (
     <div className="login"><div className="box">
       <h1>请升级 App</h1>
@@ -80,12 +82,14 @@ function Upgrade({ need }: { need: string }) {
 }
 
 const root = createRoot(document.getElementById('root')!)
-restoreSession().then(() => root.render(
+// 下载好了新页面的 App 先换过去再画
+restoreSession().then(boot).then((go) => go && root.render(
   <StrictMode>
     <QueryClientProvider client={client}>
       <BrowserRouter>
         <App />
         <Overlays />
+        <Updates />
       </BrowserRouter>
     </QueryClientProvider>
   </StrictMode>,

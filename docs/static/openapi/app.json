@@ -66,6 +66,40 @@
     "title": "AllocPart",
     "type": "object"
    },
+   "BundleEdit": {
+    "properties": {
+     "companies": {
+      "default": [],
+      "items": {
+       "type": "integer"
+      },
+      "maxItems": 1000,
+      "title": "Companies",
+      "type": "array"
+     },
+     "note": {
+      "default": "",
+      "maxLength": 500,
+      "title": "Note",
+      "type": "string"
+     },
+     "state": {
+      "enum": [
+       "draft",
+       "pilot",
+       "live",
+       "withdrawn"
+      ],
+      "title": "State",
+      "type": "string"
+     }
+    },
+    "required": [
+     "state"
+    ],
+    "title": "BundleEdit",
+    "type": "object"
+   },
    "CashIn": {
     "properties": {
      "allocs": {
@@ -1257,6 +1291,26 @@
     "title": "ProductIn",
     "type": "object"
    },
+   "ReportIn": {
+    "properties": {
+     "reason": {
+      "default": "",
+      "maxLength": 2000,
+      "title": "Reason",
+      "type": "string"
+     },
+     "version": {
+      "maxLength": 40,
+      "title": "Version",
+      "type": "string"
+     }
+    },
+    "required": [
+     "version"
+    ],
+    "title": "ReportIn",
+    "type": "object"
+   },
    "SettingsIn": {
     "properties": {
      "allow_negative": {
@@ -1618,12 +1672,94 @@
   }
  },
  "info": {
-  "description": "进销存程序的全部接口，由 tools/app_openapi.py 从程序里导出。路径都以 /api 开头。网页靠登录后的 Cookie；手机 App 登录时带请求头 x-erp-app: 1，拿到凭证后放进 Authorization: Bearer。",
+  "description": "进销存程序的全部接口，由 tools/app_openapi.py 从程序里导出。路径都以 /api 开头。网页靠登录后的 Cookie；手机 App 登录时带请求头 x-erp-app（ios、android 或 desktop），拿到凭证后放进 Authorization: Bearer。页面都带 x-erp-version 说明自己是哪一版，答复里的 x-erp-bundle 是该换成的版本。",
   "title": "ERP 2",
   "version": "0.1.0"
  },
  "openapi": "3.1.0",
  "paths": {
+  "/api/app/check": {
+   "get": {
+    "description": "App 启动时问一下自己正在用的这一版有没有被撤回。只看本机缓存",
+    "operationId": "check_version_api_app_check_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "version",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Version",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "App 启动时问正在用的页面版本有没有被撤回",
+    "tags": [
+     "页面更新"
+    ]
+   }
+  },
+  "/api/app/report": {
+   "post": {
+    "description": "App 换上新页面后没能打开，自己退回去了。登录着的才记一次失败，免得被人刷数；没登录也不报错",
+    "operationId": "report_api_app_report_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReportIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "App 换上新页面没能打开、退回原来的页面时报一声",
+    "tags": [
+     "页面更新"
+    ]
+   }
+  },
   "/api/cash": {
    "get": {
     "operationId": "listing_api_cash_get",
@@ -5797,6 +5933,129 @@
     ]
    }
   },
+  "/api/vendor/bundles": {
+   "get": {
+    "description": "各版本的状态和失败次数，各平台各版本有多少个登录在用",
+    "operationId": "bundle_list_api_vendor_bundles_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "厂商后台：页面版本、在用人数和失败次数",
+    "tags": [
+     "厂商后台"
+    ]
+   },
+   "post": {
+    "description": "上传 make bundle 打的页面包，正文就是 zip。先存成草稿，谁也收不到",
+    "operationId": "upload_bundle_api_vendor_bundles_post",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "maxLength": 500,
+       "title": "Note",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/zip": {
+       "schema": {
+        "format": "binary",
+        "type": "string"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "厂商后台：上传页面包，存成草稿",
+    "tags": [
+     "厂商后台"
+    ]
+   }
+  },
+  "/api/vendor/bundles/{version}": {
+   "put": {
+    "description": "试点、全部发布、撤回、退回草稿，哪个状态都能改成别的。每台主机 10 秒内照着改",
+    "operationId": "edit_bundle_api_vendor_bundles__version__put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "version",
+      "required": true,
+      "schema": {
+       "title": "Version",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/BundleEdit"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "厂商后台：试点、全部发布、撤回页面版本",
+    "tags": [
+     "厂商后台"
+    ]
+   }
+  },
   "/api/vendor/companies": {
    "get": {
     "operationId": "companies_api_vendor_companies_get",
@@ -6188,6 +6447,9 @@
   },
   {
    "name": "运行状态"
+  },
+  {
+   "name": "页面更新"
   },
   {
    "name": "登录和员工"

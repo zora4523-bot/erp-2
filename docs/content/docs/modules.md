@@ -22,9 +22,10 @@ type: docs
 | `erp/reports.py` | 库存查询、收发存、销售和进货统计、经营利润、首页 |
 | `erp/sheets.py` | Excel 模板、导入和导出 |
 | `erp/auth.py` | 登录、注册、切换企业、加入码、员工管理、开通企业 |
-| `erp/vendor.py` | 厂商后台：开通企业、续期、改账号数、暂停、替客户重设密码 |
+| `erp/vendor.py` | 厂商后台：开通企业、续期、改账号数、暂停、替客户重设密码，上传和发布页面版本 |
 | `erp/move.py` | 把一家企业整个拷到另一个业务库，或从备份库拷回来 |
 | `erp/storage.py` | 图片存取：对象存储，或本机文件夹 |
+| `erp/bundles.py` | [远程下发](/docs/remote/)的页面版本：校验上传的包，解包到本机，按企业挑版本，发 `/b/` 下的文件 |
 | `erp/demo.py` | 示例企业和示例单据 |
 | `erp/migrations/` | 平台库和业务库的建表脚本，按编号执行 |
 
@@ -36,11 +37,13 @@ Capacitor 9 的工程，只是个壳：把 `apps/web` 打包好的页面装进�
 |---|---|
 | `ios/App/App/NativeBars.swift` | iOS 半原生外壳：原生导航栏、标签栏和 `Bars` 插件 |
 | `ios/App/App/FaceLogin.swift` | 面容 ID 登录和记住密码 |
+| `ios/App/App/Updater.swift` | 远程下发：下载、验签、退回自带页面、清理旧版本 |
 | `ios/App/App/Info.plist`、`Assets.xcassets` | 权限说明、网络设置，图标和启动图 |
 | `android/.../MainActivity.java`、`BarsPlugin.java` | 安卓：注册插件、原生导航栏和标签栏、系统返回、键盘与系统栏留白 |
 | `android/.../DevicePlugin.java`、`ScanActivity.java` | 扫码、系统文件选择与分块写入、提醒开关 |
 | `android/.../PrinterPlugin.java`、`Receipt.java` | 系统打印、已配对的经典蓝牙小票机、中文小票编码 |
 | `android/.../SessionStore.java`、`ReminderJob.java` | 加密存取登录凭证、后台检查待办 |
+| `android/.../UpdaterPlugin.java` | 远程下发：下载、验签、退回自带页面、清理旧版本 |
 | `android/app/src/test`、`android/app/src/androidTest` | JVM 单元测试、模拟器或专用测试机的设备测试 |
 
 安卓的 Java 代码都在 `android/app/src/main/java/com/erp2/app/`，上表用 `android/...` 代替这段路径。`make ios` 打测试包、同步进 iOS 工程、打开 Xcode；`make android` 打安卓调试包。开发时在登录页的“服务器地址”填 `http://127.0.0.1:8000`；正式服务器必须是 https。
@@ -56,6 +59,7 @@ Capacitor 9 的工程，只是个壳：把 `apps/web` 打包好的页面装进�
 | `android.ts` | 安卓设备接口：凭证、文件、打印、扫码、提醒 |
 | `mobile.tsx` | 页面中的扫码按钮和待办提醒开关 |
 | `face.ts` | 面容 ID 登录的开启、关闭，改密码后换新钥匙，密码登录后问要不要开 |
+| `update.ts` | [远程下发](/docs/remote/)：看服务器说该用哪一版，网页找时机刷新，App 下载、试用、跑通才固定，失败退回 |
 | `session.tsx` | 当前账号、企业、权限，以及零点刷新“今天” |
 | `ui.tsx` | 通用部件：选择框（手机上是从底部弹出的列表）、对话框、提示 |
 | `format.ts` | 金额、数量、日期的显示 |
@@ -82,6 +86,7 @@ Capacitor 9 的工程，只是个壳：把 `apps/web` 打包好的页面装进�
 | `ops/pigsty/` | 集群与告警模板、操作步骤。见 [Pigsty 部署](/docs/pigsty/) |
 | `tools/app_openapi.py` | 从程序导出接口说明到 `docs/static/openapi/app.json`，每个接口一句中文说明 |
 | `tools/docs.sh`、`tools/check_site.py` | 生成文档站、检查站内链接 |
+| `tools/bundle.py` | 把打包好的页面做成远程下发的压缩包，离线签名 |
 | `docs/` | 本站源文件。生成的 `docs/public/` 不入库 |
 | `Makefile` | 常用命令，`make help` 可以列出来 |
 

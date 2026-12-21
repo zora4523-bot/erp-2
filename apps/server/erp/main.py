@@ -1,4 +1,5 @@
 """程序入口：接口、网页文件和统一的错误提示。"""
+import hashlib
 import logging
 from contextlib import asynccontextmanager
 
@@ -9,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.exceptions import HTTPException
 
-from . import auth, catalog, config, db, docs, money, reports, sheets, vendor
+from . import auth, bundles, catalog, config, db, docs, money, reports, sheets, vendor
 from .rules import Stop
 
 log = logging.getLogger("erp")
@@ -26,7 +27,7 @@ async def life(app):
 
 app = FastAPI(title="ERP 2", lifespan=life, docs_url="/api/docs-ui" if config.API_DOCS else None, openapi_url="/api/openapi.json" if config.API_DOCS else None, redoc_url=None)
 # sheets 里有 /products/import 这样的固定路径，要排在 /products/{编号} 前面
-for part in (auth, sheets, docs, catalog, money, reports, vendor):
+for part in (auth, sheets, docs, catalog, money, reports, vendor, bundles):
     app.include_router(part.router)
 
 HEADERS = {
@@ -60,16 +61,33 @@ def older(have: str, need: str) -> bool:
 
 @app.middleware("http")
 async def versions(request: Request, call_next):
-    """App 带着自己的版本号来。太旧的先请用户升级，免得用旧页面提交新接口不认识的内容。网页总是最新的，不带版本号。"""
-    have = request.headers.get("x-erp-version")
-    if have is not None and config.MIN_APP_VERSION and request.url.path.startswith("/api/") and older(have, config.MIN_APP_VERSION):
-        return JSONResponse({"error": "这个 App 版本太旧了，请升级到最新版再用", "code": "upgrade", "need": config.MIN_APP_VERSION}, 426)
-    return await call_next(request)
+    """页面都带着自己的版本号来。被撤回的请它重新加载，太旧的请用户升级，免得用旧页面提交新接口不认识的内容。
+    答复里带上 X-ERP-Bundle：这个人现在该用哪一版页面，页面自己在后台换。/api/app/ 下是换版本用的，不拦。"""
+    have, path = request.headers.get("x-erp-version"), request.url.path
+    if have is None or not path.startswith("/api/") or path.startswith("/api/app/"):
+        return await call_next(request)
+    await bundles.refresh()
+    native = bundles.level(request.headers.get("x-erp-native")) if request.headers.get("x-erp-app") else None
+
+    def target(company):
+        return (bundles.pick(company, native) if native is not None else bundles.web_target(company)[0]) or ""
+
+    if bundles.withdrawn(have):
+        r = JSONResponse({"error": "页面已更新，正在重新加载", "code": "reload"}, 426)
+    elif config.MIN_APP_VERSION and older(have, config.MIN_APP_VERSION):
+        r = JSONResponse({"error": "这个 App 版本太旧了，请升级到最新版再用", "code": "upgrade", "need": config.MIN_APP_VERSION}, 426)
+    else:
+        r = await call_next(request)
+        r.headers["X-ERP-Bundle"] = target(getattr(request.state, "company", None))      # 登录核对时记下了企业，试点企业才拿得到试点版
+        return r
+    r.headers["X-ERP-Bundle"] = target(None)
+    return r
 
 
 # 最后加的最先执行：App 的预检请求在这里就答复，答复里带着跨域许可，App 才读得到错误提示。不许带 Cookie，App 只用凭证
 app.add_middleware(CORSMiddleware, allow_origins=config.APP_ORIGINS, allow_credentials=False, allow_methods=["GET", "POST", "PUT", "DELETE"],
-                   allow_headers=["Authorization", "Content-Type", "X-ERP", "X-ERP-App", "X-ERP-Version"], expose_headers=["Content-Disposition", "Retry-After"], max_age=600)
+                   allow_headers=["Authorization", "Content-Type", "X-ERP", "X-ERP-App", "X-ERP-Version", "X-ERP-Native"],
+                   expose_headers=["Content-Disposition", "Retry-After", "X-ERP-Bundle"], max_age=600)
 
 
 @app.exception_handler(Stop)
@@ -83,7 +101,8 @@ async def missing(_, e: HTTPException):
 
 
 FIELDS = {"phone": "手机号", "password": "密码", "new": "新密码", "name": "名称", "company": "企业名称", "qty": "数量", "price": "单价", "lines": "商品", "amount": "金额", "discount": "优惠", "fee": "其他费用", "paid": "本次收付",
-          "barcode": "条码", "code": "编号", "unit": "单位", "factor": "换算倍数", "date": "日期", "rate": "折扣", "opening": "期初", "credit_limit": "欠款额度", "low_stock": "库存下限", "key": "单据编号", "note": "备注"}
+          "barcode": "条码", "code": "编号", "unit": "单位", "factor": "换算倍数", "date": "日期", "rate": "折扣", "opening": "期初", "credit_limit": "欠款额度", "low_stock": "库存下限", "key": "单据编号", "note": "备注",
+          "state": "状态", "companies": "企业", "version": "版本号", "reason": "原因"}
 
 
 @app.exception_handler(RequestValidationError)
@@ -144,15 +163,38 @@ async def apple_links():
     return JSONResponse({"webcredentials": {"apps": config.APPLE_APP_IDS}})
 
 
+FOREVER = "public, max-age=31536000, immutable"
+
+
 @app.get("/{path:path}", include_in_schema=False)
-async def page(path: str):
-    """网页。带指纹的文件可以一直缓存，首页每次都问一下有没有新版。"""
+async def page(path: str, request: Request):
+    """网页。带指纹的文件可以一直缓存，首页每次都问一下有没有新版。/b/版本/ 下是远程下发的页面，App 从这里下载。"""
     if path.startswith("api/"):
         raise HTTPException(404)
-    root = config.WEB_DIR.resolve()
-    file = (root / path).resolve()
-    if path and file.is_file() and file.is_relative_to(root):
-        return FileResponse(file, headers={"Cache-Control": "public, max-age=31536000, immutable" if path.startswith("assets/") else "no-cache"})
-    if not (root / "index.html").is_file():
-        return JSONResponse({"error": "网页还没构建，请在 apps/web 里执行 npm run build"}, 503)
-    return FileResponse(root / "index.html", headers={"Cache-Control": "no-cache"})
+    await bundles.refresh()
+    if path.startswith("b/"):
+        version, _, rest = path[2:].partition("/")
+        if file := await bundles.file(version, rest):
+            return FileResponse(file, headers={"Cache-Control": FOREVER})
+        raise HTTPException(404)
+    if path and (file := await bundles.asset(path)):
+        return FileResponse(file, headers={"Cache-Control": FOREVER if path.startswith("assets/") else "no-cache"})
+    if path.startswith("assets/"):          # 页面要的文件没有，给首页只会让浏览器报看不懂的错
+        raise HTTPException(404)
+    # 首页按登录的企业给：试点企业拿到试点版。所以不能共用缓存
+    target, built = bundles.web_target(await company_of(request.cookies.get(auth.COOKIE, "")))
+    index = config.WEB_DIR / "index.html" if built else config.BUNDLE_DIR / target / "index.html"
+    if not index.is_file():
+        index = config.WEB_DIR / "index.html"
+        if not index.is_file():
+            return JSONResponse({"error": "网页还没构建，请在 apps/web 里执行 npm run build"}, 503)
+    return FileResponse(index, headers={"Cache-Control": "private, no-cache", "Vary": "Cookie", "ETag": f'"{target}"'})
+
+
+async def company_of(token: str) -> int | None:
+    if not token or "platform" not in db.pools:
+        return None
+    try:
+        return await db.platform().fetchval("SELECT company FROM session WHERE token = $1 AND expires_at > now()", hashlib.sha256(token.encode()).digest())
+    except Exception:           # 数据库不通也照样给首页，页面自己会提示
+        return None

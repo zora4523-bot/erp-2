@@ -1,6 +1,7 @@
 {
   "name": "erp-web",
   "version": "0.1.0",
+  "minNative": 1,
   "private": true,
   "type": "module",
   "license": "Apache-2.0",

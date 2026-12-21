@@ -7,6 +7,10 @@ import type { Me } from '../session'
 import { changeCompany, leave } from '../shell'
 import { Field, Text, useSubmit } from '../ui'
 
+/**
+ * 登录后整页重新打开，不在登录页里跳：服务器上有新页面时，网页直接拿到新的（服务器按这家企业给），
+ * App 打开时也会换上已下载好的新页面。登录前只知道全部发布的版本，登录后才知道这家企业在不在试点里
+ */
 const enter = async () => {
   left.clear()
   client.clear()
