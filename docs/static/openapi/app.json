@@ -1014,6 +1014,17 @@
       "title": "Code",
       "type": "string"
      },
+     "image": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Image"
+     },
      "items": {
       "items": {
        "$ref": "#/components/schemas/KitItemIn"
@@ -1119,11 +1130,59 @@
     "title": "KitItemIn",
     "type": "object"
    },
+   "KitRemoveIn": {
+    "properties": {
+     "confirm": {
+      "default": false,
+      "title": "Confirm",
+      "type": "boolean"
+     },
+     "key": {
+      "anyOf": [
+       {
+        "maxLength": 64,
+        "minLength": 8,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Key"
+     },
+     "version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Version"
+     }
+    },
+    "title": "KitRemoveIn",
+    "type": "object"
+   },
    "KitStatusIn": {
     "properties": {
      "active": {
       "title": "Active",
       "type": "boolean"
+     },
+     "key": {
+      "anyOf": [
+       {
+        "maxLength": 64,
+        "minLength": 8,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Key"
      },
      "version": {
       "anyOf": [
@@ -7381,7 +7440,7 @@
     ]
    },
    "put": {
-    "description": "修改商品套餐资料、价格、状态及组成明细。",
+    "description": "修改商品套餐资料、图像、价格、状态及组成明细。旧客户端未传 image 时保留原图。",
     "operationId": "edit_kit_api_product_kits__ref__put",
     "parameters": [
      {
@@ -7481,9 +7540,60 @@
     ]
    }
   },
+  "/api/product-kits/{ref}/remove": {
+   "post": {
+    "description": "店主明确确认后软移除未使用的已停用商品套餐，保留 key 防御重试并保护历史引用。",
+    "operationId": "remove_kit_api_product_kits__ref__remove_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ref",
+      "required": true,
+      "schema": {
+       "title": "Ref",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/KitRemoveIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "移除从未使用过的商品套餐并保留历史重试记录",
+    "tags": [
+     "商品"
+    ]
+   }
+  },
   "/api/product-kits/{ref}/status": {
    "post": {
-    "description": "启用或停用商品套餐（重复同状态幂等）。",
+    "description": "启用或停用商品套餐（重复同状态与重试幂等）。",
     "operationId": "set_kit_status_api_product_kits__ref__status_post",
     "parameters": [
      {

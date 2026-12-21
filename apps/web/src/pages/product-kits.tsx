@@ -1,5 +1,5 @@
-import { Layers, Plus, ScanBarcode, Trash2 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { Eye, ImagePlus, Layers, Plus, ScanBarcode, Trash2 } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { api, ApiError, newKey, post, put, query, refresh, useGet, type Row } from '../api'
 import { big, money, plain, price, qty } from '../format'
@@ -22,6 +22,187 @@ type KitItem = {
 const statusBadge = (r: Row) =>
   !r.active ? <Badge>已停用</Badge> : !r.usable ? <Badge tone="warn">含停用商品</Badge> : <Badge tone="ok">在用</Badge>
 
+const useKitImageUrl = (id: number | null | undefined) => (id ? `/api/files/${id}` : null)
+
+function KitThumb({ id, alt = '' }: { id: number | null | undefined; alt?: string }) {
+  const src = useKitImageUrl(id)
+  const [broken, setBroken] = useState(false)
+  useEffect(() => setBroken(false), [src])
+  if (src && !broken) {
+    return <img className="thumb" src={src} alt={alt} loading="lazy" onError={() => setBroken(true)} />
+  }
+  return (
+    <span className="thumb">
+      <Layers size={18} />
+    </span>
+  )
+}
+
+function ImagePreview({ id, title, onClose }: { id: number; title: string; onClose: () => void }) {
+  const src = useKitImageUrl(id)
+  return (
+    <Sheet
+      title={title ? `${title} · 套餐图片` : '套餐图片预览'}
+      onClose={onClose}
+      foot={
+        <button type="button" className="btn main" onClick={onClose}>
+          关闭
+        </button>
+      }
+    >
+      {src ? (
+        <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
+          <img src={src} alt={title ? `${title}图片` : '套餐图片'} style={{ maxWidth: '100%', maxHeight: '68dvh', objectFit: 'contain', borderRadius: 8 }} />
+        </div>
+      ) : (
+        <Empty text="图片暂时无法预览" />
+      )}
+    </Sheet>
+  )
+}
+
+/** 手机拍的照片先缩到 900 像素再传，沿用商品图片压缩口径。 */
+async function shrink(file: File): Promise<Blob> {
+  const img = await createImageBitmap(file).catch(() => null)
+  if (!img) throw new Error('打不开这张图片，请换 JPG、PNG 或 WebP')
+  try {
+    const k = Math.min(1, 900 / Math.max(img.width, img.height))
+    const c = document.createElement('canvas')
+    c.width = Math.round(img.width * k)
+    c.height = Math.round(img.height * k)
+    const g = c.getContext('2d')!
+    g.fillStyle = '#fff'
+    g.fillRect(0, 0, c.width, c.height)
+    g.drawImage(img, 0, 0, c.width, c.height)
+    return await new Promise((ok, bad) => c.toBlob((b) => (b ? ok(b) : bad(new Error('图片处理失败'))), 'image/jpeg', 0.82))
+  } finally {
+    img.close()
+  }
+}
+
+function KitPhotoView({ id, title }: { id: number | null | undefined; title: string }) {
+  const src = useKitImageUrl(id)
+  const [broken, setBroken] = useState(false)
+  const [preview, setPreview] = useState(false)
+  useEffect(() => setBroken(false), [src])
+
+  return (
+    <>
+      <div className="photo">
+        {id && src && !broken ? (
+          <button type="button" aria-label="预览套餐图片" onClick={() => setPreview(true)}>
+            <img src={src} alt={`${title}图片`} onError={() => setBroken(true)} />
+          </button>
+        ) : (
+          <span className="blank">
+            <Layers size={22} />
+          </span>
+        )}
+        <span className="stack" style={{ gap: 4 }}>
+          <span className="soft">{id && src && !broken ? '套餐图片' : '未上传套餐图片'}</span>
+          {id && src && !broken && (
+            <span>
+              <button type="button" className="btn tiny" onClick={() => setPreview(true)}>
+                <Eye size={14} />
+                查看大图
+              </button>
+            </span>
+          )}
+        </span>
+      </div>
+      {preview && id && <ImagePreview id={id} title={title} onClose={() => setPreview(false)} />}
+    </>
+  )
+}
+
+function KitPhotoField({
+  image,
+  title,
+  onChange,
+  onUploading,
+}: {
+  image: number | null
+  title: string
+  onChange: (next: number | null) => void
+  onUploading: (busy: boolean) => void
+}) {
+  const src = useKitImageUrl(image)
+  const picker = useRef<HTMLInputElement>(null)
+  const [broken, setBroken] = useState(false)
+  const [preview, setPreview] = useState(false)
+  useEffect(() => setBroken(false), [src])
+
+  const [upload, loading] = useSubmit(async (file: File) => {
+    const res = await api<{ id: number }>('POST', '/files', await shrink(file))
+    onChange(res.id)
+    toast('图片已上传')
+  })
+
+  useEffect(() => {
+    onUploading(loading)
+    return () => onUploading(false)
+  }, [loading, onUploading])
+
+  return (
+    <>
+      <div className="photo">
+        <button
+          type="button"
+          aria-label={image ? '预览套餐图片' : '选择套餐图片'}
+          disabled={loading}
+          onClick={() => (image && src && !broken ? setPreview(true) : picker.current?.click())}
+        >
+          {image && src && !broken ? (
+            <img src={src} alt={title ? `${title}图片` : '套餐图片'} onError={() => setBroken(true)} />
+          ) : (
+            <span className="blank">
+              <ImagePlus size={22} />
+            </span>
+          )}
+        </button>
+        <span className="row" style={{ gap: 6 }}>
+          <button type="button" className="btn tiny" disabled={loading} onClick={() => picker.current?.click()}>
+            {loading ? '上传中…' : image ? '换一张' : '上传图片'}
+          </button>
+          {image && src && !broken && (
+            <button type="button" className="btn tiny" disabled={loading} onClick={() => setPreview(true)}>
+              <Eye size={14} />
+              预览
+            </button>
+          )}
+          {image && (
+            <button type="button" className="btn tiny warn-line" disabled={loading} onClick={() => onChange(null)}>
+              移除图片
+            </button>
+          )}
+        </span>
+        <input
+          ref={picker}
+          hidden
+          type="file"
+          accept="image/*"
+          onChange={(e) => e.target.files?.[0] && (upload(e.target.files[0]), (e.target.value = ''))}
+        />
+      </div>
+      {preview && image && <ImagePreview id={image} title={title} onClose={() => setPreview(false)} />}
+    </>
+  )
+}
+
+async function confirmRemoveKit(r: Row) {
+  const ok = await ask({
+    title: `移除套餐“${r.name}”吗？`,
+    body: `将移除未使用的已停用套餐 ${r.code}（${r.name}）。\n移除后列表将不再显示，编号与条码将被释放，且无法在页面恢复。`,
+    ok: '确认移除',
+    danger: true,
+  })
+  if (!ok) return false
+  await post(`/product-kits/${r.id}/remove`, { version: r.version, confirm: true, key: newKey() })
+  await refresh()
+  toast('已移除')
+  return true
+}
+
 export function ProductKits() {
   const { can, own, company } = useMe()
   const small = useNarrow()
@@ -35,6 +216,7 @@ export function ProductKits() {
   const activeParam = manage ? (f.active === '1' ? 'true' : 'false') : 'true'
   const data = useGet(allowed ? '/product-kits' : null, { q: f.q, category: f.category, active: activeParam, page, size: 30 }, { keep: false })
   const groups = useGet(allowed ? '/categories' : null)
+  const canRemove = manage && company.member.role === 'owner' && (data.data?.can_remove ?? true)
 
   const open = params.get('open')
   const mode = params.get('mode')
@@ -59,9 +241,13 @@ export function ProductKits() {
       danger: !next,
     })
     if (!ok) return
-    await post(`/product-kits/${r.id}/status`, { active: next, version: r.version })
+    await post(`/product-kits/${r.id}/status`, { active: next, version: r.version, key: newKey() })
     await refresh()
     toast(next ? '已启用' : '已停用')
+  })
+
+  const [removeRow, removing] = useSubmit(async (r: Row) => {
+    await confirmRemoveKit(r)
   })
 
   const [scanOpen, setScanOpen] = useState(false)
@@ -150,9 +336,7 @@ export function ProductKits() {
                 title: '套餐',
                 show: (r) => (
                   <div className="with-thumb">
-                    <span className="thumb">
-                      <Layers size={18} />
-                    </span>
+                    <KitThumb id={r.image} alt={r.name} />
                     <div>
                       <span className="strong">{r.name}</span>
                       <span className="sub">{[r.code, r.barcode].filter(Boolean).join(' · ')}</span>
@@ -202,8 +386,13 @@ export function ProductKits() {
                       </button>
                     )}
                     {manage && (
-                      <button type="button" className={`btn tiny ${r.active ? 'warn-line' : ''}`} disabled={toggling} onClick={() => toggleStatus(r)}>
+                      <button type="button" className={`btn tiny ${r.active ? 'warn-line' : ''}`} disabled={toggling || removing} onClick={() => toggleStatus(r)}>
                         {r.active ? '停用' : '启用'}
+                      </button>
+                    )}
+                    {canRemove && !r.active && !r.used && (
+                      <button type="button" className="btn tiny warn-line" disabled={toggling || removing} onClick={() => removeRow(r)}>
+                        移除
                       </button>
                     )}
                   </span>
@@ -212,9 +401,7 @@ export function ProductKits() {
             ]}
             card={(r) => (
               <div className="with-thumb">
-                <span className="thumb">
-                  <Layers size={18} />
-                </span>
+                <KitThumb id={r.image} alt={r.name} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div className="line">
                     <b className="ell">{r.name}</b>
@@ -239,9 +426,9 @@ export function ProductKits() {
 
       {open &&
         (manage && mode !== 'view' ? (
-          <KitForm key={open} id={open === 'new' ? undefined : Number(open)} category={f.category ? Number(f.category) : undefined} onClose={() => show(null)} />
+          <KitForm key={open} id={open === 'new' ? undefined : Number(open)} category={f.category ? Number(f.category) : undefined} canRemove={canRemove} onClose={() => show(null)} />
         ) : (
-          open !== 'new' && <KitCard id={Number(open)} canExpand={saleRead} canManage={manage} onEdit={() => show(open)} onClose={() => show(null)} />
+          open !== 'new' && <KitCard id={Number(open)} canExpand={saleRead} canManage={manage} canRemove={canRemove} onEdit={() => show(open)} onClose={() => show(null)} />
         ))}
 
       {scanOpen && (
@@ -308,7 +495,21 @@ function BarcodeLookup({ onFound, onClose }: { onFound: (id: number) => void; on
   )
 }
 
-function KitCard({ id, canExpand, canManage, onEdit, onClose }: { id: number; canExpand: boolean; canManage: boolean; onEdit: () => void; onClose: () => void }) {
+function KitCard({
+  id,
+  canExpand,
+  canManage,
+  canRemove,
+  onEdit,
+  onClose,
+}: {
+  id: number
+  canExpand: boolean
+  canManage: boolean
+  canRemove: boolean
+  onEdit: () => void
+  onClose: () => void
+}) {
   const { data: kit, error } = useGet<Row>(`/product-kits/${id}`, undefined, { keep: false })
   const small = useNarrow()
   const [tier, setTier] = useState<'trade' | 'retail'>('trade')
@@ -327,6 +528,10 @@ function KitCard({ id, canExpand, canManage, onEdit, onClose }: { id: number; ca
     }
   })
 
+  const [doRemove, removing] = useSubmit(async (r: Row) => {
+    if (await confirmRemoveKit(r)) onClose()
+  })
+
   return (
     <Sheet
       title={kit ? kit.name : '商品套餐'}
@@ -335,12 +540,18 @@ function KitCard({ id, canExpand, canManage, onEdit, onClose }: { id: number; ca
       foot={
         <>
           {canManage && kit && (
-            <button className="btn" onClick={onEdit}>
+            <button type="button" className="btn" onClick={onEdit}>
               编辑套餐
             </button>
           )}
+          {canRemove && kit && !kit.active && !kit.used && (
+            <button type="button" className="btn warn-line" disabled={removing} onClick={() => doRemove(kit)}>
+              <Trash2 size={15} />
+              {removing ? '移除中…' : '移除套餐'}
+            </button>
+          )}
           <span className="push" />
-          <button className="btn main" onClick={onClose}>
+          <button type="button" className="btn main" onClick={onClose}>
             关闭
           </button>
         </>
@@ -352,6 +563,12 @@ function KitCard({ id, canExpand, canManage, onEdit, onClose }: { id: number; ca
         <Loading />
       ) : (
         <div className="stack">
+          <KitPhotoView id={kit.image} title={kit.name} />
+          {canRemove && !kit.active && kit.used && (
+            <div className="soft" style={{ fontSize: 13 }}>
+              该套餐已有历史单据引用，仅支持停用保留历史，不可移除。
+            </div>
+          )}
           <dl className="facts" style={{ padding: 0 }}>
             <div>
               <dt>套餐编号</dt>
@@ -558,7 +775,7 @@ function KitCard({ id, canExpand, canManage, onEdit, onClose }: { id: number; ca
   )
 }
 
-function KitForm({ id, category, onClose }: { id?: number; category?: number; onClose: () => void }) {
+function KitForm({ id, category, canRemove, onClose }: { id?: number; category?: number; canRemove: boolean; onClose: () => void }) {
   const { data, error, isFetchedAfterMount } = useGet<Row>(id ? `/product-kits/${id}` : null, undefined, { fresh: true })
   if (id && !(data && isFetchedAfterMount)) {
     return (
@@ -567,12 +784,12 @@ function KitForm({ id, category, onClose }: { id?: number; category?: number; on
       </Sheet>
     )
   }
-  return <KitEdit kit={data} category={category} onClose={onClose} />
+  return <KitEdit kit={data} category={category} canRemove={canRemove} onClose={onClose} />
 }
 
 const EMPTY_KIT = { code: '', name: '', barcode: '', category: '', trade_price: '', retail_price: '', note: '' }
 
-function KitEdit({ kit, category, onClose }: { kit?: Row; category?: number; onClose: () => void }) {
+function KitEdit({ kit, category, canRemove, onClose }: { kit?: Row; category?: number; canRemove: boolean; onClose: () => void }) {
   const small = useNarrow()
   const num = (x: unknown) => (big(x as string).gt(0) ? plain(x as string) : '')
   const [f, setF] = useState(
@@ -589,6 +806,8 @@ function KitEdit({ kit, category, onClose }: { kit?: Row; category?: number; onC
       : { ...EMPTY_KIT, category: category ? String(category) : '' },
   )
   const [active, setActive] = useState<boolean>(kit?.active ?? true)
+  const [image, setImage] = useState<number | null>(kit?.image ?? null)
+  const [uploading, setUploading] = useState(false)
   const [version] = useState<number | undefined>(kit?.version)
   const [items, setItems] = useState<KitItem[]>(
     (kit?.items ?? []).map((x: Row) => ({
@@ -660,7 +879,12 @@ function KitEdit({ kit, category, onClose }: { kit?: Row; category?: number; onC
   const catOptions = ((groups.data?.rows ?? []) as Row[]).map((c) => [c.id, c.name] as const)
   const pickerGroups = ((groups.data?.rows ?? []) as Row[]).filter((c) => c.products > 0).map((c) => [c.id, c.name] as const)
 
+  const [doRemove, removing] = useSubmit(async (r: Row) => {
+    if (await confirmRemoveKit(r)) onClose()
+  })
+
   const save = async () => {
+    if (uploading) throw new Error('图片正在上传，请稍候再保存')
     if (!f.name.trim()) throw new Error('请填写套餐名称')
     if (!items.length) throw new Error('请至少添加一个组成商品')
     if (items.some((x) => big(x.qty).lte(0))) throw new Error('每个组成商品的数量都要大于 0')
@@ -671,6 +895,7 @@ function KitEdit({ kit, category, onClose }: { kit?: Row; category?: number; onC
       name: f.name.trim(),
       barcode: f.barcode.trim(),
       category: f.category ? Number(f.category) : null,
+      image,
       trade_price: plain(f.trade_price),
       retail_price: plain(f.retail_price),
       note: f.note,
@@ -678,7 +903,8 @@ function KitEdit({ kit, category, onClose }: { kit?: Row; category?: number; onC
       items: items.map((x) => ({ product: x.product, qty: plain(x.qty) })),
     }
     if (kit) {
-      await put(`/product-kits/${kit.id}`, { ...payload, version })
+      const body = same([JSON.stringify(payload), version], () => ({ ...payload, version, key: newKey() }))
+      await put(`/product-kits/${kit.id}`, body)
     } else {
       const body = same([JSON.stringify(payload)], () => ({ ...payload, key: newKey() }))
       await post('/product-kits', body)
@@ -820,9 +1046,38 @@ function KitEdit({ kit, category, onClose }: { kit?: Row; category?: number; onC
           ))}
       </div>
 
+      <div className="wide stack" style={{ gap: 6 }}>
+        <span style={{ fontSize: 13, color: 'var(--ink-2)' }}>套餐图片</span>
+        <KitPhotoField image={image} title={f.name.trim() || kit?.name || '商品套餐'} onChange={setImage} onUploading={setUploading} />
+      </div>
+
       <Field label="备注" wide>
         <Text value={f.note} maxLength={500} onChange={set('note')} />
       </Field>
+
+      {kit && canRemove && (
+        <div className="wide card pad">
+          {!kit.active && !kit.used ? (
+            <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+              <span className="soft" style={{ fontSize: 13 }}>
+                该套餐已停用且未被单据引用，老板可安全移除并释放编号与条码。
+              </span>
+              <button type="button" className="btn warn-line" disabled={removing || uploading} onClick={() => doRemove(kit)}>
+                <Trash2 size={15} />
+                {removing ? '移除中…' : '移除套餐'}
+              </button>
+            </div>
+          ) : kit.active ? (
+            <span className="soft" style={{ fontSize: 13 }}>
+              在用套餐不能直接移除；如需移除，请先勾选下方“停用”并保存。
+            </span>
+          ) : (
+            <span className="soft" style={{ fontSize: 13 }}>
+              该套餐已有历史单据引用，仅支持停用保留历史，不可移除。
+            </span>
+          )}
+        </div>
+      )}
     </FormSheet>
   )
 }
