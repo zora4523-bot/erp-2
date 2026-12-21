@@ -1,17 +1,28 @@
 """库存查询、首页和报表。报表全部从已审核的单据和流水算出来，不另存一份。"""
 import datetime as dt
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 
 from .auth import route
 from .inventory_flow import FLOW_FROM, FLOW_SOURCE, KIND_LABELS
 from .catalog import Page, Size, words
-from .db import Args, Work
+from .db import ZONE, Args, Work
 from .docs import DOC_HANDLERS, mine
+from .report_scope import DOC_MAKER, SALES_STAFF
 from .rules import DOCS, ZERO, Stop
 
 router = APIRouter(prefix="/api")
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+UNIT_PRICE = Decimal("0.0001")
+MOVES_FROM = f"""{FLOW_FROM}
+    JOIN warehouse h ON h.id = m.warehouse
+    LEFT JOIN party t ON t.id = coalesce(d.party, rt.party)
+    LEFT JOIN {SALES_STAFF} mk ON mk.account = {DOC_MAKER}
+    LEFT JOIN category c ON c.id = p.category"""
+AFTER_COST_SCOPE_NOTE = "成本按全公司移动平均核算，当前仅授权部分仓库，无法精确重建单仓结存成本，已隐藏"
+AFTER_COST_MULTI_NOTE = "成本按全公司移动平均核算，涉及多仓流水的单仓结存成本无法精确重建，已隐藏"
 
 
 # ---------- 库存 ----------
@@ -45,15 +56,75 @@ async def stock(w: Work, q: str = "", warehouse: int | None = None, category: in
     return {"rows": out, "page": page, "size": size, **total}
 
 
+async def _moves_after_cost(w: Work, products: list[int], ids: list[int]) -> dict[int, Decimal | None]:
+    """按真实流水顺序重建单仓结存成本：仅当该商品截至本批次一直只在当前单一仓库流转时才可精确还原。"""
+    rows = await w.db.fetch(
+        """WITH base AS (
+            SELECT m.id, m.product, m.warehouse, m.at, m.cost, m.doc, m.undo,
+                   CASE WHEN lag(m.doc) OVER (PARTITION BY m.product ORDER BY m.at, m.id) IS DISTINCT FROM m.doc
+                          OR lag(m.undo) OVER (PARTITION BY m.product ORDER BY m.at, m.id) IS DISTINCT FROM m.undo
+                          OR m.doc IS NULL
+                        THEN 1 ELSE 0 END AS is_new
+            FROM stock_move m
+            WHERE m.product = ANY($1::bigint[])
+        ),
+        batched AS (
+            SELECT id, product, warehouse, at, cost,
+                   sum(is_new) OVER (PARTITION BY product ORDER BY at, id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS batch_no,
+                   sum(cost) OVER (PARTITION BY product ORDER BY at, id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS run_cost
+            FROM base
+        ),
+        calc AS (
+            SELECT id, warehouse, run_cost,
+                   min(warehouse) OVER (PARTITION BY product ORDER BY batch_no RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS min_wh,
+                   max(warehouse) OVER (PARTITION BY product ORDER BY batch_no RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS max_wh,
+                   sum(CASE WHEN warehouse IS NULL THEN cost ELSE 0 END) OVER (PARTITION BY product, batch_no) AS batch_fix,
+                   max(CASE WHEN warehouse IS NOT NULL THEN id END) OVER (PARTITION BY product, batch_no) AS last_wh_id
+            FROM batched
+        )
+        SELECT id,
+               CASE WHEN warehouse IS NOT NULL
+                     AND min_wh = max_wh
+                     AND min_wh = warehouse
+                     AND (id = last_wh_id OR batch_fix = 0)
+                    THEN run_cost + CASE WHEN id = last_wh_id THEN batch_fix ELSE 0 END
+               END AS after_cost
+        FROM calc
+        WHERE id = ANY($2::bigint[])""",
+        products,
+        ids,
+    )
+    return {r["id"]: r["after_cost"] for r in rows}
+
+
 @route(router, "GET", "/stock/moves", "stock.view")
-async def moves(w: Work, product: int | None = None, warehouse: int | None = None, kind: str = "", source: str = "", product_q: str = "", since: dt.date | None = None, until: dt.date | None = None, page: Page = 1, size: Size = 30):
-    a = Args(getattr(w, "stock_warehouses", w.warehouses))
+async def moves(
+    w: Work,
+    product: int | None = None,
+    warehouse: int | None = None,
+    kind: str = "",
+    source: str = "",
+    product_q: str = "",
+    category: int | None = None,
+    party: int | None = None,
+    account: int | None = None,
+    q: str = "",
+    since: dt.date | None = None,
+    until: dt.date | None = None,
+    page: Page = 1,
+    size: Size = 30,
+):
+    w.need("stock.view")
+    if since and until and since > until:
+        raise Stop(422, "开始日期不能晚于结束日期")
+    whs = getattr(w, "stock_warehouses", w.warehouses)
+    a = Args(whs)
     where = ["m.warehouse IS NOT NULL", "($1::bigint[] IS NULL OR m.warehouse = ANY($1))"]
-    for col, v in (("m.product", product), ("m.warehouse", warehouse)):
+    for col, v in (("m.product", product), ("m.warehouse", warehouse), ("p.category", category)):
         if v is not None:
             where.append(f"{col} = {a(v)}")
     if kind:
-        where.append(f"m.kind = ANY({a(kind.split(','))})")
+        where.append(f"m.kind = ANY({a(kind.split(','))}::text[])")
     if source:
         where.append(f"({FLOW_SOURCE}) = {a(source)}")
     where += words(a, product_q, "p.name", "p.code", "p.spec", "p.barcode", "p.pinyin", "p.brand")
@@ -61,28 +132,198 @@ async def moves(w: Work, product: int | None = None, warehouse: int | None = Non
         where.append(f"m.date >= {a(since)}")
     if until:
         where.append(f"m.date <= {a(until)}")
+    if party is not None or account is not None or q.strip():
+        # 单号、备注、制单人与往来单位的筛选严格受限于当前账号对原单的可见权限，防止借隐藏条件反推受限单据
+        doc_kinds = [k for k, v in DOCS.items() if w.can(v.module + ".view")]
+        vis_parts = ["d.no IS NOT NULL", f"m.kind = ANY({a(doc_kinds)}::text[])"]
+        if w.own:
+            vis_parts.append(f"coalesce({a(w.account)} IN ({DOC_HANDLERS}), false)")
+        doc_vis = "(" + " AND ".join(vis_parts) + ")"
+        party_vis = doc_vis if w.can("sale.view") else f"({doc_vis} AND coalesce(rt.kind, '') <> 'exchange')"
+        if party is not None:
+            where.append(f"({party_vis} AND coalesce(d.party, rt.party) = {a(party)})")
+        if account is not None:
+            where.append(f"({doc_vis} AND {DOC_MAKER} = {a(account)})")
+        for token in q.split()[:5]:
+            p = a(f"%{token}%")
+            where.append(
+                f"(p.brand ILIKE {p}"
+                f" OR ({doc_vis} AND (d.no ILIKE {p} OR d.note ILIKE {p} OR coalesce(mk.name, '') ILIKE {p}))"
+                f" OR ({party_vis} AND (coalesce(t.name, '') ILIKE {p} OR coalesce(t.pinyin, '') ILIKE {p})))"
+            )
     cond = " AND ".join(where)
     # 反审核的两头都不算进来，合计才是真正进出了多少
-    sums = await w.db.fetchrow(f"""SELECT count(*) AS count,
-        coalesce(sum(m.qty) FILTER (WHERE (m.qty > 0) <> m.undo), 0) AS came,
-        coalesce(-sum(m.qty) FILTER (WHERE (m.qty > 0) = m.undo), 0) AS went
-        {FLOW_FROM} WHERE {cond}""", *a.values)
-    rows = await w.db.fetch(f"""SELECT m.id, m.at, m.date, m.kind, {FLOW_SOURCE} AS source, m.undo, m.qty, m.cost, m.after, m.doc,
-        d.no, {DOC_HANDLERS}, p.name AS product_name, p.spec, p.unit, h.name AS warehouse_name, t.name AS party_name
-        {FLOW_FROM} JOIN warehouse h ON h.id = m.warehouse LEFT JOIN party t ON t.id = coalesce(d.party, rt.party)
-        WHERE {cond} ORDER BY {'' if product is None else 'm.at DESC, '}m.id DESC LIMIT {a(size)} OFFSET {a((page - 1) * size)}""", *a.values)
+    sums = await w.db.fetchrow(
+        f"""SELECT count(*) AS count,
+            coalesce(sum(m.qty) FILTER (WHERE (m.qty > 0) <> m.undo), 0) AS came,
+            coalesce(-sum(m.qty) FILTER (WHERE (m.qty > 0) = m.undo), 0) AS went,
+            coalesce(sum(m.cost) FILTER (WHERE (m.qty > 0) <> m.undo), 0) AS came_cost,
+            coalesce(-sum(m.cost) FILTER (WHERE (m.qty > 0) = m.undo), 0) AS went_cost
+            {MOVES_FROM} WHERE {cond}""",
+        *a.values,
+    )
+    rows = await w.db.fetch(
+        f"""SELECT m.id, m.at, m.date, m.kind, {FLOW_SOURCE} AS source, m.undo, m.product, m.warehouse,
+            m.qty, m.cost, m.after, m.doc,
+            d.no, d.note, {DOC_HANDLERS},
+            p.code, p.name AS product_name, p.spec, p.brand, p.barcode, p.unit,
+            c.name AS category_name,
+            h.name AS warehouse_name,
+            t.name AS party_name,
+            mk.name AS maker_name
+            {MOVES_FROM}
+            WHERE {cond} ORDER BY {'' if product is None else 'm.at DESC, '}m.id DESC LIMIT {a(size)} OFFSET {a((page - 1) * size)}""",
+        *a.values,
+    )
+    after_costs: dict[int, Decimal | None] = {}
+    if w.cost and whs is None and rows:
+        after_costs = await _moves_after_cost(w, sorted({r["product"] for r in rows}), [r["id"] for r in rows])
     out = []
     for r in rows:
         x = dict(r) | {"name": ("反审核" if r["undo"] else "") + KIND_LABELS.get(r["source"], r["source"])}
-        if not (r["no"] and w.can(DOCS[r["kind"]].module + ".view") and mine(w, r)):        # 数量能看，是哪张单、卖给谁就不给看
-            x |= {"doc": None, "no": None, "party_name": None}
-        if r["source"] == "exchange" and not w.can("sale.view"):
+        see_doc = bool(r["no"] and r["kind"] in DOCS and w.can(DOCS[r["kind"]].module + ".view") and mine(w, r))
+        if not see_doc:        # 数量能看，是哪张单、卖给谁、谁制单和备注就不给看
+            x |= {"doc": None, "no": None, "party_name": None, "maker_name": None, "note": None}
+        elif r["source"] == "exchange" and not w.can("sale.view"):
             x["party_name"] = None
-        x.pop("maker"), x.pop("prepared_by", None), x.pop("salesman")
-        if not w.cost:
-            x.pop("cost")
+        x.pop("maker", None)
+        x.pop("prepared_by", None)
+        x.pop("salesman", None)
+        if x["qty"] == 0:
+            x["qty"] = ZERO
+        if x["after"] == 0:
+            x["after"] = ZERO
+        if w.cost:
+            cost_val = ZERO if x["cost"] == 0 else x["cost"]
+            x["cost"] = cost_val
+            if x["qty"] != 0:
+                uc = (cost_val / x["qty"]).quantize(UNIT_PRICE, ROUND_HALF_UP)
+                x["unit_cost"] = ZERO if uc == 0 else uc
+            else:
+                x["unit_cost"] = None
+            ac = after_costs.get(r["id"]) if whs is None else None
+            x["after_cost"] = None if ac is None else (ZERO if ac == 0 else ac)
+        else:
+            x.pop("cost", None)
         out.append(x)
-    return {"rows": out, "page": page, "size": size, **sums}
+    total = dict(sums)
+    for k in ("came", "went"):
+        if total[k] == 0:
+            total[k] = ZERO
+    if w.cost:
+        for k in ("came_cost", "went_cost"):
+            if total[k] == 0:
+                total[k] = ZERO
+        if whs is not None:
+            total["after_cost_note"] = AFTER_COST_SCOPE_NOTE
+        elif any(x["after_cost"] is None for x in out):
+            total["after_cost_note"] = AFTER_COST_MULTI_NOTE
+        else:
+            total["after_cost_note"] = ""
+    else:
+        total.pop("came_cost", None)
+        total.pop("went_cost", None)
+    return {"rows": out, "page": page, "size": size, **total}
+
+
+def _move_export_note(w: Work, since: dt.date | None, until: dt.date | None, count: int, cost_note: str) -> str:
+    title = w.settings.get("print_title") or w.me["tenant_name"]
+    if since and until:
+        span = f"{since} 至 {until}"
+    elif since:
+        span = f"{since} 起"
+    elif until:
+        span = f"截至 {until}"
+    else:
+        span = "全部日期"
+    parts = ["商品收发明细", title, span, f"共 {count} 条"]
+    if w.cost and cost_note:
+        parts.append(cost_note)
+    return "　".join(parts)
+
+
+@route(
+    router,
+    "GET",
+    "/export/stock-moves",
+    "stock.view",
+    response_class=Response,
+    responses={200: {"description": "商品收发明细 Excel 工作簿", "content": {XLSX: {"schema": {"type": "string", "format": "binary"}}}}},
+)
+async def export_stock_moves(
+    w: Work,
+    product: int | None = None,
+    warehouse: int | None = None,
+    kind: str = "",
+    source: str = "",
+    product_q: str = "",
+    category: int | None = None,
+    party: int | None = None,
+    account: int | None = None,
+    q: str = "",
+    since: dt.date | None = None,
+    until: dt.date | None = None,
+):
+    from . import sheets
+
+    w.need("stock.view")
+    cost_note = ""
+
+    async def read_page(page: int):
+        nonlocal cost_note
+        res = await moves(
+            w,
+            product=product,
+            warehouse=warehouse,
+            kind=kind,
+            source=source,
+            product_q=product_q,
+            category=category,
+            party=party,
+            account=account,
+            q=q,
+            since=since,
+            until=until,
+            page=page,
+            size=500,
+        )
+        if res.get("after_cost_note") and not cost_note:
+            cost_note = res["after_cost_note"]
+        return res
+
+    rows = await sheets.everything(read_page, 20000)
+    head = [
+        "时间", "单据日期", "业务类型", "业务单号", "仓库",
+        "商品编号", "商品名称", "规格", "品牌", "类别", "条码", "单位",
+        "往来单位", "制单人", "变动数量", "结存数量",
+        *(["单位成本", "金额", "结存成本"] if w.cost else []),
+        "备注",
+    ]
+    body = [
+        [
+            x["at"].astimezone(ZONE).strftime("%Y-%m-%d %H:%M:%S") if isinstance(x["at"], dt.datetime) else str(x["at"]),
+            x["date"].isoformat() if isinstance(x["date"], dt.date) else str(x["date"]),
+            x["name"],
+            x["no"] or "",
+            x["warehouse_name"],
+            x["code"],
+            x["product_name"],
+            x["spec"],
+            x["brand"],
+            x["category_name"] or "",
+            x["barcode"],
+            x["unit"],
+            x["party_name"] or "",
+            x["maker_name"] or "",
+            x["qty"],
+            x["after"],
+            *([x["unit_cost"], x["cost"], x["after_cost"]] if w.cost else []),
+            x["note"] or "",
+        ]
+        for x in rows
+    ]
+    note = _move_export_note(w, since, until, len(rows), cost_note)
+    return await sheets.sheet("商品收发明细", head, body, note)
 
 
 @route(router, "GET", "/reports/flow", "report.view")
