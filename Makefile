@@ -3,6 +3,7 @@ APP_PY ?= .venv-app/bin/python
 SUITES := flow fund_transfer people queries load sheets move profit_export retail_core retail exchange product_kits invoices order_report trade_compare commission inventory_flow customer_prices
 SUITES += commission_tools
 SUITES += order_tools
+SUITES += retail_picks
 PORT ?= 1313
 HOST ?= 127.0.0.1
 APP_PORT ?= 8000
