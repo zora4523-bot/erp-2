@@ -22,6 +22,7 @@ type: docs
 | `erp/catalog.py` | 资料：商品、分类、客户、供应商、仓库、图片、设置、日志 |
 | `erp/reports.py` | 库存查询、收发存、销售和进货统计、经营利润、首页 |
 | `erp/trade_compare.py` | 按商品、天或月份核对进销、退货、均价、分摊成本和毛利 |
+| `erp/inventory_flow.py` | 商品收发明细、业务来源汇总和进销存变动数量与金额 |
 | `erp/sheets.py` | Excel 模板、导入和导出 |
 | `erp/profit_export.py` | 经营利润导出 Excel，复用经营利润报表口径与权限 |
 | `erp/auth.py` | 登录、注册、切换企业、加入码、员工管理、开通企业 |

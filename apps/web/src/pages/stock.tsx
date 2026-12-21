@@ -34,24 +34,43 @@ const Amount = ({ r }: { r: Row }) => {
   return <span className={`n strong ${low || big(r.qty).lt(0) ? 'bad-text' : ''}`}>{packed(r.qty, r.unit, r.units)}{low && <> <Badge tone="bad">不足</Badge></>}</span>
 }
 
-export const MOVES: [string, string][] = [['purchase', '进货'], ['sale', '销售'], ['sale_return', '销售退货'], ['purchase_return', '进货退货'], ['transfer', '调拨'], ['count', '盘点'], ['stock_in', '其他入库'], ['stock_out', '其他出库']]
+export const MOVES: [string, string][] = [['purchase', '进货'], ['sale', '销售'], ['sale_return', '销售退货'], ['purchase_return', '进货退货'], ['transfer', '调拨'], ['count', '盘点'], ['stock_in', '其他入库'], ['stock_out', '其他出库'],
+  ['opening', '期初入库'], ['retail', '零售收银'], ['retail_return', '零售退货'], ['exchange', '积分兑换'], ['assemble', '组装'], ['disassemble', '拆卸']]
 
 export function Moves() {
-  const { today, cost } = useMe(), [f, set, page] = useFilters({ product: '', name: '', warehouse: '', kind: '', since: '', until: '' }), { name, ...params } = f
-  const data = useGet('/stock/moves', { ...params, page, size: 30 }), homes = useGet('/warehouses'), d = data.data
+  const { today, cost } = useMe(), [f, set, page] = useFilters({ product: '', name: '', warehouse: '', kind: '', source: '', product_q: '', since: '', until: '' }), { name, ...params } = f
+  const data = useGet('/stock/moves', { ...params, page, size: 30 }, { keep: false }), homes = useGet('/warehouses'), d = data.data
+  const hasCost = (r: Row) => cost && r.cost !== undefined && r.cost !== null && r.cost !== ''
+  const showCost = cost && (!d?.rows?.length || d.rows.some(hasCost))
   return (
     <Page back="/stock" title="出入流水">
       <div className="card">
         <div className="filters"><Combo text={name} placeholder="全部商品" load={(q, more) => ['/products', { q, size: more.size }]} show={(r) => <span>{r.name} <small className="mute">{r.spec}</small></span>} onPick={(r) => set({ product: String(r.id), name: r.name })} onClear={() => set({ product: '', name: '' })} />
           <Range since={f.since} until={f.until} today={today} onChange={(since, until) => set({ since, until })} />
           {(homes.data?.rows.length ?? 0) > 1 && <Pick aria-label="仓库" value={f.warehouse} empty="全部仓库" onChange={(warehouse) => set({ warehouse })} options={homes.data.rows.map((w: Row) => [w.id, w.name])} />}
-          <Pick aria-label="种类" value={f.kind} empty="全部种类" onChange={(kind) => set({ kind })} options={MOVES} /></div>
+          <Pick aria-label="业务来源" value={f.source || f.kind} empty="全部来源" onChange={(source) => set({ source, kind: '' })} options={MOVES} />
+          <Search value={f.product_q} onChange={(product_q) => set({ product_q })} placeholder="搜名称、编号、条码、拼音" /></div>
         {d && d.count > 0 && f.product && <div className="sums"><span>进 <b>{qty(d.came)}</b></span><span>出 <b>{qty(d.went)}</b></span></div>}
         <List data={data} to={(r) => (r.doc ? `/doc/${r.doc}` : null)} onPage={(n) => set({ page: String(n) })} empty="没有出入记录"
           columns={[
             { title: '时间', show: (r) => <>{time(r.at)}<span className="sub">单据日期 {r.date}</span></> }, { title: '业务', show: (r) => <>{r.name}<span className="sub">{r.no}</span></> }, { title: '商品', show: (r) => <>{r.product_name}<span className="sub">{r.spec}</span></> }, { title: '仓库', show: (r) => r.warehouse_name }, { title: '往来单位', show: (r) => r.party_name },
-            { title: '数量', num: true, show: (r) => <span className={`strong ${big(r.qty).lt(0) ? 'bad-text' : 'ok-text'}`}>{big(r.qty).gt(0) && '+'}{qty(r.qty)} {r.unit}</span> }, { title: '之后剩', num: true, show: (r) => qty(r.after) }, { title: '成本', num: true, hide: !cost, show: (r) => money(r.cost) }]}
-          card={(r) => <><div className="line"><b className="ell">{r.product_name}</b><span className={`n strong ${big(r.qty).lt(0) ? 'bad-text' : 'ok-text'}`}>{big(r.qty).gt(0) && '+'}{qty(r.qty)} {r.unit}</span></div><div className="line soft"><small>{r.name} {r.party_name ?? ''}</small><small>剩 {qty(r.after)}</small></div><div className="line mute"><small>{r.no}</small><small>{r.warehouse_name} {time(r.at)}</small></div></>} />
+            { title: '数量', num: true, show: (r) => <span className={`strong ${big(r.qty).lt(0) ? 'bad-text' : 'ok-text'}`}>{big(r.qty).gt(0) && '+'}{qty(r.qty)} {r.unit}</span> }, { title: '结存', num: true, show: (r) => `${qty(r.after)} ${r.unit}` }, { title: '成本', num: true, hide: !showCost, show: (r) => (hasCost(r) ? money(r.cost) : '') }]}
+          card={(r) => (
+            <>
+              <div className="line">
+                <b className="ell">{r.product_name}{r.spec ? ` ${r.spec}` : ''}</b>
+                <span className={`n strong ${big(r.qty).lt(0) ? 'bad-text' : 'ok-text'}`}>{big(r.qty).gt(0) && '+'}{qty(r.qty)} {r.unit}</span>
+              </div>
+              <div className="line soft">
+                <small className="ell">{[r.name, r.party_name].filter(Boolean).join(' · ')}</small>
+                <small className="n">结存 {qty(r.after)} {r.unit}</small>
+              </div>
+              <div className="line mute">
+                <small className="ell">{[r.no, r.warehouse_name].filter(Boolean).join(' · ')}</small>
+                <small className="n">{hasCost(r) ? <>成本 <span className="soft">{money(r.cost)}</span> · </> : null}{time(r.at)}</small>
+              </div>
+            </>
+          )} />
       </div>
     </Page>
   )

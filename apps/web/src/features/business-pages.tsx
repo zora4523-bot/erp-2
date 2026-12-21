@@ -1,4 +1,4 @@
-import { ChartNoAxesCombined, type LucideIcon } from 'lucide-react'
+import { ChartNoAxesCombined, Warehouse, type LucideIcon } from 'lucide-react'
 import { lazy, Suspense, type ComponentType } from 'react'
 import { useMe } from '../session'
 import { Empty, Loading } from '../ui'
@@ -18,6 +18,11 @@ export const businessPages: BusinessPage[] = [
     section: '报表', name: '进销对比', to: '/reports/compare', icon: ChartNoAxesCombined,
     allowed: m => m.can('report.view') && m.can('sale.view') && m.can('buy.view') && m.cost,
     Screen: lazy(() => import('../pages/trade-compare')),
+  },
+  {
+    section: '报表', name: '商品收发分析', to: '/reports/inventory', icon: Warehouse,
+    allowed: m => m.can('report.view') && m.can('stock.view') && !m.own,
+    Screen: lazy(() => import('../pages/inventory-flow')),
   },
 ]
 

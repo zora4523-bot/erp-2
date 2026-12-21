@@ -35,6 +35,7 @@ class Queries(unittest.TestCase):
         s.doc("sale", [(goods[0], 1, 2)], who=cls.sales, party=own)
         cls.refs = {"/docs/{ref}": sale, "/docs/{ref}/turn": order, "/products/{ref}": goods[0], "/parties/{ref}": buyer, "/parties/{ref}/statement": buyer, "/export/statement/{ref}": buyer, "/cash/{ref}": s.get("/cash")["rows"][0]["id"]}
         cls.values = {
+            "source": ["sale", "retail", "opening"], "product_q": ["水", "sy"],
             "q": ["水", "sy", "%_'\\"], "code": ["690000001", "790000001"], "ids": [f"{goods[0]},{goods[1]}", "x"], "category": [group], "warehouse": [s.wh, van], "party": [buyer, seller], "salesman": [s.account], "account": [s.account], "product": [goods[0]],
             "fund": [s.funds["现金"]], "item": [items[0]["id"]], "since": ["2020-01-01"], "until": [s.today], "page": [2], "size": [5], "to": ["sale"], "status": ["draft", "done", "void"], "pay": ["open"], "progress": ["open"],
             "group": ["product", "category", "party", "salesman", "day", "month"], "sort": ["amount", "qty", "profit"], "state": ["low", "have"], "kind": ["sale", "purchase"],

@@ -5,6 +5,7 @@ from typing import Literal
 from fastapi import APIRouter
 
 from .auth import route
+from .inventory_flow import FLOW_FROM, FLOW_SOURCE, KIND_LABELS
 from .catalog import Page, Size, words
 from .db import Args, Work
 from .docs import mine
@@ -45,29 +46,38 @@ async def stock(w: Work, q: str = "", warehouse: int | None = None, category: in
 
 
 @route(router, "GET", "/stock/moves", "stock.view")
-async def moves(w: Work, product: int | None = None, warehouse: int | None = None, kind: str = "", since: dt.date | None = None, until: dt.date | None = None, page: Page = 1, size: Size = 30):
-    a = Args(w.warehouses)
+async def moves(w: Work, product: int | None = None, warehouse: int | None = None, kind: str = "", source: str = "", product_q: str = "", since: dt.date | None = None, until: dt.date | None = None, page: Page = 1, size: Size = 30):
+    a = Args(getattr(w, "stock_warehouses", w.warehouses))
     where = ["m.warehouse IS NOT NULL", "($1::bigint[] IS NULL OR m.warehouse = ANY($1))"]
     for col, v in (("m.product", product), ("m.warehouse", warehouse)):
         if v is not None:
             where.append(f"{col} = {a(v)}")
     if kind:
         where.append(f"m.kind = ANY({a(kind.split(','))})")
+    if source:
+        where.append(f"({FLOW_SOURCE}) = {a(source)}")
+    where += words(a, product_q, "p.name", "p.code", "p.spec", "p.barcode", "p.pinyin", "p.brand")
     if since:
         where.append(f"m.date >= {a(since)}")
     if until:
         where.append(f"m.date <= {a(until)}")
     cond = " AND ".join(where)
     # 反审核的两头都不算进来，合计才是真正进出了多少
-    sums = await w.db.fetchrow(f"SELECT count(*) AS count, coalesce(sum(qty) FILTER (WHERE (qty > 0) <> undo), 0) AS came, coalesce(-sum(qty) FILTER (WHERE (qty > 0) = undo), 0) AS went FROM stock_move m WHERE {cond}", *a.values)
-    rows = await w.db.fetch(f"""SELECT m.id, m.at, m.date, m.kind, m.undo, m.qty, m.cost, m.after, m.doc, d.no, d.maker, d.salesman, p.name AS product_name, p.spec, p.unit, h.name AS warehouse_name, t.name AS party_name
-        FROM stock_move m JOIN product p ON p.id = m.product JOIN warehouse h ON h.id = m.warehouse LEFT JOIN doc d ON d.id = m.doc LEFT JOIN party t ON t.id = d.party
+    sums = await w.db.fetchrow(f"""SELECT count(*) AS count,
+        coalesce(sum(m.qty) FILTER (WHERE (m.qty > 0) <> m.undo), 0) AS came,
+        coalesce(-sum(m.qty) FILTER (WHERE (m.qty > 0) = m.undo), 0) AS went
+        {FLOW_FROM} WHERE {cond}""", *a.values)
+    rows = await w.db.fetch(f"""SELECT m.id, m.at, m.date, m.kind, {FLOW_SOURCE} AS source, m.undo, m.qty, m.cost, m.after, m.doc,
+        d.no, d.maker, d.salesman, p.name AS product_name, p.spec, p.unit, h.name AS warehouse_name, t.name AS party_name
+        {FLOW_FROM} JOIN warehouse h ON h.id = m.warehouse LEFT JOIN party t ON t.id = coalesce(d.party, rt.party)
         WHERE {cond} ORDER BY {'' if product is None else 'm.at DESC, '}m.id DESC LIMIT {a(size)} OFFSET {a((page - 1) * size)}""", *a.values)
     out = []
     for r in rows:
-        x = dict(r) | {"name": ("反审核" if r["undo"] else "") + DOCS[r["kind"]].name}
-        if not (w.can(DOCS[r["kind"]].module + ".view") and mine(w, r)):        # 数量能看，是哪张单、卖给谁就不给看
+        x = dict(r) | {"name": ("反审核" if r["undo"] else "") + KIND_LABELS.get(r["source"], r["source"])}
+        if not (r["no"] and w.can(DOCS[r["kind"]].module + ".view") and mine(w, r)):        # 数量能看，是哪张单、卖给谁就不给看
             x |= {"doc": None, "no": None, "party_name": None}
+        if r["source"] == "exchange" and not w.can("sale.view"):
+            x["party_name"] = None
         x.pop("maker"), x.pop("salesman")
         if not w.cost:
             x.pop("cost")
