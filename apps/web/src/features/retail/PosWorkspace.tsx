@@ -242,9 +242,13 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
     setParty(walkin ? { id: walkin.id, name: walkin.name, walkin: true, level: walkin.level ?? 'retail' } : null)
     lastParty.current = null
     setPaidFund(resolveFund(activeFunds, prefs))
-    if (prefs.autoFocusScan && !small) requestAnimationFrame(() => {
-      if (!hasOpenModal(document)) scanRef.current?.focus()
-    })
+    if (prefs.autoFocusScan && !small) {
+      const previous = document.activeElement
+      requestAnimationFrame(() => {
+        if (document.activeElement !== previous && document.activeElement !== document.body) return
+        if (!hasOpenModal(document) && isWorkspaceActive(rootRef.current, document)) scanRef.current?.focus()
+      })
+    }
   }
 
   const persistHolds = (next: HeldTicket[]) => {
