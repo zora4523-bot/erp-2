@@ -1,6 +1,6 @@
-import { Filter } from 'lucide-react'
-import { useState } from 'react'
-import { useGet, type Row } from '../api'
+import { Filter, Package } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { useFile, useGet, type Row } from '../api'
 import { big, money, price, qty, time } from '../format'
 import { Combo, Pick, Range, Search, type Column } from '../ui'
 import './reports.css'
@@ -12,6 +12,8 @@ export type MoveFilters = {
   kind: string
   source: string
   product_q: string
+  product_note: string
+  doc_note: string
   category: string
   party: string
   party_name: string
@@ -29,6 +31,8 @@ export const EMPTY_MOVE_FILTERS: MoveFilters = {
   kind: '',
   source: '',
   product_q: '',
+  product_note: '',
+  doc_note: '',
   category: '',
   party: '',
   party_name: '',
@@ -43,6 +47,21 @@ const PARTY_KINDS: [string, string][] = [['customer', '客户'], ['supplier', '�
 
 export const hasVal = (v: unknown) => v !== undefined && v !== null && v !== ''
 
+export function MoveThumb({ id, alt = '' }: { id: number | null | undefined; alt?: string }) {
+  const imageId = typeof id === 'number' && id > 0 ? id : null
+  const src = useFile(imageId)
+  const [broken, setBroken] = useState(false)
+  useEffect(() => setBroken(false), [src])
+  if (imageId !== null && src && !broken) {
+    return <img className="thumb" src={src} alt={alt} loading="lazy" onError={() => setBroken(true)} />
+  }
+  return (
+    <span className="thumb" aria-hidden="true">
+      <Package size={18} />
+    </span>
+  )
+}
+
 export function moveQueryParams(f: MoveFilters) {
   return {
     product: f.product,
@@ -50,6 +69,8 @@ export function moveQueryParams(f: MoveFilters) {
     kind: f.kind,
     source: f.source,
     product_q: f.product_q,
+    product_note: f.product_note,
+    doc_note: f.doc_note,
     category: f.category,
     party: f.party,
     account: f.account,
@@ -97,7 +118,7 @@ export function MoveFilterBar({
         : defaultKind
 
   const hasAny = Boolean(
-    f.product || f.warehouse || f.kind || f.source || f.product_q || f.category || f.party || f.account || f.q || f.since || f.until,
+    f.product || f.warehouse || f.kind || f.source || f.product_q || f.product_note || f.doc_note || f.category || f.party || f.account || f.q || f.since || f.until,
   )
 
   return (
@@ -129,6 +150,8 @@ export function MoveFilterBar({
       />
       <Search value={f.product_q} onChange={(product_q) => set({ product_q })} placeholder="搜商品、编号、条码、品牌、拼音" />
       <Search value={f.q} onChange={(q) => set({ q })} placeholder="搜单号、备注、往来单位、品牌" />
+      <Search value={f.product_note} onChange={(product_note) => set({ product_note })} placeholder="搜商品档案备注（当前资料）" />
+      <Search value={f.doc_note} onChange={(doc_note) => set({ doc_note })} placeholder="搜单据备注" />
       <button type="button" className={`btn tiny ${more || extraCount > 0 ? 'on' : ''}`} onClick={() => setMore(!more)}>
         <Filter size={14} />
         {more ? '收起' : extraCount > 0 ? `更多 (${extraCount})` : '更多'}
@@ -196,6 +219,7 @@ export function MoveSums({ d, hasProduct, showCost }: { d: Row; hasProduct: bool
           <span>出 <b>{qty(d.went)}</b>{showCost && hasVal(d.went_cost) && <>（{money(d.went_cost)}）</>}</span>
         </>
       )}
+      {d.count > 0 && <span className="mute">商品档案备注为当前资料，非历史单据行备注</span>}
       {note && <span className="soft">{note}</span>}
     </div>
   )
@@ -206,7 +230,18 @@ export function moveColumns(showCost: boolean, afterCostNote?: string): Column[]
   return [
     { title: '时间', show: (r) => <>{time(r.at)}<span className="sub">单据日期 {r.date}</span></> },
     { title: '业务', show: (r) => <>{r.name}{(r.no || r.maker_name) && <span className="sub">{[r.no, r.maker_name].filter(Boolean).join(' · ')}</span>}</> },
-    { title: '商品', show: (r) => <>{r.product_name}<span className="sub">{[r.spec, r.brand, r.category_name, r.code].filter(Boolean).join(' · ')}</span></> },
+    {
+      title: '商品',
+      show: (r) => (
+        <div className="with-thumb">
+          <MoveThumb id={r.image} alt={r.product_name ?? ''} />
+          <div>
+            {r.product_name}
+            <span className="sub">{[r.spec, r.brand, r.category_name, r.code].filter(Boolean).join(' · ')}</span>
+          </div>
+        </div>
+      ),
+    },
     { title: '仓库', show: (r) => r.warehouse_name },
     { title: '往来单位', show: (r) => r.party_name },
     { title: '数量', num: true, show: (r) => <span className={`strong ${big(r.qty).lt(0) ? 'bad-text' : 'ok-text'}`}>{big(r.qty).gt(0) && '+'}{qty(r.qty)} {r.unit}</span> },
@@ -214,36 +249,41 @@ export function moveColumns(showCost: boolean, afterCostNote?: string): Column[]
     { title: '单位成本', num: true, hide: !showCost, show: (r) => (hasVal(r.unit_cost) ? price(r.unit_cost) : '') },
     { title: '金额', num: true, hide: !showCost, show: (r) => (hasVal(r.cost) ? money(r.cost) : '') },
     { title: '结存成本', num: true, hide: !showCost, show: (r) => (hasVal(r.after_cost) ? money(r.after_cost) : <span className="mute" title={tip}>—</span>) },
-    { title: '备注', show: (r) => (r.note ? <span className="soft">{r.note}</span> : '') },
+    { title: '单据备注', show: (r) => (r.note ? <span className="soft">{r.note}</span> : '') },
+    { title: '商品档案备注', show: (r) => (r.product_note ? <span className="soft">{r.product_note}</span> : '') },
   ]
 }
 
 export function MoveCard({ r, showCost }: { r: Row; showCost: boolean }) {
   const showRowCost = showCost && hasVal(r.cost)
   return (
-    <>
-      <div className="line">
-        <b className="ell">{r.product_name}{r.spec ? ` ${r.spec}` : ''}</b>
-        <span className={`n strong ${big(r.qty).lt(0) ? 'bad-text' : 'ok-text'}`}>{big(r.qty).gt(0) && '+'}{qty(r.qty)} {r.unit}</span>
-      </div>
-      <div className="line soft">
-        <small className="ell">{[r.name, r.party_name, r.maker_name].filter(Boolean).join(' · ')}</small>
-        <small className="n">结存 {qty(r.after)} {r.unit}</small>
-      </div>
-      <div className="line mute">
-        <small className="ell">{[r.no, r.warehouse_name, r.brand, r.category_name].filter(Boolean).join(' · ')}</small>
-        <small className="n">{time(r.at)}</small>
-      </div>
-      {showRowCost && (
-        <div className="line mute">
-          <small className="n">
-            {hasVal(r.unit_cost) ? <>单价 <span className="soft">{price(r.unit_cost)}</span> · </> : null}
-            金额 <span className="soft">{money(r.cost)}</span>
-          </small>
-          <small className="n">结存成本 <span className="soft">{hasVal(r.after_cost) ? money(r.after_cost) : '—'}</span></small>
+    <div className="with-thumb" style={{ alignItems: 'flex-start' }}>
+      <MoveThumb id={r.image} alt={r.product_name ?? ''} />
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div className="line">
+          <b className="ell">{r.product_name}{r.spec ? ` ${r.spec}` : ''}</b>
+          <span className={`n strong ${big(r.qty).lt(0) ? 'bad-text' : 'ok-text'}`}>{big(r.qty).gt(0) && '+'}{qty(r.qty)} {r.unit}</span>
         </div>
-      )}
-      {r.note && <div className="mute"><small className="ell">备注：{r.note}</small></div>}
-    </>
+        <div className="line soft">
+          <small className="ell">{[r.name, r.party_name, r.maker_name].filter(Boolean).join(' · ')}</small>
+          <small className="n">结存 {qty(r.after)} {r.unit}</small>
+        </div>
+        <div className="line mute">
+          <small className="ell">{[r.no, r.warehouse_name, r.brand, r.category_name].filter(Boolean).join(' · ')}</small>
+          <small className="n">{time(r.at)}</small>
+        </div>
+        {showRowCost && (
+          <div className="line mute">
+            <small className="n">
+              {hasVal(r.unit_cost) ? <>单价 <span className="soft">{price(r.unit_cost)}</span> · </> : null}
+              金额 <span className="soft">{money(r.cost)}</span>
+            </small>
+            <small className="n">结存成本 <span className="soft">{hasVal(r.after_cost) ? money(r.after_cost) : '—'}</span></small>
+          </div>
+        )}
+        {r.note && <div className="mute ell"><small>单据备注：{r.note}</small></div>}
+        {r.product_note && <div className="mute ell"><small>商品档案备注：{r.product_note}</small></div>}
+      </div>
+    </div>
   )
 }
