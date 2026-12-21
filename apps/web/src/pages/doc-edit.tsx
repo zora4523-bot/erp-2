@@ -2,6 +2,8 @@ import { Gift, MessageSquare, Minus, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { api, ApiError, newKey, post, put, query, refresh, useGet, type Row } from '../api'
+import { Scan } from '../mobile'
+import { BACK, inApp, scope, useBack } from '../native'
 import { amount, big, half, money, packed, plain, price as showPrice, qty as showQty } from '../format'
 import { KINDS, REASONS } from '../kinds'
 import { useMe } from '../session'
@@ -75,7 +77,7 @@ function Open() {
     date: null, party: p?.id ?? null, party_name: p?.name ?? '', level: p?.level ?? 'trade', walkin: !!p?.is_default, warehouse: (mine.find((w: Row) => w.is_default) ?? mine[0])?.id, to_warehouse: null,
     salesman: null, discount: '', fee: '', paid: '', full: !!p?.is_default && !!k.owe, paid_fund: null, reason: Object.keys(REASONS[type] ?? {}).at(type === 'stock_in' ? -1 : 0) ?? '', address: '', note: '',
   }
-  const store = `draft:${me.company.id}:${me.account.id}:${type}`
+  const store = `draft:${scope()}${me.company.id}:${me.account.id}:${type}`      // App 里带上服务器地址，换了服务器不会串
   let start: Start = { key: newKey(), head: blank, lines: [] }
   if (id || copy || src) {
     const o: Row | undefined = src ? d : root.data, from = o && { no: o.src_no, lines: o.lines, discount: o.discount ?? '0', worth: o.worth ?? '0', open: o.open ?? '0', deposit: o.deposit ?? '0' }, walkin = !!(d.walkin ?? d.party_default)
@@ -131,8 +133,16 @@ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; 
 
   useEffect(() => {
     if (!store) return
-    const t = setTimeout(() => done.current || (lines.length ? localStorage.setItem(store, JSON.stringify({ key, head, lines })) : localStorage.removeItem(store)), 300)
-    return () => clearTimeout(t)
+    const persist = () => {
+      if (done.current) return
+      if (lines.length) localStorage.setItem(store, JSON.stringify({ key, head, lines }))
+      else localStorage.removeItem(store)
+    }
+    const t = setTimeout(persist, 300)
+    // 切到相机或退到后台时，最后一次修改可能还在等防抖计时器。
+    const hide = () => { if (document.hidden) { clearTimeout(t); persist() } }
+    if (inApp) document.addEventListener('visibilitychange', hide)
+    return () => { clearTimeout(t); document.removeEventListener('visibilitychange', hide) }
   }, [store, key, head, lines])
 
   const factor = (l: Line) => sizeOf(info[l.product], l.unit, rootOf(from, l))
@@ -248,15 +258,33 @@ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; 
     }
     try {
       const r = id ? await put(`/docs/${id}`, body) : await post('/docs', body)
-      if (print && !window.open(`/print/doc/${r.id}`, '_blank')) toast('浏览器拦住了打印窗口，请点“打印”', 'bad')
+      if (print && !inApp && !window.open(`/print/doc/${r.id}`, '_blank')) toast('浏览器拦住了打印窗口，请点“打印”', 'bad')
       if (r.repeated) toast('这张单刚才已经保存成功了')
       await finish(r.id)
+      if (print && inApp) go(`/print/doc/${r.id}`)          // App 里没有新窗口：存好后到打印页，打完点“关闭”回到这张单
     } catch (e) {
       if (e instanceof ApiError && e.body.products) setShort(e.body.products)
       if (!(e instanceof ApiError) || e.body.code !== 'repeated') throw e
       toast(e.message, 'bad')      // 上次点保存其实存好了，只是没收到回复，后来又改了内容：带他去看存好的那张
       await finish(e.body.id)
     }
+  })
+
+  // 新开的单写了一半就要离开（点返回或右滑）：先问一句，存成草稿、不要了，还是继续写。手机上那份自动保存只管意外退出
+  const away = useBack(BACK.guard, () => {
+    if (busy) return true
+    if (done.current || (id && head === start.head && lines === start.lines)) return false
+    if (!id && !lines.length && head === start.head) return false
+    void (async () => {
+      const pick = await ask({ title: '这张单还没保存', body: lines.length ? '存成草稿以后，在电脑上也能接着改。' : '还没添加商品，离开将丢失未保存的内容。', ok: lines.length ? '存成草稿' : '不要了', no: '继续写', other: lines.length ? '不要了' : undefined })
+      if (pick === true && lines.length) save(false)
+      else if (pick === 'other' || pick === true) {
+        done.current = true
+        if (store) localStorage.removeItem(store)
+        away()
+      }
+    })()
+    return true
   })
   const again = () => (setHead({ ...start.head, date: null, party: null, party_name: '', walkin: false, discount: '', fee: '', paid: '', full: false, note: '', address: '' }), setLines([]), setKey(newKey()), setRestored(false))
   const choose = (p: Row) => (set({ party: p.id, party_name: p.name, level: p.level, walkin: p.is_default, full: p.is_default && !!k.owe && sale, address: sale ? p.address : '' }), [0, 60].forEach((ms) => setTimeout(() => !live.current.length && find.current?.focus(), ms)))
@@ -340,7 +368,7 @@ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; 
               ))}</tbody>
             </table></div>
           )}
-          <div className="add-line">{picker}{count && <button className="btn" onClick={() => fill[0]()} disabled={fill[1]}>列出这个仓库的全部商品</button>}{linked.length > 1 && <button type="button" className="btn" onClick={flip}>{none ? '按原单填满' : '数量全部清空'}</button>}<span className="soft">{none && linked.length > 0 ? '只填这次要处理的，没填的不算' : count && pieces.eq(0) ? '可以边卖边盘：数完一种马上填，之后卖掉的不会算成盘亏' : lines.length > 0 && <>共 {lines.length} 种，{showQty(pieces.toString())} 件</>}</span></div>
+          <div className="add-line">{picker}<Scan onCode={(code) => scan(code, true)} />{count && <button className="btn" onClick={() => fill[0]()} disabled={fill[1]}>列出这个仓库的全部商品</button>}{linked.length > 1 && <button type="button" className="btn" onClick={flip}>{none ? '按原单填满' : '数量全部清空'}</button>}<span className="soft">{none && linked.length > 0 ? '只填这次要处理的，没填的不算' : count && pieces.eq(0) ? '可以边卖边盘：数完一种马上填，之后卖掉的不会算成盘亏' : lines.length > 0 && <>共 {lines.length} 种，{showQty(pieces.toString())} 件</>}</span></div>
         </div>
 
         <div className="card"><div className="totals">

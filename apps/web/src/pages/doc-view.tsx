@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { post, refresh, useGet, type Row } from '../api'
 import { big, money, packed, price, qty, time } from '../format'
 import { KINDS, REASONS, STATUS } from '../kinds'
+import { inApp } from '../native'
 import { useMe } from '../session'
 import { ask, Badge, Empty, Loading, Menu, Page, toast, useNarrow, useSubmit } from '../ui'
 import { CashForm } from './cash'
@@ -34,7 +35,7 @@ export function DocView() {
         {collect && <button className="btn main" onClick={() => setPaying(true)}>{{ sale: '收款', purchase: '付款', sale_return: '退款', purchase_return: '收回退款' }[d.type as string]}</button>}
         {d.can.turn.map((t: string) => <Link key={t} className={`btn ${order ? 'main' : ''}`} to={`/docs/${t}/new?src=${id}`}>{turns[t]}</Link>)}
         {d.can.edit && <Link className="btn" to={`/doc/${id}/edit`}><Pencil size={15} />修改</Link>}
-        {d.type !== 'debt' && <a className="btn" href={`/print/doc/${id}`} target="_blank" rel="noreferrer"><Printer size={16} />打印</a>}
+        {d.type !== 'debt' && <Link className="btn" to={`/print/doc/${id}`} target={inApp ? undefined : '_blank'} rel="noreferrer"><Printer size={16} />打印</Link>}
         {d.type !== 'debt' && <Menu button={<>更多<ChevronDown size={15} /></>}>{(close) => <>
           {can(k.module + '.edit') && !['count'].includes(d.type) && <Link to={`/docs/${d.type}/new?copy=${id}`}><Copy size={16} />照这张再开一张</Link>}
           {d.can.unapprove && <button onClick={() => (close(), risky('unapprove', '反审核这张单？', '库存、欠款和当场收付的钱都会退回到开单前，改好后可以重新审核。', '反审核', '已退回草稿'))}><Undo2 size={16} />反审核</button>}
@@ -51,6 +52,7 @@ export function DocView() {
           {d.to_warehouse_name && <div><dt>调入仓库</dt><dd>{d.to_warehouse_name}</dd></div>}
           {d.reason && <div><dt>类型</dt><dd>{REASONS[d.type]?.[d.reason]}</dd></div>}
           <div><dt>日期</dt><dd>{d.date}</dd></div>
+          {d.type !== 'debt' && <div><dt>打印次数</dt><dd>{d.printed} 次</dd></div>}
           {d.salesman_name && <div><dt>业务员</dt><dd>{d.salesman_name}</dd></div>}
           <div><dt>制单</dt><dd>{d.maker_name} {time(d.created_at)}</dd></div>
           {d.approver_name && <div><dt>审核</dt><dd>{d.approver_name} {time(d.approved_at)}</dd></div>}

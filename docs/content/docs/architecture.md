@@ -1,6 +1,6 @@
 ---
 title: "技术架构"
-description: "一个程序服务所有企业。网页版电脑和手机共用，数据放在 PostgreSQL，一台服务器起步。"
+description: "一个程序服务所有企业。浏览器和手机 App 共用业务页面，数据放在 PostgreSQL，一台服务器起步。"
 weight: 20
 type: docs
 ---
@@ -10,6 +10,8 @@ ERP 2 只有一个服务器程序。它同时服务所有企业，提供接口�
 ```mermaid
 flowchart LR
   B[浏览器 · 电脑和手机] -->|HTTPS| P[反向代理 · 上线时加]
+  M[安卓 · 原生导航与设备功能] --- W[随包安装的 React 页面]
+  W -->|HTTPS · 凭证和版本| P
   P --> A[进销存程序 · FastAPI]
   A -->|账号、企业、登录| PL[(平台库 platform)]
   A -->|所有企业的业务数据| BZ[(业务库 biz0)]
@@ -30,6 +32,7 @@ flowchart LR
 | Excel 和搜索 | openpyxl、pypinyin | 3.1.5、0.56.0 | 导入导出 Excel；商品和客户可按拼音首字母搜 |
 | 页面 | React、TypeScript、Vite | 19.3.1、7.1.2、8.4.4 | 一套页面，电脑显示侧边菜单，手机显示底部导航 |
 | 页面里的工具 | React Router、TanStack Query、big.js、Lucide | 8.5.5、5.108.9、7.0.1、1.94.0 | 路由、接口缓存与重试、金额计算、图标。样式是手写 CSS |
+| 手机 App | Capacitor | 9.2.0 | iOS 和安卓共用页面及导航协议，[安卓 App](/docs/android/) 用原生栏、系统返回和设备接口 |
 | 文档 | Hugo、OINK 主题 | 0.172.4、1.9.1 | 就是本站 |
 
 服务器依赖固定在 `apps/server/requirements.txt`，页面依赖固定在 `apps/web/package-lock.json`。上线后服务器上只需要 Python 和 PostgreSQL。页面已经打包成静态文件，由同一个程序发出。
@@ -50,6 +53,7 @@ flowchart LR
 ## 一个请求怎么走
 
 1. 浏览器带着 Cookie `erp_session` 发请求。改数据的请求还要带请求头 `x-erp: 1`，别的网站伪造不了。
+   手机 App 随包安装页面，发请求时用凭证和版本号。系统检查待办也复用[这套身份和权限](/api/client/)。
 2. 程序拿凭证摘要到平台库查登录，得出账号和当前企业。库里只存凭证的 SHA-256 摘要，库被看到也拿不到能用的凭证。
 3. 同一次查询还取出这家企业在哪个业务库、账号数、到期日和是否暂停。到那个业务库开一个事务，调用 `enter`。员工被停用、企业被暂停或已过期，都在这一步挡住。
 4. 接口函数核对权限、仓库范围和能否看成本，然后做事。库存、成本、往来和资金只在 `erp/engine.py` 里变动。
@@ -86,6 +90,8 @@ flowchart LR
 | `ERP_HTTPS` | 对外用 HTTPS 时必须打开 | 关 |
 | `ERP_OPEN_SIGNUP` | 允许自己注册企业。正式收费时关掉，由厂商后台开通 | 关 |
 | `ERP_TRIAL_DAYS`、`ERP_TRIAL_SEATS` | 自己注册时的试用天数和账号数 | 30、5 |
+| `ERP_APP_ORIGINS` | 允许的 App 来源，以逗号分隔，不带 Cookie | `capacitor://localhost,https://localhost` |
+| `ERP_MIN_APP_VERSION` | App 最低版本，例如 `0.1.0`，低于此版本提示升级 | 空 |
 | `ERP_SESSION_DAYS` | 登录多久后要重新登录 | 30 |
 | `ERP_S3_BUCKET` | 放商品图片的对象存储桶。空着就放本机文件夹，正式环境要填 | 空 |
 | `ERP_S3_ENDPOINT`、`ERP_S3_REGION`、`ERP_S3_KEY`、`ERP_S3_SECRET` | 对象存储的地址、地域和钥匙。用 S3 协议 | 空 |

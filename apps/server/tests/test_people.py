@@ -4,8 +4,9 @@ import unittest
 import uuid
 
 import asyncpg
+import httpx
 
-from .support import DB, D, Client, Fail, Shop, check, rows
+from .support import DB, PORT, D, Client, Fail, Shop, check, rows
 
 SECRET = {"cost", "buy_price", "profit", "gross", "stock_value", "all_value", "last"}
 
@@ -31,6 +32,21 @@ class People(unittest.TestCase):
         s.buy = s.doc("purchase", [(s.p, 100, "2.2")], party=s.v)
         s.sale = s.doc("sale", [(s.p, 5, 3)], party=s.c)
         return s
+
+    def test_mobile_reminders_use_home_scope(self):
+        s = self.filled()
+        sales = s.staff("sales", perms=["sale.view", "sale.edit"], own_only=True)
+        s.doc("sale", [(s.p, 1, 3)], party=s.c, approve=False)
+        s.doc("purchase", [(s.p, 2, 3)], party=s.v, approve=False)
+        self.assertEqual(sales.get("/home/reminders"), {"scope": f"{sales.account}:{s.id}", "counts": {}})
+        s.doc("sale", [(s.p, 1, 3)], party=s.walkin, approve=False, who=sales)
+        for who in (s, sales):
+            counts = {i["to"]: i["count"] for i in who.get("/home")["todo"]}
+            self.assertEqual(who.get("/home/reminders")["counts"], counts)
+        self.assertEqual(sales.get("/home/reminders")["counts"], {"/docs/sale?status=draft": 1})
+        self.assertEqual(Shop().get("/home/reminders")["counts"], {})
+        sales.post("/logout", {})
+        self.refused(401, "登录", sales.get, "/home/reminders")
 
     def test_seller_never_sees_cost(self):
         """销售员不管点哪里，都看不到进价、成本和利润。"""
@@ -480,6 +496,36 @@ class People(unittest.TestCase):
         self.assertEqual(app.get("/products")["count"], 1)
         app.post("/logout")
         self.refused(401, "已过期", app.get, "/products")
+
+    def test_apps_call_from_their_own_address(self):
+        """手机 App 的页面不在服务器的地址上：它的预检要放行，带凭证能用；别的网站不放行，谁都不许带 Cookie 跨域。App 太旧就请他升级。"""
+        from erp import config          # 要等测试环境设好以后再读配置
+        s = self.filled()
+        login = httpx.post(f"http://127.0.0.1:{PORT}/api/login", json={"phone": s.phone, "password": "test1234"}, headers={"X-ERP-App": "1"})
+        token = login.json()["token"]
+        ask = lambda origin: httpx.options(f"http://127.0.0.1:{PORT}/api/docs", headers={"Origin": origin, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "authorization,content-type,x-erp-version"})
+        for origin in ("capacitor://localhost", "https://localhost"):
+            r = ask(origin)
+            self.assertEqual((r.status_code, r.headers.get("access-control-allow-origin")), (200, origin))
+            self.assertNotIn("access-control-allow-credentials", r.headers)
+        self.assertNotIn("access-control-allow-origin", ask("https://evil.example").headers)
+        app = httpx.Client(base_url=f"http://127.0.0.1:{PORT}/api", headers={"Authorization": f"Bearer {token}", "Origin": "capacitor://localhost", "X-ERP-Version": "1.0.0"})
+        r = app.get("/products")
+        self.assertEqual((r.status_code, r.headers.get("access-control-allow-origin"), r.json()["count"]), (200, "capacitor://localhost", 1))
+        self.assertIn("content-disposition", r.headers.get("access-control-expose-headers", "").lower())
+        old, config.MIN_APP_VERSION = config.MIN_APP_VERSION, "1.2.0"
+        try:
+            r = app.get("/products")
+            self.assertEqual((r.status_code, r.json()["code"], r.json()["need"]), (426, "upgrade", "1.2.0"))
+            self.assertEqual(r.headers.get("access-control-allow-origin"), "capacitor://localhost")       # App 读得到这句提示
+            app.headers["X-ERP-Version"] = "1.10.0"                                                      # 按段比，1.10 比 1.2 新
+            self.assertEqual(app.get("/products").status_code, 200)
+            app.headers["X-ERP-Version"] = "dev"                                                          # 看不懂的版本号当最旧
+            self.assertEqual(app.get("/products").status_code, 426)
+            self.assertEqual(s.get("/products")["count"], 1)                                             # 网页不带版本号，不受影响
+        finally:
+            config.MIN_APP_VERSION = old
+            app.close()
 
     def test_change_password(self):
         s = Shop()

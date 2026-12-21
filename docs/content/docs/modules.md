@@ -28,13 +28,27 @@ type: docs
 | `erp/demo.py` | 示例企业和示例单据 |
 | `erp/migrations/` | 平台库和业务库的建表脚本，按编号执行 |
 
+## 手机 App `apps/mobile`
+
+`capacitor.config.json` 指向前端打包目录。安卓工程在 `android/`，平台代码在 `app/src/main/java/com/erp2/app/`。开发、测试和发布步骤见[安卓 App](/docs/android/)。
+
+| 文件 | 职责 |
+|---|---|
+| `MainActivity.java`、`BarsPlugin.java` | 注册插件、原生导航栏和标签栏、系统返回、键盘与系统栏留白 |
+| `DevicePlugin.java`、`ScanActivity.java` | 扫码、系统文件选择与分块写入、提醒开关 |
+| `PrinterPlugin.java`、`Receipt.java` | 系统打印、已配对的经典蓝牙小票机、中文小票编码 |
+| `SessionStore.java`、`ReminderJob.java` | 加密存取登录凭证、后台检查待办 |
+| `app/src/test`、`app/src/androidTest` | JVM 单元测试、模拟器或专用测试机的设备测试 |
+
 ## 页面 `apps/web/src`
 
 | 文件 | 负责什么 |
 |---|---|
 | `main.tsx` | 页面地址和登录前后的切换 |
 | `shell.tsx` | 电脑的侧边菜单，手机的底部导航和“开单”按钮 |
-| `api.ts` | 调接口、出错提示、安全重试、缓存刷新 |
+| `api.ts` | 调接口、出错提示、安全重试、缓存刷新、版本和失效处理 |
+| `native.ts`、`android.ts` | 服务器地址、凭证、返回顺序、原生栏协议和安卓设备接口 |
+| `mobile.tsx` | 页面中的扫码按钮和待办提醒开关 |
 | `session.tsx` | 当前账号、企业、权限，以及零点刷新“今天” |
 | `ui.tsx` | 通用部件：选择框（手机上是从底部弹出的列表）、对话框、提示 |
 | `format.ts` | 金额、数量、日期的显示 |

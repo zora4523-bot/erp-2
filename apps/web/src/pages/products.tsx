@@ -1,12 +1,20 @@
+import { Scan } from '../mobile'
 import { Download, ImagePlus, Package, Pencil, Plus, Trash2, Upload } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
-import { api, ApiError, download, post, put, refresh, useGet, type Row } from '../api'
+import { api, ApiError, download, post, put, refresh, useFile, useGet, type Row } from '../api'
 import { big, money, packed, plain, price, qty } from '../format'
 import { useMe } from '../session'
 import { Badge, Empty, Field, FormSheet, List, Loading, Menu, Num, Page, Pick, Search, Sheet, Text, toast, useFilters, useNarrow, useSubmit } from '../ui'
 
-export const Thumb = ({ id }: { id: number | null }) => (id ? <img className="thumb" src={`/api/files/${id}`} alt="" loading="lazy" /> : <span className="thumb"><Package size={18} /></span>)
+export function Thumb({ id }: { id: number | null }) {
+  const src = useFile(id)
+  return id ? <img className="thumb" src={src} alt="" loading="lazy" /> : <span className="thumb"><Package size={18} /></span>
+}
+
+function Photo({ id }: { id: number }) {
+  return <img src={useFile(id)} alt="商品图片" />
+}
 
 export function Products() {
   const { can, cost } = useMe(), small = useNarrow(), [params, setParams] = useSearchParams()
@@ -28,7 +36,7 @@ export function Products() {
           {change && <button className="new link" onClick={() => setGroupForm(true)}>管理分类</button>}
         </div>
         <div className="card">
-          <div className="filters"><Search value={f.q} onChange={(q) => set({ q })} placeholder="搜名称、编号、条码、拼音首字母" /><div className="chips"><button className={`chip ${f.active === '1' ? 'on' : ''}`} onClick={() => set({ active: '1' })}>在用</button><button className={`chip ${f.active === '1' ? '' : 'on'}`} onClick={() => set({ active: '0' })}>已停用</button></div></div>
+          <div className="filters"><Search value={f.q} onChange={(q) => set({ q })} placeholder="搜名称、编号、条码、拼音首字母" /><Scan onCode={(q) => set({ q })} /><div className="chips"><button className={`chip ${f.active === '1' ? 'on' : ''}`} onClick={() => set({ active: '1' })}>在用</button><button className={`chip ${f.active === '1' ? '' : 'on'}`} onClick={() => set({ active: '0' })}>已停用</button></div></div>
           <List data={data} onRow={(r) => show(String(r.id))} onPage={(n) => set({ page: String(n) })} empty={f.q || f.category ? '没有找到商品' : '还没有商品'}
             emptyAction={change && !f.q && !f.category && <span className="row"><button className="btn main" onClick={() => show('new')}>新建第一个商品</button><button className="btn" onClick={() => setLoad(true)}>从 Excel 导入</button></span>}
             columns={[
@@ -102,7 +110,7 @@ function ProductEdit({ p, name, category, onClose, onDone }: { p?: Row; name?: s
       <div className="wide grid three">
         <Field label="商品名称" must><Text value={f.name} maxLength={100} autoFocus={!p} onChange={set('name')} /></Field>
         <Field label="规格"><Text value={f.spec} maxLength={100} placeholder="例如 550ml" onChange={set('spec')} /></Field>
-        <Field label="条码"><Text value={f.barcode} maxLength={40} placeholder="可以用扫码枪扫" onChange={set('barcode')} onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()} /></Field>
+        <Field label="条码"><div className="barcode-input"><Text value={f.barcode} maxLength={40} placeholder="可以用扫码枪扫" onChange={set('barcode')} onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()} /><Scan onCode={set('barcode')} /></div></Field>
         <Field label="分类">{group === null ? <span className="row" style={{ flexWrap: 'nowrap' }}><Pick value={f.category} empty="未分类" onChange={set('category')} options={(groups.data?.rows ?? []).map((c: Row) => [c.id, c.name])} /><button type="button" className="icon-btn" aria-label="新建分类" onClick={() => setGroup('')}><Plus size={17} /></button></span> : <Text value={group} autoFocus placeholder="新分类的名字" maxLength={40} onChange={setGroup} />}</Field>
         <Field label="品牌"><Text value={f.brand} maxLength={40} onChange={set('brand')} /></Field>
         <Field label="商品编号" hint={p ? undefined : '不填会自动编'}><Text value={f.code} maxLength={40} onChange={set('code')} /></Field>
@@ -120,7 +128,7 @@ function ProductEdit({ p, name, category, onClose, onDone }: { p?: Row; name?: s
           <div className="unit-row" key={i}>
             <Field label="大单位"><Text value={u.name} maxLength={10} placeholder="箱" onChange={(v) => edit(i, { name: v })} /></Field>
             <Field label={`等于几${f.unit}`}><Num places={6} value={u.factor} onChange={(factor) => edit(i, { factor })} /></Field>
-            <Field label="条码"><Text value={u.barcode} maxLength={40} onChange={(barcode) => edit(i, { barcode })} onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()} /></Field>
+            <Field label="条码"><div className="barcode-input"><Text value={u.barcode} maxLength={40} onChange={(barcode) => edit(i, { barcode })} onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()} /><Scan onCode={(barcode) => edit(i, { barcode })} /></div></Field>
             {cost && <Field label="进价"><Num places={4} value={u.buy_price} placeholder={big(f.buy_price).times(big(u.factor)).round(4).toString()} onChange={(buy_price) => edit(i, { buy_price })} /></Field>}
             <Field label="批发价"><Num places={4} value={u.trade_price} placeholder={big(f.trade_price).times(big(u.factor)).round(4).toString()} onChange={(trade_price) => edit(i, { trade_price })} /></Field>
             <Field label="零售价"><Num places={4} value={u.retail_price} placeholder={big(f.retail_price).times(big(u.factor)).round(4).toString()} onChange={(retail_price) => edit(i, { retail_price })} /></Field>
@@ -134,7 +142,7 @@ function ProductEdit({ p, name, category, onClose, onDone }: { p?: Row; name?: s
         {cost && <Field label="期初成本单价" hint="不填就用进价"><Num places={4} value={open.price} placeholder={f.buy_price} onChange={(v) => setOpen({ ...open, price: v })} /></Field>}
         <Field label="放在哪个仓库"><Pick value={warehouse} onChange={(v) => setOpen({ ...open, warehouse: v })} options={(homes.data?.rows ?? []).map((w: Row) => [w.id, w.name])} /></Field>
       </div>}
-      <div className="photo"><button type="button" aria-label="选择图片" onClick={() => picker.current?.click()}>{image ? <img src={`/api/files/${image}`} alt="商品图片" /> : <span className="blank"><ImagePlus size={22} /></span>}</button>
+      <div className="photo"><button type="button" aria-label="选择图片" onClick={() => picker.current?.click()}>{image ? <Photo id={image} /> : <span className="blank"><ImagePlus size={22} /></span>}</button>
         <span><button type="button" className="btn tiny" disabled={loading} onClick={() => picker.current?.click()}>{loading ? '上传中…' : image ? '换一张' : '上传图片'}</button>{image && <button type="button" className="btn tiny" style={{ marginLeft: 6 }} onClick={() => setImage(null)}>删除</button>}</span>
         <input ref={picker} hidden type="file" accept="image/*" onChange={(e) => e.target.files?.[0] && (upload(e.target.files[0]), (e.target.value = ''))} /></div>
       <Field label="备注"><Text value={f.note} maxLength={500} onChange={set('note')} /></Field>

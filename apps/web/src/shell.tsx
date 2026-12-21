@@ -1,7 +1,9 @@
 import { ArrowLeftRight, Boxes, ChartColumn, ChevronDown, ClipboardCheck, HandCoins, History, House, KeyRound, LayoutGrid, LogOut, Package, PackageMinus, PackagePlus, Plus, ReceiptText, Settings, ShoppingCart, Store, TrendingUp, Truck, Undo2, UserCog, Users, Wallet, type LucideIcon } from 'lucide-react'
-import { useState } from 'react'
-import { Link, NavLink, Outlet, useLocation } from 'react-router'
-import { client, post } from './api'
+import { useEffect, useLayoutEffect, useState } from 'react'
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
+import { client, logout, post } from './api'
+import { Reminders } from './mobile'
+import { BACK, canGoBack, bars, nativeBars, setTabs, useBack, useTabClick, type Tab } from './native'
 import { useMe } from './session'
 import { Badge, Field, FormSheet, Menu, Page, Sheet, Text, toast, useNarrow } from './ui'
 
@@ -60,36 +62,47 @@ export const CREATE: [string, string, LucideIcon, string][] = [
 ]
 
 export async function leave() {
-  await post('/logout').catch(() => {})
+  await logout()
   client.clear()
-  location.href = '/'
+  location.replace('/')
 }
 
-async function change(company: number) {
-  await post('/choose', { company })
-  client.clear()
-  location.href = '/'
+export async function changeCompany(company: number) {
+  try {
+    await post('/choose', { company })
+    client.clear()
+    location.replace('/')
+  } catch (e) {
+    toast(e instanceof Error ? e.message : '未能切换企业，请重试', 'bad')
+  }
 }
 
 export function Shell() {
   const small = useNarrow(), { pathname } = useLocation(), { company, companies, invites, account, today } = useMe(), nav = useNav()
   const [pass, setPass] = useState(false)
   const left = Math.round((+new Date(company.expires) - +new Date(today)) / 86400000)
-  const writing = /\/new$|\/edit$/.test(pathname)
+  const writing = /\/new$|\/edit$/.test(pathname), go = useNavigate()
+  // 每换一页先给原生栏一套完整的默认值：有导航栏，除了首页都有返回，标题等页面加载出来再填。页面没加载出来、出了错，也退得回去
+  useLayoutEffect(() => bars({ nav: true, title: '', back: pathname !== '/' }), [pathname])
+  useBack(BACK.route, () => {
+    if (canGoBack()) go(-1)
+    else go('/', { replace: true })
+    return true
+  })
   return (
     <div className="shell">
       {!small && (
         <aside className="side">
           <div className="side-top">
             {companies.length > 1 || invites.length > 0
-              ? <Menu className="brand" button={<><img src="/icon.svg" alt="" /><span className="ell">{company.name}</span><ChevronDown size={15} /></>}>{() => <>{companies.map((c) => <button key={c.id} onClick={() => change(c.id)}>{c.name}{c.id === company.id && '（当前）'}</button>)}{invites.map((c) => <a key={c.id} href="/choose">{c.name} <Badge tone="main">邀请你加入</Badge></a>)}</>}</Menu>
+              ? <Menu className="brand" button={<><img src="/icon.svg" alt="" /><span className="ell">{company.name}</span><ChevronDown size={15} /></>}>{() => <>{companies.map((c) => <button key={c.id} onClick={() => changeCompany(c.id)}>{c.name}{c.id === company.id && '（当前）'}</button>)}{invites.map((c) => <a key={c.id} href="/choose">{c.name} <Badge tone="main">邀请你加入</Badge></a>)}</>}</Menu>
               : <Link className="brand" to="/" style={{ color: 'inherit' }}><img src="/icon.svg" alt="" /><span className="ell">{company.name}</span></Link>}
             <CreateMenu />
           </div>
           <nav>{nav.map((g, i) => <div key={i}>{g.title && <h3>{g.title}</h3>}{g.items.map((x) => <NavLink key={x.to} to={x.to} end={x.to === '/' || x.to === '/stock'}><x.icon size={17} />{x.name}</NavLink>)}</div>)}</nav>
           <div className="side-foot">
             <Menu className="who" button={<><span className="face">{company.member.name.slice(0, 1)}</span><span className="ell">{company.member.name}<small>{company.member.role_name}</small></span></>}>
-              {(close) => <><button onClick={() => (close(), setPass(true))}><KeyRound size={16} />修改密码</button>{account.vendor && <a href="/vendor"><Store size={16} />厂商后台</a>}<button onClick={leave}><LogOut size={16} />退出登录</button></>}
+              {(close) => <><Reminders /><button onClick={() => (close(), setPass(true))}><KeyRound size={16} />修改密码</button>{account.vendor && <a href="/vendor"><Store size={16} />厂商后台</a>}<button onClick={leave}><LogOut size={16} />退出登录</button></>}
             </Menu>
           </div>
         </aside>
@@ -98,7 +111,7 @@ export function Shell() {
         {left <= 15 && <div className={`note-bar ${left <= 3 ? 'bad' : ''}`}>使用期到 {company.expires}，还剩 {left} 天，请联系客服续费。</div>}
         <Outlet key={pathname.startsWith('/docs/') || pathname.startsWith('/parties/') ? pathname : undefined} />
       </div>
-      {small && !writing && <Tabs />}
+      {small && !writing && (nativeBars ? <NativeTabs /> : <Tabs />)}
       {pass && <Password onClose={() => setPass(false)} />}
     </div>
   )
@@ -128,6 +141,33 @@ function Tabs() {
   )
 }
 
+/** 手机 App 的底部标签：和 Tabs 一样的五个，画在原生标签栏上。“开单”还是弹出页面里的面板 */
+function NativeTabs() {
+  const { can } = useMe()
+  const go = useNavigate(), { pathname } = useLocation()
+  const [open, setOpen] = useState(false)
+  const list = CREATE.filter(([, , , p]) => can(p))
+  const docs = can('sale.view') ? 'sale' : can('buy.view') ? 'purchase' : can('stock.view') ? 'stock_in' : ''
+  const items: (Tab & { to: string })[] = [{ id: 'home', title: '首页', icon: 'house', to: '/' }]
+  if (docs) items.push({ id: 'docs', title: '单据', icon: 'doc.text', to: `/docs/${docs}` })
+  if (list.length) items.push({ id: 'create', title: '开单', icon: 'plus.circle.fill', to: '' })
+  if (!list.length || !can('stock.view')) items.push({ id: 'products', title: '商品', icon: 'shippingbox', to: '/products' })
+  if (can('stock.view')) items.push({ id: 'stock', title: '库存', icon: 'cube.box', to: '/stock' })
+  items.push({ id: 'more', title: '更多', icon: 'square.grid.2x2', to: '/more' })
+  const key = items.map((x) => x.id + x.to).join()
+  // 选中哪个标签照着实际的标签配置算：单据详情也算“单据”，几个标签指向同一页时选第一个，找不到就都不选
+  const tab = pathname === '/' ? 'home' : pathname.startsWith('/doc') ? 'docs' : items.find((x) => x.to && x.to !== '/' && pathname.startsWith(x.to))?.id ?? null
+  useEffect(() => setTabs(items.map(({ id, title, icon }) => ({ id, title, icon }))), [key])      // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => bars({ tabs: true, tab }), [tab])
+  useEffect(() => () => bars({ tabs: false }), [])
+  useTabClick((id) => {
+    const x = items.find((i) => i.id === id)
+    if (x?.id === 'create') (setOpen(true), bars({ tab }))      // “开单”只是弹面板，选中的标签还停在原处
+    else if (x && x.to !== pathname) go(x.to, { replace: x.to === '/' })
+  })
+  return open ? <Sheet title="开什么单" onClose={() => setOpen(false)}><div className="more-grid">{list.map(([t, name, Icon]) => <Link key={t} to={`/docs/${t}/new`} onClick={() => setOpen(false)}><Icon size={24} />{name}</Link>)}</div></Sheet> : null
+}
+
 /** 手机上的“更多” */
 export function More() {
   const nav = useNav(), { company, companies, invites, account } = useMe()
@@ -137,8 +177,9 @@ export function More() {
       <div className="card pad"><div className="line"><b>{company.name}</b><span className="soft">到期 {company.expires}</span></div><div className="line soft"><span>{company.member.name} · {company.member.role_name}</span><span>{account.phone}</span></div></div>
       {nav.filter((g) => g.title).map((g) => <section className="card" key={g.title}><h2>{g.title}</h2><div className="more-grid">{g.items.map((x) => <Link key={x.to} to={x.to}><x.icon size={24} />{x.name}</Link>)}</div></section>)}
       <section className="card"><div className="more-grid" style={{ paddingTop: 12 }}>
+        <Reminders />
         <button onClick={() => setPass(true)}><KeyRound size={24} />修改密码</button>
-        {companies.length > 1 && companies.filter((c) => c.id !== company.id).map((c) => <button key={c.id} onClick={() => change(c.id)}><Store size={24} />{c.name}</button>)}
+        {companies.length > 1 && companies.filter((c) => c.id !== company.id).map((c) => <button key={c.id} onClick={() => changeCompany(c.id)}><Store size={24} />{c.name}</button>)}
         {invites.map((c) => <a key={c.id} href="/choose"><Store size={24} />加入 {c.name}</a>)}
         <button onClick={leave}><LogOut size={24} />退出登录</button>
       </div></section>

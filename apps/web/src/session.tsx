@@ -1,5 +1,6 @@
-import { createContext, useContext, type ReactNode } from 'react'
+import { createContext, useContext, useLayoutEffect, type ReactNode } from 'react'
 import { useGet } from './api'
+import { changeServer, noBars, serverEditable } from './native'
 import { tillMidnight } from './format'
 import { Loading } from './ui'
 
@@ -21,9 +22,14 @@ const Box = createContext<Me | null>(null)
 export function Session({ children }: { children: (me: Me | null) => ReactNode }) {
   const { data, isPending, error, refetch } = useGet<Me | null>('/me', undefined, { stale: 60_000, every: (d) => (d?.company ? tillMidnight(d.company.now) : false) })
   if (isPending) return <Loading full />
-  if (error && error.status !== 401) return <div className="center-page"><p>{error.message}</p><button className="btn" onClick={() => refetch()}>重试</button></div>
+  if (error && error.status !== 401) return <SessionError message={error.message} retry={refetch} />
   const me = error ? null : data ?? null
   return <Box.Provider value={me}>{children(me)}</Box.Provider>
+}
+
+function SessionError({ message, retry }: { message: string; retry: () => void }) {
+  useLayoutEffect(noBars, [])
+  return <div className="center-page"><p>{message}</p><button className="btn" onClick={() => retry()}>重试</button>{serverEditable && <button className="btn" onClick={changeServer}>换服务器</button>}</div>
 }
 
 /** 进了企业以后才用：我是谁、能做什么。 */

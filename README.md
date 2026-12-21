@@ -1,6 +1,6 @@
 # ERP 2
 
-给中小企业用的在线进销存。一家企业买回去，可以给员工开多个账号，电脑和手机用浏览器打开就能用。很多家企业共用一套程序，各家的数据互相看不到。
+给中小企业用的在线进销存。一家企业买回去，可以给员工开多个账号，电脑和手机用浏览器打开就能用，也可以安装[安卓测试版](docs/content/docs/android.md)。很多家企业共用一套程序，各家的数据互相看不到。
 
 **现在能用的功能**
 
@@ -12,7 +12,7 @@
 - 打印：A4、三联单、58 和 80 毫米小票；商品和客户从 Excel 导入
 - 厂商后台：开通企业、续期、加账号、重设密码
 
-**还没有的功能**：正式会计账和报税、批次和保质期、序列号、组装拆卸、颜色尺码、积分储值、短信验证码、断网开单、手机 App。还没有上线，上线前要做的事见[上线清单](docs/content/verify/gates.md)。
+**还没有的功能**：正式会计账和报税、批次和保质期、序列号、组装拆卸、颜色尺码、积分储值、短信验证码、断网开单。还没有上线，上线前要做的事见[上线清单](docs/content/verify/gates.md)。
 
 ## 打开进销存
 
@@ -33,6 +33,8 @@ make app
 |---|---|
 | `make -j6 test-app` | 改完代码，用临时数据库跑全部测试 |
 | `make web` | 改了页面，重新打包 |
+| `make android` | 用 JDK 21 和 Android SDK 构建安卓调试 APK，见[详细步骤](docs/content/docs/android.md) |
+| `make android-check`、`make android-device` | 分别跑安卓单元测试和 lint、专用模拟器上的设备测试 |
 | `make api` | 改了接口，重新导出接口说明 |
 | `make serve` | 在本机打开开发手册，[http://127.0.0.1:1313/](http://127.0.0.1:1313/) |
 | `make verify` | 提交前：跑测试、核对接口说明、生成文档站并检查链接 |
@@ -47,6 +49,7 @@ make app
 |---|---|
 | [apps/server](apps/server) | 服务器程序，Python 和 FastAPI。记账规则在 `erp/engine.py`，表结构在 `erp/migrations/`，测试在 `tests/` |
 | [apps/web](apps/web) | 页面，React 和 TypeScript，电脑和手机共用一套 |
+| [apps/mobile/android](apps/mobile/android) | 原生导航、系统返回、相机、打印、文件、登录凭证和待办提醒 |
 | [tools](tools) | 导出接口说明、生成和检查文档站 |
 | [docs](docs) | 开发手册源文件。生成的站点不入库 |
 

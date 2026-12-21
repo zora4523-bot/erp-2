@@ -75,6 +75,7 @@ NAMES = {
     "GET /api/reports/sales": "销售统计",
     "GET /api/reports/purchases": "进货统计",
     "GET /api/reports/profit": "经营利润",
+    "GET /api/home/reminders": "当前账号和企业可见的待办数量",
     "GET /api/home": "首页的数字和图表",
     "GET /api/products/template": "商品导入模板",
     "GET /api/parties/template": "客户、供应商导入模板",

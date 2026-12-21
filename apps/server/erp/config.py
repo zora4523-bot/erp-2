@@ -23,6 +23,9 @@ TRIAL_DAYS = int(os.environ.get("ERP_TRIAL_DAYS", "30"))
 TRIAL_SEATS = int(os.environ.get("ERP_TRIAL_SEATS", "5"))
 API_DOCS = flag("ERP_API_DOCS", False)      # 打开后可以在 /api/docs-ui 看接口说明
 SESSION_DAYS = int(os.environ.get("ERP_SESSION_DAYS", "30"))
+# 手机和电脑 App 里的页面从这些地址发请求：iOS 是 capacitor://localhost，安卓是 https://localhost。它们只用凭证登录，不带 Cookie
+APP_ORIGINS = [x.strip() for x in os.environ.get("ERP_APP_ORIGINS", "capacitor://localhost,https://localhost").split(",") if x.strip()]
+MIN_APP_VERSION = os.environ.get("ERP_MIN_APP_VERSION", "")      # App 低于这个版本就请用户升级，空着不检查
 FILES_DIR = Path(os.environ.get("ERP_FILES_DIR", ROOT / ".lab/files"))
 # 附件的对象存储，S3 协议，阿里云 OSS 也能用。正式环境要填；桶要单独一个，不和数据库备份放一起
 S3_BUCKET = os.environ.get("ERP_S3_BUCKET", "")

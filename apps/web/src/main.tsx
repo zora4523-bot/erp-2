@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query'
-import { StrictMode } from 'react'
+import { StrictMode, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 import { client } from './api'
@@ -16,12 +16,15 @@ import { Products } from './pages/products'
 import { Flow, Profit, Trade } from './pages/reports'
 import { Moves, Stock } from './pages/stock'
 import { Vendor } from './pages/vendor'
+import { changeServer, restoreSession, noBars, serverEditable, useUpgrade } from './native'
 import { Session } from './session'
 import { More, Shell } from './shell'
 import './style.css'
 import { Empty, Overlays } from './ui'
 
 function App() {
+  const need = useUpgrade()
+  if (need !== null) return <Upgrade need={need} />
   return (
     <Session>
       {(me) => {
@@ -64,7 +67,20 @@ function App() {
   )
 }
 
-createRoot(document.getElementById('root')!).render(
+/** App 版本太旧，服务器不让用了 */
+function Upgrade({ need }: { need: string }) {
+  useEffect(noBars, [])
+  return (
+    <div className="login"><div className="box">
+      <h1>请升级 App</h1>
+      <p>这个版本太旧了，请到应用商店升级到{need ? ` ${need} 或更新的版本` : '最新版'}，再接着用。数据都在服务器上，升级不会丢。</p>
+      {serverEditable && <button className="btn" onClick={changeServer}>换服务器</button>}
+    </div></div>
+  )
+}
+
+const root = createRoot(document.getElementById('root')!)
+restoreSession().then(() => root.render(
   <StrictMode>
     <QueryClientProvider client={client}>
       <BrowserRouter>
@@ -73,4 +89,6 @@ createRoot(document.getElementById('root')!).render(
       </BrowserRouter>
     </QueryClientProvider>
   </StrictMode>,
-)
+)).catch(() => {
+  root.render(<div className="center-page"><p>无法初始化设备或服务器配置，请重试或联系管理员。</p><button className="btn" onClick={() => location.reload()}>重试</button></div>)
+})

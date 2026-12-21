@@ -3638,6 +3638,26 @@
     ]
    }
   },
+  "/api/home/reminders": {
+   "get": {
+    "description": "后台只需比较分类数量，暂停或换企业沿用正常鉴权。",
+    "operationId": "reminders_api_home_reminders_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "当前账号和企业可见的待办数量",
+    "tags": [
+     "库存和报表"
+    ]
+   }
+  },
   "/api/join": {
    "post": {
     "description": "另一家企业添加了他：填对那家给他的加入码才算加入。别人拿他的手机号抢先注册过，也冒充不了他。",
