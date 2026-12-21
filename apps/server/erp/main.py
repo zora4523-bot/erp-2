@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.exceptions import HTTPException
 
-from . import profit_sources, return_import, sales_activity, line_import, money_export, product_batch, transfer_log, auth, bundles, catalog, commission, config, customer_prices, db, docs, exchange, inventory_flow, invoices, money, order_report, product_kits, profit_export, reports, retail, retail_core, retail_picks, sheets, trade_compare, vendor
+from . import exchange_import, profit_sources, return_import, sales_activity, line_import, money_export, product_batch, transfer_log, auth, bundles, catalog, commission, config, customer_prices, db, docs, exchange, inventory_flow, invoices, money, order_report, product_kits, profit_export, reports, retail, retail_core, retail_picks, sheets, trade_compare, vendor
 from .rules import Stop
 
 log = logging.getLogger("erp")
@@ -27,7 +27,7 @@ async def life(app):
 
 app = FastAPI(title="ERP 2", lifespan=life, docs_url="/api/docs-ui" if config.API_DOCS else None, openapi_url="/api/openapi.json" if config.API_DOCS else None, redoc_url=None)
 # sheets 里有 /products/import 这样的固定路径，要排在 /products/{编号} 前面
-for part in (auth, sheets, profit_sources, return_import, sales_activity, line_import, money_export, product_batch, transfer_log, profit_export, docs, catalog, money, reports, retail_core, retail, retail_picks, exchange, product_kits, invoices, order_report, trade_compare, commission, inventory_flow, customer_prices, vendor, bundles):
+for part in (auth, sheets, exchange_import, profit_sources, return_import, sales_activity, line_import, money_export, product_batch, transfer_log, profit_export, docs, catalog, money, reports, retail_core, retail, retail_picks, exchange, product_kits, invoices, order_report, trade_compare, commission, inventory_flow, customer_prices, vendor, bundles):
     app.include_router(part.router)
 
 HEADERS = {
