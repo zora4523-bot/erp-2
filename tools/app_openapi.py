@@ -85,6 +85,7 @@ NAMES = {
     "GET /api/export/docs": "导出单据",
     "GET /api/export/stock": "导出库存",
     "GET /api/export/sales": "导出销售统计",
+    "GET /api/export/profit": "导出经营利润",
     "GET /api/export/statement/{ref}": "导出对账单",
     "GET /api/vendor/companies": "厂商后台：企业列表",
     "POST /api/vendor/companies": "厂商后台：开通企业",

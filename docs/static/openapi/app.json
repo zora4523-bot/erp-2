@@ -2998,6 +2998,57 @@
     ]
    }
   },
+  "/api/export/profit": {
+   "get": {
+    "operationId": "export_profit_api_export_profit_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "since",
+      "required": true,
+      "schema": {
+       "format": "date",
+       "title": "Since",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "until",
+      "required": true,
+      "schema": {
+       "format": "date",
+       "title": "Until",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "导出经营利润",
+    "tags": [
+     "Excel"
+    ]
+   }
+  },
   "/api/export/sales": {
    "get": {
     "operationId": "export_sales_api_export_sales_get",

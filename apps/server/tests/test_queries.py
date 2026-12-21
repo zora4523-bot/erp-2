@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from fastapi.routing import APIRoute
 
 from .support import Shop
-from erp import auth, catalog, docs, money, reports, sheets  # 要排在 support 后面：它先把测试用的设置准备好
+from erp import auth, catalog, docs, money, profit_export, reports, sheets  # 要排在 support 后面：它先把测试用的设置准备好
 
 
 class Queries(unittest.TestCase):
@@ -50,7 +50,7 @@ class Queries(unittest.TestCase):
 
     def test_every_filter(self):
         jobs = []
-        for r in [r for part in (auth, catalog, docs, money, reports, sheets) for r in part.router.routes]:
+        for r in [r for part in (auth, catalog, docs, money, reports, sheets, profit_export) for r in part.router.routes]:
             path = r.path.removeprefix("/api")
             if not isinstance(r, APIRoute) or "GET" not in r.methods or path.startswith("/files"):
                 continue

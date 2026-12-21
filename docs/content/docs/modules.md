@@ -21,6 +21,7 @@ type: docs
 | `erp/catalog.py` | 资料：商品、分类、客户、供应商、仓库、图片、设置、日志 |
 | `erp/reports.py` | 库存查询、收发存、销售和进货统计、经营利润、首页 |
 | `erp/sheets.py` | Excel 模板、导入和导出 |
+| `erp/profit_export.py` | 经营利润导出 Excel，复用经营利润报表口径与权限 |
 | `erp/auth.py` | 登录、注册、切换企业、加入码、员工管理、开通企业 |
 | `erp/vendor.py` | 厂商后台：开通企业、续期、改账号数、暂停、替客户重设密码 |
 | `erp/move.py` | 把一家企业整个拷到另一个业务库，或从备份库拷回来 |
@@ -53,6 +54,7 @@ type: docs
 | `test_load.py` | 很多人同时用：不超卖、不重复开单、不卡死，账始终对得上 |
 | `test_move.py` | 搬家、从备份找回一家、图片放对象存储 |
 | `test_sheets.py` | Excel 导入导出，以及算钱用的小函数 |
+| `test_profit_export.py` | 经营利润导出 Excel：口径核对、费用增减、退货、空期间、跨企业隔离与权限拒绝 |
 
 ## 工具和文档
 

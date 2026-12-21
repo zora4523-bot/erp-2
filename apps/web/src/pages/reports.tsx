@@ -45,12 +45,15 @@ export function Trade({ side }: { side: 'sales' | 'purchases' }) {
 
 /** 经营利润：一步一步算给老板看 */
 export function Profit() {
-  const { today } = useMe(), [f, set] = useFilters({ since: today.slice(0, 8) + '01', until: today }), { data: d, error } = useGet<Row>('/reports/profit', { since: f.since || '2000-01-01', until: f.until || today })
+  const { today } = useMe(), small = useNarrow(), [f, set] = useFilters({ since: today.slice(0, 8) + '01', until: today })
+  const ask = { since: f.since || '2000-01-01', until: f.until || today }
+  const { data: d, error } = useGet<Row>('/reports/profit', ask)
+  const [save, busy] = useSubmit(() => download('/export/profit', ask))
   const [all, setAll] = useState(false)
   if (error) return <Empty text={error.message} />
   const line = (name: string, x: string, sign = '', sub = false) => (sub && big(x).eq(0) && !all ? null : <div className={`sum-line ${sub ? 'sub-line' : ''}`} key={name}><span>{name}</span><span className="n">{sign === '-' && !big(x).eq(0) ? '-' : ''}{money(x)}</span></div>)
   return (
-    <Page title="经营利润">
+    <Page title="经营利润" actions={<button className="btn" aria-label="导出" disabled={busy || !d} onClick={() => save()}><Download size={16} />{!small && '导出'}</button>}>
       <div className="filters card" style={{ marginBottom: 16 }}><Range since={f.since} until={f.until} today={today} onChange={(since, until) => set({ since, until })} /></div>
       {!d ? <Loading /> : <div className="card pl">
         {line('销售额', d.sale)}{line('销售退货', d.sale_return, '-')}{line('卖出商品的成本', d.cost, '-')}
