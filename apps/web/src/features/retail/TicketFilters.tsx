@@ -71,7 +71,7 @@ function DebouncedInput({ value, placeholder, label, search, onChange, onPending
   useEffect(() => () => onPending?.(false), [onPending])
 
   return (
-    <span className={search ? 'search' : 'ticket-input-wrap'}>
+    <span className={search ? 'search' : 'ticket-input-wrap'} data-filter-pending={text !== value || undefined}>
       {search && <SearchIcon size={16} />}
       <input
         type={search ? 'search' : 'text'}

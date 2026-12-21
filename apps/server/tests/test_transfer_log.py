@@ -351,7 +351,11 @@ class TransferLogTests(unittest.TestCase):
         self.assertEqual(own_staff.get("/transfers", q=t_ab["no"])["count"], 0)
         self.assertEqual(own_staff.get("/transfers", q="可见双边AB")["count"], 0)
         self.refused(403, "不是你经手的", own_staff.get, f"/transfers/{t_ab['id']}")
-        self.assertEqual(own_staff.get(f"/transfers/{t_own['id']}")["id"], t_own["id"])
+        own_detail = own_staff.get(f"/transfers/{t_own['id']}")
+        self.assertEqual(own_detail["id"], t_own["id"])
+        self.assertTrue(own_detail["moves"])
+        self.assertTrue(all("after" not in m for m in own_detail["moves"]))
+        self.assertTrue(all("after" in m for m in s.get(f"/transfers/{t_own['id']}")["moves"]))
         self.assert_export_matches_list(own_staff)
 
         # 停用后立即拒绝

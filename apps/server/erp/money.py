@@ -266,6 +266,9 @@ async def funds(w: Work):
     rows = [dict(r) for r in await w.db.fetch("SELECT id, name, balance, is_default, note, active FROM fund ORDER BY active DESC, is_default DESC, id")]
     if not w.can("cash.view"):
         rows = [{k: r[k] for k in ("id", "name", "is_default", "active")} for r in rows if r["active"]]
+    elif w.own:
+        for row in rows:
+            row.pop("balance", None)
     return {"rows": rows}
 
 
@@ -303,6 +306,8 @@ class AdjustIn(BaseModel):
 async def adjust_fund(w: Work, ref: int, body: AdjustIn):
     """账户余额和实际对不上时改成实际数，差额留一笔流水。"""
     w.need("cash.edit")
+    if w.own:
+        raise Stop(403, "调整账户余额需要全企业资金范围")
     old = await w.db.fetchrow("SELECT name, balance FROM fund WHERE id = $1 FOR NO KEY UPDATE", ref)
     if old is None:
         raise Stop(404, "找不到这个资金账户")
@@ -335,7 +340,17 @@ async def fund_moves(w: Work, fund: int | None = None, since: dt.date | None = N
         WHERE {cond} ORDER BY m.id DESC LIMIT {a(size)} OFFSET {a((page - 1) * size)}""", *a.values)
     names = {k: v.name for k, v in CASHES.items()} | {"opening": "期初余额", "adjust": "余额调整"}
     veil = {} if w.cost else {"party_name": None, "no": None, "note": "", "cash": None, "at": None}         # 没有成本权限：看得到账户出了多少钱，看不到付给了谁、对着哪张进货单
-    return {"rows": [dict(r) | {"name": ("作废" if r["undo"] else "") + names[r["kind"]]} | (veil if r["kind"] in CASHES and CASHES[r["kind"]].party == "supplier" else {}) for r in rows], "page": page, "size": size, **sums}
+    movements = []
+    for r in rows:
+        entry = dict(r)
+        entry["name"] = ("作废" if r["undo"] else "") + names[r["kind"]]
+        if r["kind"] in CASHES and CASHES[r["kind"]].party == "supplier":
+            entry.update(veil)
+        # 即便可查看自己经手的收支，前后两笔余额之差也会暴露别人的流水。
+        if w.own:
+            entry.pop("after", None)
+        movements.append(entry)
+    return {"rows": movements, "page": page, "size": size, **sums}
 
 
 class ItemIn(BaseModel):

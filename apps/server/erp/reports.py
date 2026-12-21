@@ -467,7 +467,8 @@ async def home(w: Work):
         out["receivable"] = await w.db.fetchval("SELECT coalesce(sum(balance), 0) FROM party WHERE kind = 'customer' AND balance > 0 AND ($1::bigint IS NULL OR salesman IS NULL OR salesman = $1)", args[1])
         if w.cost:
             out["payable"] = await w.db.fetchval("SELECT coalesce(sum(balance), 0) FROM party WHERE kind = 'supplier' AND balance > 0")
-        out["funds"] = await w.db.fetchval("SELECT coalesce(sum(balance), 0) FROM fund WHERE active")
+        if not w.own:
+            out["funds"] = await w.db.fetchval("SELECT coalesce(sum(balance), 0) FROM fund WHERE active")
     out["todo"] = todo
     out["ready"] = {"products": bool(await w.db.fetchval("SELECT 1 FROM product LIMIT 1")), "docs": bool(await w.db.fetchval("SELECT 1 FROM doc WHERE type = 'sale' LIMIT 1"))}
     return out

@@ -464,6 +464,12 @@ class MoneyExportTests(unittest.TestCase):
         self.assertNotIn("老板专属客户", str(own_probe))
 
         own_moves_api = own_staff.get("/funds/moves", size=500)
+        self.assertTrue(own_moves_api["rows"])
+        self.assertNotIn("funds", own_staff.get("/home"))
+        self.assertIn("funds", s.get("/home"))
+        self.assertTrue(all("after" not in m for m in own_moves_api["rows"]))
+        self.assertTrue(all("balance" not in f for f in own_staff.get("/funds")["rows"]))
+        self.assertTrue(all("balance" in f for f in s.get("/funds")["rows"]))
         _, _, own_move_rows = self.assert_xlsx(self.export_raw(own_staff, "/export/fund-moves"), "资金流水")
         own_move_note, own_move_head, own_move_detail, own_move_totals = split_moves_sheet(own_move_rows)
         self.assertNotIn("余额", own_move_head)  # 非全数据范围绝不输出余额列

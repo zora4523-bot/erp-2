@@ -443,7 +443,7 @@ function TransferDetailSheet({ id, onClose }: { id: number; onClose: () => void 
                 {big(m.amount).gt(0) ? '+' : ''}
                 {money(m.amount)}
               </div>
-              <span className="sub n">余 {money(m.after)}</span>
+              {m.after != null && <span className="sub n">余 {money(m.after)}</span>}
             </div>
           </div>
         ))}

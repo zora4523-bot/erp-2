@@ -250,6 +250,10 @@ async def detail(w: Work, ref: int):
         sorted(visible),
     )
     void_at = max((m["at"] for m in moves if m["undo"]), default=None)
+    safe_moves = [dict(m) for m in moves]
+    if w.own or _scoped_funds(w) is not None:
+        for move in safe_moves:
+            move.pop("after", None)
     return {
         "id": r["id"],
         "no": r["no"],
@@ -270,7 +274,7 @@ async def detail(w: Work, ref: int):
         "created_at": r["created_at"],
         "void_at": void_at,
         "can_void": r["status"] == "done" and w.can("cash.edit") and (not w.own or r["maker"] == w.account),
-        "moves": [dict(m) for m in moves],
+        "moves": safe_moves,
     }
 
 

@@ -217,7 +217,7 @@ export function Search({ value, onChange, placeholder, autoFocus }: { value: str
     if (value !== sent.current) setText((sent.current = value))
   }, [value])
   return (
-    <span className="search">
+    <span className="search" data-filter-pending={text !== value || undefined}>
       <SearchIcon size={16} />
       <input type="search" value={text} autoFocus={autoFocus} placeholder={placeholder} aria-label={placeholder} onChange={(e) => setText(e.target.value)} />
       {text && <button type="button" aria-label="清空" onClick={() => setText('')}><X size={15} /></button>}

@@ -64,7 +64,7 @@ function FilterInput({
   }, [])
 
   return (
-    <span className="search" style={style}>
+    <span className="search" style={style} data-filter-pending={text !== value || undefined}>
       {icon && <SearchIcon size={16} />}
       <input
         type="search"

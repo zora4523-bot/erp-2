@@ -22,7 +22,7 @@ export function Home() {
         <Link to="/docs/sale/new"><span>开第一张销售单<small>保存后库存自动减少，客户欠款自动增加。</small></span></Link></div></section>}
       <div className="stats">
         {sale && <><Stat label="今天销售" value={short(d.day.amount)} sub={<>{gain(d.day)}<br />昨天 {short(d.yesterday.amount)}</>} to={`/docs/sale?since=${d.today}&until=${d.today}`} /><Stat label="本月销售" value={short(d.month.amount)} sub={gain(d.month)} to={can('report.view') ? '/reports/sales' : undefined} /></>}
-        {d.receivable !== undefined && <><Stat label="客户欠我们" value={short(d.receivable)} to="/parties/customer?owe=true" />{d.payable !== undefined && <Stat label="我们欠供应商" value={short(d.payable)} to="/parties/supplier?owe=true" />}<Stat label="账户里的钱" value={short(d.funds)} to="/funds" /></>}
+        {d.receivable !== undefined && <><Stat label="客户欠我们" value={short(d.receivable)} to="/parties/customer?owe=true" />{d.payable !== undefined && <Stat label="我们欠供应商" value={short(d.payable)} to="/parties/supplier?owe=true" />}{d.funds !== undefined && <Stat label="账户里的钱" value={short(d.funds)} to="/funds" />}</>}
         {d.stock_value !== undefined && <Stat label="库存金额" value={short(d.stock_value)} to="/stock" />}
       </div>
       <div className={sale && !fresh ? 'cols' : 'cols one'}>

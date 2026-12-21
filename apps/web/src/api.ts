@@ -82,6 +82,12 @@ export const refresh = () => client.invalidateQueries({ predicate: (q) => !Strin
 
 /** 下载文件：让浏览器自己处理，登录凭证在 Cookie 里。 */
 export async function download(path: string, params?: Params) {
+  // 搜索框防抖期间，页面上填的条件可能尚未传入本次导出。忽略后台页、隐藏页和其他弹窗。
+  const dialogs = document.querySelectorAll('dialog[open]')
+  const scope = dialogs.item(dialogs.length - 1) ?? document
+  if (Array.from(scope.querySelectorAll('[data-filter-pending="true"]')).some(el => el.getClientRects().length)) {
+    throw new ApiError(400, '筛选条件正在更新，请稍后再导出')
+  }
   const r = await fetch('/api' + path + query(params), { credentials: 'same-origin' })
   if (!r.ok) throw new ApiError(r.status, (await r.json().catch(() => ({}))).error ?? '导出失败')
   const name = decodeURIComponent(r.headers.get('content-disposition')?.split("UTF-8''")[1] ?? '导出.xlsx')

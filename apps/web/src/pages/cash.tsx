@@ -149,22 +149,22 @@ function Items({ onClose }: { onClose: () => void }) {
 }
 
 export function Funds() {
-  const { can, today } = useMe(), [f, set, page] = useFilters({ fund: '', since: '', until: '' }), funds = useGet('/funds'), data = useGet('/funds/moves', { ...f, page, size: 30 }), d = data.data
+  const { can, today, own } = useMe(), [f, set, page] = useFilters({ fund: '', since: '', until: '' }), funds = useGet('/funds'), data = useGet('/funds/moves', { ...f, page, size: 30 }), d = data.data
   const [form, setForm] = useState<{ what: string; fund?: Row } | null>(null), rows: Row[] = funds.data?.rows ?? []
   return (
     <Page title="资金账户" actions={<><Link className="btn" to="/funds/transfers">调拨记录</Link><MoneyExport kind="funds" disabled={!funds.data || !!funds.error} />{can('cash.edit') && <button className="btn" onClick={() => setForm({ what: 'move' })}><ArrowLeftRight size={16} />互转</button>}{can('setting.edit') && <button className="btn main" onClick={() => setForm({ what: 'fund' })}><Plus size={16} />新建账户</button>}</>}>
       <div className="stats" style={{ marginBottom: 16 }}>
-        <button className="stat" onClick={() => set({ fund: '' })} style={f.fund ? undefined : { borderColor: 'var(--main)' }}><span>全部账户</span><b>{money(rows.reduce((a, r) => a.plus(big(r.balance)), big(0)).toString())}</b></button>
-        {rows.filter((r) => r.active).map((r) => <button className="stat" key={r.id} onClick={() => set({ fund: String(r.id) })} style={f.fund === String(r.id) ? { borderColor: 'var(--main)' } : undefined}><span>{r.name}{r.is_default && '（默认）'}</span><b className={big(r.balance).lt(0) ? 'bad-text' : ''}>{money(r.balance)}</b></button>)}
+        <button className="stat" onClick={() => set({ fund: '' })} style={f.fund ? undefined : { borderColor: 'var(--main)' }}><span>全部账户</span><b>{own ? '本人经手范围' : money(rows.reduce((a, r) => a.plus(big(r.balance)), big(0)).toString())}</b></button>
+        {rows.filter((r) => r.active).map((r) => <button className="stat" key={r.id} onClick={() => set({ fund: String(r.id) })} style={f.fund === String(r.id) ? { borderColor: 'var(--main)' } : undefined}><span>{r.name}{r.is_default && '（默认）'}</span>{!own && <b className={big(r.balance).lt(0) ? 'bad-text' : ''}>{money(r.balance)}</b>}</button>)}
       </div>
       <div className="card">
         <div className="filters"><MoneyExport kind="fund-moves" params={f} disabled={!d || !!data.error} /><h2>{rows.find((r) => String(r.id) === f.fund)?.name ?? '全部账户'}流水</h2><Range since={f.since} until={f.until} today={today} onChange={(since, until) => set({ since, until })} /><span className="push" />
-          {f.fund && can('setting.edit') && <><button className="btn" onClick={() => setForm({ what: 'adjust', fund: rows.find((r) => String(r.id) === f.fund) })}>余额不对，调整</button><button className="btn" onClick={() => setForm({ what: 'fund', fund: rows.find((r) => String(r.id) === f.fund) })}><Pencil size={15} />修改</button></>}</div>
+          {f.fund && can('setting.edit') && <>{!own && <button className="btn" onClick={() => setForm({ what: 'adjust', fund: rows.find((r) => String(r.id) === f.fund) })}>余额不对，调整</button>}<button className="btn" onClick={() => setForm({ what: 'fund', fund: rows.find((r) => String(r.id) === f.fund) })}><Pencil size={15} />修改</button></>}</div>
         {d && d.count > 0 && <div className="sums"><span>收入 <b>{money(d.income)}</b></span><span>支出 <b>{money(d.outgo)}</b></span></div>}
         <List data={data} to={(r) => (r.cash ? `/cash?open=${r.cash}` : null)} onPage={(n) => set({ page: String(n) })} empty="没有流水"
           columns={[{ title: '日期', show: (r) => <>{r.date}{r.at && <span className="sub">记于 {time(r.at)}</span>}</> }, { title: '账户', show: (r) => r.fund_name }, { title: '业务', show: (r) => <>{r.name}<span className="sub">{r.no}</span></> }, { title: '对方或项目', show: (r) => r.party_name ?? r.item_name }, { title: '备注', show: (r) => r.note },
-            { title: '金额', num: true, show: (r) => <span className={`strong ${big(r.amount).lt(0) ? 'bad-text' : 'ok-text'}`}>{big(r.amount).gt(0) && '+'}{money(r.amount)}</span> }, { title: '余额', num: true, show: (r) => money(r.after) }]}
-          card={(r) => <><div className="line"><b className="ell">{r.party_name ?? r.item_name ?? r.name}</b><span className={`amount ${big(r.amount).lt(0) ? 'bad-text' : 'ok-text'}`}>{big(r.amount).gt(0) && '+'}{money(r.amount)}</span></div><div className="line soft"><small>{r.fund_name} · {r.name}</small><small>余 {money(r.after)}</small></div><small className="mute">{r.date} {r.note}</small></>} />
+            { title: '金额', num: true, show: (r) => <span className={`strong ${big(r.amount).lt(0) ? 'bad-text' : 'ok-text'}`}>{big(r.amount).gt(0) && '+'}{money(r.amount)}</span> }, ...(!own ? [{ title: '余额', num: true, show: (r: Row) => money(r.after) }] : [])]}
+          card={(r) => <><div className="line"><b className="ell">{r.party_name ?? r.item_name ?? r.name}</b><span className={`amount ${big(r.amount).lt(0) ? 'bad-text' : 'ok-text'}`}>{big(r.amount).gt(0) && '+'}{money(r.amount)}</span></div><div className="line soft"><small>{r.fund_name} · {r.name}</small>{!own && <small>余 {money(r.after)}</small>}</div><small className="mute">{r.date} {r.note}</small></>} />
       </div>
       {form?.what === 'move' && <CashForm type="move" onClose={() => setForm(null)} />}
       {form?.what === 'fund' && <FundForm fund={form.fund} onClose={() => setForm(null)} />}
