@@ -52,7 +52,9 @@ make -j6 test-app
 | 命令 | 结果 |
 |---|---|
 | `make app` | 在本机打开带示例数据的进销存 |
-| `make -j6 test-app` | 用临时数据库跑全部测试 |
+| `make -j6 test-app` | 用临时数据库跑全部服务端测试 |
+| `make test-web` | 核对收银计价、挂单、权限和销售曲线 |
+| `make test-migrations` | 用合成脚本测试迁移检查工具 |
 | `make test-app-move` | 验证搬库、单企业恢复和附件 |
 | `make web` | 改了页面以后重新打包 |
 | `make api` | 改了接口以后，重新导出[接口说明](/api/app/) |

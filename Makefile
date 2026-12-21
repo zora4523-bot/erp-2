@@ -5,10 +5,10 @@ PORT ?= 1313
 HOST ?= 127.0.0.1
 APP_PORT ?= 8000
 
-.PHONY: help app app-setup web test test-app api api-check docs serve verify
+.PHONY: help app app-setup web test test-app test-web test-migrations api api-check docs serve verify
 
 help:
-	@printf '%s\n' 'make app-setup           安装进销存要用的东西（只要一次）' 'make app                 打开进销存，带示例数据' 'make -j6 test-app        进销存的全部测试' 'make web                 改过页面以后重新打包' 'make api                 改过接口以后重新导出接口说明' 'make serve               本地文档站' 'make docs / make verify  生成文档站 / 测试、核对接口说明并检查文档'
+	@printf '%s\n' 'make app-setup           安装进销存要用的东西（只要一次）' 'make app                 打开进销存，带示例数据' 'make -j6 test-app        进销存的服务端测试' 'make test-web            前端业务规则测试' 'make test-migrations     跨工作树的迁移检查工具测试' 'make web                 改过页面以后重新打包' 'make api                 改过接口以后重新导出接口说明' 'make serve               本地文档站' 'make docs / make verify  生成文档站 / 测试、核对接口说明并检查文档'
 
 app-setup:
 	"$(PYTHON)" -m venv .venv-app
@@ -21,7 +21,13 @@ app:
 web:
 	cd apps/web && npm run build
 
-test: test-app
+test: test-app test-web test-migrations
+
+test-web:
+	node --test apps/web/tests/*.test.mjs
+
+test-migrations:
+	"$(APP_PY)" -B -m unittest discover -s tools/migration_check/tests
 
 test-app: $(SUITES:%=test-app-%)
 

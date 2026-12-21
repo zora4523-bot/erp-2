@@ -8,6 +8,7 @@ import {
   canApproveSale, MAX_HOLDS, holdTotal, lineAmount, loadHolds, resolveRetailPrice, roundDownDiscount, saveHolds, uid, unitFactor,
   type CartLine, type CheckoutResult, type HeldTicket, type PriceResolver, type PricingContext,
 } from './model'
+import { useScanQueue } from '../useScanQueue'
 import { KitPicker, kitGroups, scanKit, withoutItem, type KitItem } from '../KitPicker'
 import { TicketDetail } from './TicketDetail'
 
@@ -52,7 +53,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
   const live = useRef(lines)
   const setLines = (x: CartLine[] | ((all: CartLine[]) => CartLine[])) => showLines((live.current = typeof x === 'function' ? x(live.current) : x))
   const scanRef = useRef<HTMLInputElement>(null)
-  const queue = useRef<Promise<unknown>>(Promise.resolve())
+  const { enqueue, scanning } = useScanQueue()
   const same = useSame<Row>()
 
   useEffect(() => {
@@ -123,6 +124,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
       editLine(found.uid, { qty: plain(big(found.qty).plus(1).toString()) })
       return
     }
+    if (live.current.length >= 500) return toast('每张单最多 500 行，请先结清当前小票', 'bad')
     const q = priceResolver(p, unit, pricingCtx)
     const next: CartLine = {
       uid: uid(),
@@ -167,8 +169,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
     return true
   }
 
-  const scan = (code: string) =>
-    (queue.current = queue.current.then(() => lookBarcode(code), () => lookBarcode(code))) as Promise<boolean>
+  const scan = (code: string) => enqueue(() => lookBarcode(code))
 
   const locked = (l: CartLine) =>
     !!l.kit || !canPrice && !!info[l.product] && (!!info[l.product].tier_price?.[l.unit] || big(info[l.product].retail_price).gt(0) || big(info[l.product].trade_price).gt(0))
@@ -191,7 +192,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
     setKey(newKey())
     setParty(walkin ? { id: walkin.id, name: walkin.name, walkin: true, level: walkin.level ?? 'retail' } : null)
     lastParty.current = null
-    scanRef.current?.focus()
+    requestAnimationFrame(() => scanRef.current?.focus())
   }
 
   const persistHolds = (next: HeldTicket[]) => {
@@ -283,6 +284,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
   })
 
   const [checkout, busy] = useSubmit(async () => {
+    if (scanning) throw new Error('请等条码查询完成后再结账')
     if (!canCheckout) throw new Error('你没有零售结账权限，请联系管理员开通销售与审核权限')
     if (!party) throw new Error('请选择客户')
     if (!warehouse) throw new Error('请选择仓库')
@@ -326,6 +328,8 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
     }
   })
 
+  const updating = busy || resuming || scanning
+  const canSettle = canCheckout && !updating && lines.length > 0 && !!got.data && !!party && lastParty.current === party.id
   if (homesQ.error || fundsQ.error || custsQ.error) {
     const err = (homesQ.error ?? fundsQ.error ?? custsQ.error)!
     return <Empty text={err.message}><button className="btn" onClick={() => (homesQ.refetch(), fundsQ.refetch(), custsQ.refetch())}>重试</button></Empty>
@@ -366,7 +370,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
         </div>
       )}
 
-      <div className="retail-pos">
+      <div className="retail-pos" inert={busy || resuming}>
         <div className="card">
           <div className="retail-scan">
             <span className="retail-scan-box">
@@ -480,10 +484,11 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
           )}
 
           <div className="add-line">
-            <button type="button" className="btn tiny" disabled={!lines.length} onClick={holdCurrent}><Pause size={14} />挂单</button>
-            <button type="button" className="btn tiny" onClick={() => setHoldsOpen(true)}><Play size={14} />取单{holds.length > 0 && ` (${holds.length})`}</button>
-            <button type="button" className="btn tiny" disabled={!lines.length && !discount && !note} onClick={async () => (await ask({ title: '清空当前购物栏？', ok: '清空', danger: true })) && clearCart()}>清空</button>
+            <button type="button" className="btn tiny" disabled={updating || !lines.length} onClick={holdCurrent}><Pause size={14} />挂单</button>
+            <button type="button" className="btn tiny" disabled={updating} onClick={() => setHoldsOpen(true)}><Play size={14} />取单{holds.length > 0 && ` (${holds.length})`}</button>
+            <button type="button" className="btn tiny" disabled={updating || (!lines.length && !discount && !note)} onClick={async () => (await ask({ title: '清空当前购物栏？', ok: '清空', danger: true })) && clearCart()}>清空</button>
             <span className="push" />
+            {scanning && <span role="status" className="soft">扫码中…</span>}
             {lines.length > 0 && <span className="soft">共 {new Set(lines.map((l) => l.product)).size} 种，{showQty(pieces.toString())} 件</span>}
           </div>
         </div>
@@ -492,6 +497,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
           <div className="retail-meta">
             <Field label="客户">
               <Combo
+                disabled={scanning}
                 text={party?.name ?? ''}
                 placeholder="选择客户（默认散客）"
                 load={(q, more) => ['/parties', { kind: 'customer', q, size: more.size, hot: true }]}
@@ -506,7 +512,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
               </div>
             )}
             <Field label="仓库">
-              <Pick aria-label="仓库" value={warehouse} onChange={(v) => setWarehouse(Number(v))} options={mine.map((w) => [w.id, w.name])} />
+              <Pick disabled={scanning} aria-label="仓库" value={warehouse} onChange={(v) => setWarehouse(Number(v))} options={mine.map((w) => [w.id, w.name])} />
             </Field>
             <Field label="收款账户">
               <div className="retail-funds">
@@ -538,7 +544,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
             {!canPrice && discBig.gt(maxRound) && <small className="bad-text">无改价权限，整单优惠不能超过抹零 {money(maxRound.toString())}</small>}
             <div className="sum-line total"><span>实收</span><b>¥{money(total.toString())}</b></div>
             {estPoints.gt(0) && <div className="sum-line"><span>预计本单积分</span><span className="ok-text strong">+{showQty(estPoints.toString())}</span></div>}
-            <button type="button" className="btn main big block" disabled={busy || !canCheckout || !lines.length} onClick={() => checkout()}>
+            <button type="button" className="btn main big block" disabled={!canSettle} onClick={() => checkout()}>
               {busy ? '结算中…' : `结算 ¥${money(total.toString())}`}
             </button>
           </div>
@@ -549,8 +555,8 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
         <div className="retail-sticky">
           <span className="amount">实收 ¥{money(total.toString())}</span>
           <span className="push" />
-          <button type="button" className="btn" onClick={holdCurrent}>挂单</button>
-          <button type="button" className="btn main" disabled={busy || !canCheckout} onClick={() => checkout()}>
+          <button type="button" className="btn" disabled={updating} onClick={holdCurrent}>挂单</button>
+          <button type="button" className="btn main" disabled={!canSettle} onClick={() => checkout()}>
             {busy ? '结算中…' : '结算'}
           </button>
         </div>

@@ -42,11 +42,18 @@ Content-Type: application/json
 
 - `key` 由调用方生成，每张新单一个，重试时不变。
 - `type` 可以是 `sale` 销售单、`sale_return` 销售退货、`sale_order` 销售订单、`purchase` 进货单、`purchase_return` 进货退货、`purchase_order` 进货订单、`stock_in` 其他入库、`stock_out` 其他出库、`transfer` 调拨、`count` 盘点。
-- 销售类单据按填的价格算。没有改价权限的人，价格只能是资料里的批发价或零售价、这个客户的上次成交价，原单上的价、适用的客户等级价或通过整组校验的套餐价，否则拒绝；低于最低售价另要权限。看不到成本的人开进货类单据时不用填价格，服务器按原单或商品进价算。单位换算和金额合计都以服务器算的为准。
+- 销售类单据按填的价格算。没有改价权限的人，价格只能是资料里的批发价或零售价、这个客户的上次成交价、原单上的价、适用的客户等级价或通过整组校验的套餐价，否则拒绝；低于最低售价另要权限。看不到成本的人开进货类单据时不用填价格，服务器按原单或商品进价算。单位换算和金额合计都以服务器算的为准。
 - `approve: true` 表示保存后直接审核。企业关掉“保存就生效”时，只有有审核权限的人才能这样做。
 - 退货和订单转单要带 `src`（原单）和每行的 `src_line`（原单第几行）。先用 `GET /api/docs/{原单}/turn?to=sale_return` 取出还能退的行。
 
 审核、反审核、作废都用 `POST /api/docs/{编号}/act`，内容 `{"do": "approve"}`，`do` 还可以是 `unapprove`、`void`，订单还有 `close` 终止和 `reopen` 恢复。
+
+### 零售和积分
+
+- 收银用 `POST /api/retail/checkout`，带同一客户、仓库、商品和实收金额。扫码添加的套餐应保留 `kits` 中的版本、套数、价格类型及连续行范围。
+- 查询小票用 `GET /api/retail/tickets`，按商品查看时加 `detail=true`。普通单据详情返回 `ticket_kind` 时，按 `can.retail_return` 和 `can.exchange` 显示专用入口。
+- 原单退款先提交 `POST /api/retail/return/preview`，带原单编号、行号和本次退货数量。确认金额、退款账户和积分后再提交 `POST /api/retail/return`。同一份退款重试要沿用原来的 `key`。
+- 用 `GET /api/retail/points/{客户编号}` 核对可用积分，使用 `POST /api/exchanges` 保存兑换，状态操作走 `POST /api/exchanges/{编号}/act`。兑换单与零售小票的状态限制见[收银、退货和对账](/business/retail/)。
 
 ## 出错时
 

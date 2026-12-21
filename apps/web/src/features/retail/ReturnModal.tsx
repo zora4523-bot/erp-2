@@ -94,7 +94,7 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
     }
   })
 
-  const canDo = canApproveSale(me)
+  const canDo = canApproveSale(me, 'sale_return')
   const fillAll = (yes: boolean) => mutate(() => {
     const next: Record<number, string> = {}
     for (const l of lines) {
@@ -141,7 +141,7 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
         </div>
       ) : !canDo ? (
         <Empty text="你没有零售退货结清权限（需要开销售单且具备审核权限，或开启“保存就生效”）" />
-      ) : d.type !== 'sale' || d.status !== 'done' ? (
+      ) : d.ticket_kind !== 'sale' || d.status !== 'done' ? (
         <Empty text="只能对已生效的零售销售小票办理退货" />
       ) : !refundable.length ? (
         <Empty text="这张小票的商品已经全部退完，没有剩余可退数量" />

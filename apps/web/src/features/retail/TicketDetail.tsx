@@ -23,9 +23,8 @@ export function TicketDetail({ id, points, onClose, onReturn }: Props) {
     onClose()
   })
 
-  const canRet = !!d && d.type === 'sale' && d.status === 'done'
-    && d.lines.some((x: Row) => big(x.base).gt(x.done))
-    && canApproveSale(me) && !!onReturn
+  const canRet = d?.can?.retail_return
+    && canApproveSale(me, 'sale_return') && !!onReturn
 
   const foot = d ? (
     <>

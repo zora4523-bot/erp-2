@@ -1,7 +1,7 @@
 import Big from 'big.js'
 import type { KitTag } from '../KitPicker'
 import type { Row } from '../../api'
-import { amount, big, half, plain } from '../../format'
+import { amount, big, half, plain } from '../../format.ts'
 
 export type CartLine = {
   uid: string
@@ -86,8 +86,13 @@ export function maxReturnQty(base: string | number, done: string | number, facto
   return left.div(big(factor).gt(0) ? factor : 1).round(6, Big.roundDown)
 }
 
-export function canApproveSale(me: { can: (p: string) => boolean; settings: { auto_approve: boolean } }): boolean {
-  return me.can('sale.view') && me.can('sale.edit') && (me.can('sale.approve') || !!me.settings.auto_approve)
+type Review = 'default' | 'manual' | 'auto'
+type RetailAccess = { can: (p: string) => boolean; settings: { auto_approve: boolean; sale_review?: Review; sale_return_review?: Review } }
+
+export function canApproveSale(me: RetailAccess, kind: 'sale' | 'sale_return' = 'sale'): boolean {
+  const rule = kind === 'sale' ? me.settings.sale_review : me.settings.sale_return_review
+  const automatic = !rule || rule === 'default' ? me.settings.auto_approve : rule === 'auto'
+  return me.can('sale.view') && me.can('sale.edit') && (me.can('sale.approve') || automatic)
 }
 
 // ---------- sessionStorage 挂单（仅存最小字段，不存客户个人信息与余额） ----------

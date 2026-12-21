@@ -11,7 +11,7 @@ import { Empty, Page } from '../ui'
 
 export default function Retail() {
   const me = useMe()
-  const canCheckout = canApproveSale(me)
+  const canCheckout = canApproveSale(me), canRefund = canApproveSale(me, 'sale_return')
   const [search, setSearch] = useSearchParams()
   const [tab, setTab] = useState<'pos' | 'tickets'>(() =>
     search.get('tab') === 'tickets' || !canCheckout ? 'tickets' : 'pos',
@@ -52,20 +52,20 @@ export default function Retail() {
     >
       {canCheckout && (
         <div hidden={tab !== 'pos'}>
-          <PosWorkspace key={`${me.company.id}:${me.account.id}:${me.company.edition}:${me.company.generation}`} onReturn={setRetSrc} />
+          <PosWorkspace key={`${me.company.id}:${me.account.id}:${me.company.edition}:${me.company.generation}`} onReturn={canRefund ? setRetSrc : undefined} />
         </div>
       )}
       {(tab === 'tickets' || !canCheckout) && (
-        <TicketList kind="sale" onReturn={canCheckout ? setRetSrc : undefined} />
+        <TicketList kind="sale" onReturn={canRefund ? setRetSrc : undefined} />
       )}
-      {canCheckout && retSrc !== null && <ReturnModal src={retSrc} onClose={() => setRetSrc(null)} />}
+      {canRefund && retSrc !== null && <ReturnModal src={retSrc} onClose={() => setRetSrc(null)} />}
     </Page>
   )
 }
 
 export function RetailReturns() {
   const me = useMe()
-  const canCheckout = canApproveSale(me)
+  const canRefund = canApproveSale(me, 'sale_return')
   const [search, setSearch] = useSearchParams()
   const [tab, setTab] = useState<'returns' | 'pick'>('returns')
   const [retSrc, setRetSrc] = useState<number | null>(() => {
@@ -98,7 +98,7 @@ export function RetailReturns() {
       title="零售退货"
       actions={(
         <>
-          {canCheckout && (
+          {canRefund && (
             <div className="chips">
               <button type="button" className={`chip ${tab === 'returns' ? 'on' : ''}`} onClick={() => setTab('returns')}>
                 <ReceiptText size={14} style={{ verticalAlign: -2, marginRight: 4 }} />退货记录
@@ -112,13 +112,13 @@ export function RetailReturns() {
         </>
       )}
     >
-      {!canCheckout && (
+      {!canRefund && (
         <div className="retail-warn">
           当前账号仅可查看零售退货记录，不能办理退货退款（需要“开销售单”且具备“审核销售单”权限，或开启“保存就生效”）。
         </div>
       )}
 
-      {tab === 'pick' && canCheckout ? (
+      {tab === 'pick' && canRefund ? (
         <div className="stack">
           <div className="retail-warn" style={{ marginBottom: 0 }}>
             选择下方可退的零售小票，系统将按原单剩余可退数量核算应退金额与扣回积分。
@@ -129,7 +129,7 @@ export function RetailReturns() {
         <TicketList kind="sale_return" />
       )}
 
-      {canCheckout && retSrc !== null && (
+      {canRefund && retSrc !== null && (
         <ReturnModal
           src={retSrc}
           onClose={closeReturn}

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { api, ApiError, newKey, post, put, query, refresh, useGet, type Row } from '../api'
 import { amount, big, half, money, packed, plain, price as showPrice, qty as showQty } from '../format'
+import { useScanQueue } from '../features/useScanQueue'
 import { KitPicker, kitGroups, markSavedKits, scanKit, withoutItem, type KitItem, type KitTag } from '../features/KitPicker'
 import { KINDS, REASONS } from '../kinds'
 import { useMe } from '../session'
@@ -194,8 +195,8 @@ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; 
     setLines((all) => [...all, ...items])
   }
   /** 扫码枪：扫到就加一行，再扫一次数量加 1，光标不动，可以连续扫；扫得快就排队一个个查 */
-  const queue = useRef<Promise<unknown>>(Promise.resolve())
-  const scan = (code: string, sure = /^\d{8,}$/.test(code)) => (queue.current = queue.current.then(() => look(code, sure), () => look(code, sure))) as Promise<boolean>
+  const { enqueue, scanning } = useScanQueue()
+  const scan = (code: string, sure = /^\d{8,}$/.test(code)) => enqueue(() => look(code, sure))
   const look = async (code: string, sure: boolean) => {
     const r = await api('GET', '/products' + query({ code, size: 2, ...ctx })).catch((e: Error) => (toast(`${code} 没加上：${e.message}`, 'bad'), null))
     if (!r) return true
@@ -244,6 +245,7 @@ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; 
   }))
 
   const [save, busy] = useSubmit(async (approve: boolean, print = false) => {
+    if (scanning) throw new Error('请等条码查询完成后再保存')
     if (k.party && !head.party) throw new Error(k.party === 'customer' ? '请选择客户' : '请选择供应商')
     if (type === 'transfer' && !head.to_warehouse) throw new Error('请选择调入仓库')
     if (!lines.length) throw new Error('还没有添加商品')
@@ -312,15 +314,15 @@ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; 
   return (
     <Page title={id ? `修改${k.name}` : `新开${k.name}`} back sub={start.src ? <Badge tone="main">来自 {start.src_no}</Badge> : undefined}>
       <div className="editor">
-        {restored && <div className="restored"><span>已恢复上次没保存的内容。</span><button className="link" onClick={again}>重新开一张</button></div>}
+        {restored && <div className="restored"><span>已恢复上次没保存的内容。</span><button className="link" disabled={scanning} onClick={again}>重新开一张</button></div>}
         <div className="card">
           <div className="head-grid">
             {k.party && <Field must label={k.party === 'customer' ? '客户' : '供应商'} hint={owed || undefined}>
-              <Combo text={head.party_name} disabled={!!start.src} autoFocus={!small && !head.party} placeholder={k.party === 'customer' ? '选择客户' : '选择供应商'} load={(q, more) => ['/parties', { kind: k.party, q, size: more.size, hot: true }]} onPick={choose}
+              <Combo text={head.party_name} disabled={scanning || !!start.src} autoFocus={!small && !head.party} placeholder={k.party === 'customer' ? '选择客户' : '选择供应商'} load={(q, more) => ['/parties', { kind: k.party, q, size: more.size, hot: true }]} onPick={choose}
                 show={(r) => <span className="opt"><span>{r.name}<small>{r.phone}</small></span>{r.balance !== undefined && !big(r.balance).eq(0) && <span className="side-info">{big(r.balance).gt(0) ? `欠 ${money(r.balance)}` : `余 ${money(big(r.balance).abs().toString())}`}</span>}</span>}
                 onNew={can(`${k.party}.edit`) ? (name) => setFresh({ what: 'party', name }) : undefined} />
             </Field>}
-            <Field label={type === 'transfer' ? '调出仓库' : k.stock === 1 ? '入库仓库' : k.stock === -1 ? '出库仓库' : '仓库'}><Pick value={head.warehouse} onChange={(v) => set({ warehouse: Number(v) })} options={mine.map((w) => [w.id, w.name])} disabled={count && lines.length > 0} /></Field>
+            <Field label={type === 'transfer' ? '调出仓库' : k.stock === 1 ? '入库仓库' : k.stock === -1 ? '出库仓库' : '仓库'}><Pick value={head.warehouse} onChange={(v) => set({ warehouse: Number(v) })} options={mine.map((w) => [w.id, w.name])} disabled={scanning || (count && lines.length > 0)} /></Field>
             {type === 'transfer' && <Field label="调入仓库" must><Pick value={head.to_warehouse} empty="请选择" onChange={(v) => set({ to_warehouse: Number(v) || null })} options={homes.filter((w) => w.active && w.id !== head.warehouse).map((w) => [w.id, w.name])} /></Field>}
             {REASONS[type] && <Field label="类型"><Pick value={head.reason} onChange={(reason) => set({ reason })} options={Object.entries(REASONS[type])} /></Field>}
             <Field label="日期"><Text type="date" value={head.date ?? today} max={today} onChange={(date) => set({ date: date || null })} /></Field>
@@ -390,10 +392,11 @@ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; 
         </div></div>
       </div>
       <div className="save-bar">
+        {scanning && <span className="soft" role="status">扫码中…</span>}
         {priced && <span className="amount">{small ? '' : '合计 '}¥{money(total.toString())}</span>}
         <span className="push" />
-        {approve ? <><button className="btn" disabled={busy} onClick={() => save(false)}>存草稿</button>{!small && k.party && <button className="btn" disabled={busy} onClick={() => save(true, true)}>保存并打印</button>}<button className="btn main" disabled={busy} onClick={() => save(true)}>{busy ? '保存中…' : k.verb}</button></>
-          : <button className="btn main" disabled={busy} onClick={() => save(false)}>{busy ? '保存中…' : '保存，等待审核'}</button>}
+        {approve ? <><button className="btn" disabled={busy || scanning} onClick={() => save(false)}>存草稿</button>{!small && k.party && <button className="btn" disabled={busy || scanning} onClick={() => save(true, true)}>保存并打印</button>}<button className="btn main" disabled={busy || scanning} onClick={() => save(true)}>{busy ? '保存中…' : k.verb}</button></>
+          : <button className="btn main" disabled={busy || scanning} onClick={() => save(false)}>{busy ? '保存中…' : '保存，等待审核'}</button>}
       </div>
       {fresh?.what === 'party' && <PartyForm kind={k.party!} name={fresh.name} onClose={() => setFresh(null)} onDone={async (ref) => choose(await api('GET', `/parties/${ref}`))} />}
       {fresh?.what === 'product' && <ProductForm name={fresh.name} onClose={() => setFresh(null)} onDone={async (ref) => {

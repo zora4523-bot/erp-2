@@ -43,7 +43,7 @@ export function TicketList({ kind, onReturn, pickMode }: Props) {
   }, { keep: false })
 
   const d = data.data
-  const canRet = isSale && !!onReturn && canApproveSale(me)
+  const canRet = isSale && !!onReturn && canApproveSale(me, 'sale_return')
   const reset = (fn: () => void) => { fn(); setPage(1) }
 
   const ptsText = (v: string) => (big(v).gt(0) ? `+${qty(v)}` : qty(v))
