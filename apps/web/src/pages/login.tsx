@@ -78,7 +78,7 @@ export function Login() {
       <form onSubmit={go}>
         <div className="logo"><img src="/icon.svg" alt="" /><div><h1>进销存</h1><span className="mute">{join ? '注册后可以免费试用' : '进货、销售、库存、收付款'}</span></div></div>
         {join && <><Field label="企业名称"><Text value={f.company} onChange={set('company')} placeholder="例如：王记批发部" autoFocus required /></Field><Field label="你的名字"><Text value={f.name} onChange={set('name')} autoComplete="name" required /></Field></>}
-        {serverEditable && <Field label="服务器地址" hint={platform === 'android' ? '本机调试用 http://127.0.0.1:8000' : '测试用，例如 http://192.168.1.5:8000'}><Text value={address} onChange={(v) => (setAddress(v), setWrong(''))} onBlur={check} disabled={busy} inputMode="url" autoCapitalize="none" autoCorrect="off" required /></Field>}
+        {serverEditable && <Field label="服务器地址" hint={platform === 'ios' ? '请输入 HTTPS 地址，模拟器调试可用 http://127.0.0.1:8000' : platform === 'android' ? '本机调试用 http://127.0.0.1:8000' : '测试用，例如 http://192.168.1.5:8000'}><Text value={address} onChange={(v) => (setAddress(v), setWrong(''))} onBlur={check} disabled={busy} inputMode="url" autoCapitalize="none" autoCorrect="off" required /></Field>}
         <Field label="手机号"><Text value={f.phone} onChange={(v) => set('phone')(v.replace(/\D/g, '').slice(0, 11))} inputMode="numeric" autoComplete="username" autoFocus={!join && platform !== 'ios' && platform !== 'android'} required /></Field>
         <Field label="密码" hint={join ? '至少 8 位' : undefined}><Text type="password" value={f.password} onChange={set('password')} autoComplete={join ? 'new-password' : 'current-password'} required /></Field>
         {wrong && <p className="wrong" role="alert">{wrong}</p>}

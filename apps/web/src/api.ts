@@ -1,5 +1,6 @@
 import { QueryClient, useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { device } from './android'
+import { iosVault } from './ios'
 import { credential, inApp, save, server, serverError } from './native'
 import * as update from './update'
 
@@ -55,7 +56,7 @@ async function send(method: string, path: string, body?: BodyInit, json = false,
   const address = server(), session = credential.get()
   const r = await fetch(address + '/api' + path, {
     method, credentials, headers: headers(json), body, signal, redirect: inApp ? 'error' : 'follow',
-    keepalive: !!device && path === '/logout',
+    keepalive: !!(device || iosVault) && path === '/logout',
   })
   if (inApp && (address !== server() || session !== credential.get())) throw new ApiError(401, '登录状态已改变')
   update.seen(r)
@@ -67,10 +68,10 @@ async function send(method: string, path: string, body?: BodyInit, json = false,
   return r
 }
 
-/** 安卓先发出注销请求，随即清除设备凭证和后台任务。服务器无响应也能退回登录页。 */
+/** 手机先发出注销请求，随即清除设备凭证。服务器无响应也能退回登录页。 */
 export async function logout() {
   const revoking = send('POST', '/logout').catch(() => {})
-  if (!device) await revoking
+  if (!device && !iosVault) await revoking
   await credential.set(null)
 }
 

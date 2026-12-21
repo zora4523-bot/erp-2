@@ -64,7 +64,7 @@ function Frame({ title, paper, children, bar, onPrint }: { title: string; paper:
   useEffect(() => bars({ nav: false, tabs: false, back: true }), [])      // 打印页有自己的“关闭”和“打印”，不要原生的栏
   const [run, busy] = useSubmit(async (bluetooth: boolean) => {
     if (await print(bluetooth ? receipt(paper) : undefined)) await onPrint?.()
-    else if (!printer) toast(platform === 'ios' ? 'App 里还不能打印，请先在电脑上打印这张单' : '当前设备未提交打印任务', 'bad')      // iOS 接上 AirPrint 之前
+    else if (!printer && platform !== 'ios') toast('当前设备未提交打印任务', 'bad')
   })
   useBack(BACK.guard, () => busy)
   const zoom = Math.min(1, (useWidth() - 24) / ((parseInt(SIZES[paper.split(' ').at(-1)!].width) * 96) / 25.4))

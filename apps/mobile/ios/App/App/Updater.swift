@@ -12,7 +12,7 @@ import Capacitor
 /// 这一段只用 Foundation 和 CryptoKit，不碰 Capacitor，方便单独拿出来测。
 enum Updater {
     /// 外壳的能力级别。页面要用到外壳新加的能力时加一，安卓的 UpdaterPlugin.NATIVE 要一起改
-    static let native = 1
+    static let native = 2
 
     /// 下发的页面放这里：Capacitor 冷启动只会从这个文件夹里找上次记住的那一版
     static var root: URL {

@@ -4,6 +4,8 @@
  * 手机 App 用 Capacitor 打包；Windows 客户端用 Electron 打包，它的预加载脚本会放一个 window.erpDesktop。
  */
 import { device, printer, saveDocument, validServer } from './android'
+import { airPrint, iosFiles, iosVault } from './ios'
+import { writeDocument } from './native-file'
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core'
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 
@@ -25,6 +27,7 @@ export const platform: Platform = window.erpDesktop ? 'desktop' : Capacitor.isNa
 
 /** 在 App 里：页面和服务器不在同一个地址，登录不靠 Cookie，靠自己保管的凭证 */
 export const inApp = platform !== 'web'
+const sessionStore = device ?? iosVault
 
 export const appVersion = __APP_VERSION__
 
@@ -50,7 +53,7 @@ export function setServer(address: string) {
   if (!serverEditable) return
   let v = address.trim().replace(/\/+$/, '').replace(/\/api$/, '')
   if (v && !/^https?:\/\//i.test(v)) v = 'https://' + v
-  if (device && v) {
+  if (sessionStore && v) {
     try {
       const u = new URL(v)
       if (u.href === u.origin + '/') v = u.origin
@@ -68,8 +71,8 @@ export const scope = () => (inApp ? server() + '|' : '')
 // ---------- 凭证 ----------
 
 /**
- * iOS 和 Windows 客户端把凭证连同它所属的服务器一起存，只交给那一台：
- * 换了服务器地址，或者下发来的页面连的不是同一台，就不拿出来，也不留着。安卓的凭证在系统密钥里，另外按服务器分开。
+ * Windows 客户端把凭证连同它所属的服务器一起存，只交给那一台。
+ * iOS 和安卓的凭证交给原生存储，按服务器隔离。
  */
 function stored(): string | null {
   const raw = localStorage.getItem(TOKEN)
@@ -83,22 +86,29 @@ function stored(): string | null {
   return null
 }
 
-let token = inApp && !device ? stored() : null
+let token = platform === 'desktop' ? stored() : null
 let tokenServer = server()
 let debug = false
 
-/** 在发出第一个 /me 前完成。安卓读不到系统密钥时禁止回落到明文存储。 */
+/** 在发出第一个 /me 前完成。移动端不再读取旧版本的页面明文凭证。 */
 export async function restoreSession() {
-  if (!device) return
-  localStorage.removeItem(TOKEN)
-  const state = await device.restore({ server: tokenServer })
+  if (platform === 'ios') localStorage.removeItem(TOKEN)
+  if (!sessionStore) return
+  if (device) localStorage.removeItem(TOKEN)
+  // 旧调试包可能保留了 HTTP 局域网地址。让用户在登录页重填，避免每次启动都卡在初始化。
+  if (iosVault && serverEditable && tokenServer && !validServer(tokenServer, true)) {
+    setServer('')
+    tokenServer = ''
+  }
+  const state = await sessionStore.restore({ server: tokenServer })
   debug = state.debug
   if (!debug && (serverEditable || !validServer(tokenServer, false))) throw new Error('正式版未配置 HTTPS 服务器，请联系管理员')
   token = state.token ?? null
 }
 
 export function serverError() {
-  if (device && !validServer(server(), debug)) return debug
+  if (platform === 'ios' && !iosVault) return '请更新 iOS App 后再登录'
+  if (sessionStore && !validServer(server(), debug)) return debug
     ? '请填 HTTPS 服务器地址，本机调试可用 http://127.0.0.1:8000'
     : '请检查 HTTPS 服务器地址'
   return ''
@@ -110,7 +120,8 @@ export const credential = {
     if (!inApp) return
     const address = server()
     token = null
-    if (device) await device.store({ server: address, token: value })
+    if (sessionStore) await sessionStore.store({ server: address, token: value })
+    else if (platform === 'ios' && value) throw new Error('请更新 iOS App 后再登录')
     else if (value) localStorage.setItem(TOKEN, JSON.stringify({ server: address, token: value }))
     else localStorage.removeItem(TOKEN)
     tokenServer = address
@@ -127,9 +138,11 @@ export async function changeServer() {
 
 // ---------- 文件和打印 ----------
 
-/** 保存导出的文件。网页交给浏览器下载；Windows 客户端弹出“另存为”；安卓用系统文件选择器 */
+/** 保存导出的文件。网页交给浏览器，客户端交给系统选择器。 */
 export async function save(blob: Blob, name: string) {
   if (device) return saveDocument(blob, name)
+  if (iosFiles) return writeDocument(iosFiles, blob, name)
+  if (platform === 'ios') throw new Error('请更新 iOS App 后再保存文件')
   if (window.erpDesktop?.save) {
     await window.erpDesktop.save(await blob.arrayBuffer(), name)
     return
@@ -142,10 +155,12 @@ export async function save(blob: Blob, name: string) {
 
 /**
  * 打印当前页面，返回是不是真的交给了打印，交给了才记一次打印。
- * 网页用浏览器的打印；Windows 客户端直接打到选好的打印机；安卓等待系统接单或小票写入，取消不计数。
+ * 网页用浏览器打印，Windows 打给选好的打印机。安卓和 iOS 等待系统接单或小票写入，取消不计数。
  */
 export async function print(receipt?: { lines: string[]; width: number }): Promise<boolean> {
   if (printer) return (await printer.print(receipt ?? {})).submitted
+  if (airPrint) return (await airPrint.print()).submitted
+  if (platform === 'ios') throw new Error('请更新 iOS App 后再打印')
   if (window.erpDesktop?.print) return window.erpDesktop.print()
   if (inApp) return false
   window.print()

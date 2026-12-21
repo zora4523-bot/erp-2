@@ -27,6 +27,8 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>扫描商品条码或二维码，用于查找商品、开单和盘点。</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>用面容 ID 快速登录进销存，不用每次输密码</string>
 	<key>UIApplicationSceneManifest</key>

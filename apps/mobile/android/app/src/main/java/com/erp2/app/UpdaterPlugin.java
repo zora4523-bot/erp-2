@@ -41,7 +41,7 @@ import org.json.JSONObject;
 @CapacitorPlugin(name = "Updater")
 public final class UpdaterPlugin extends Plugin {
     /** 外壳能力级别，与 iOS 的 Updater.native 一起改。页面包的 minNative 高于它就不下载。 */
-    static final int NATIVE = 1;
+    static final int NATIVE = 2;
     // 下载、清理和启动检查排成一队：不占 Capacitor 的插件线程，同一目录也不会被两件事同时改。
     private static final ExecutorService queue = Executors.newSingleThreadExecutor();
 
