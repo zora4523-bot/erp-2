@@ -92,8 +92,16 @@ NAMES = {
     "GET /api/vendor/companies/{ref}": "厂商后台：一家企业的情况",
     "PUT /api/vendor/companies/{ref}": "厂商后台：续期、改账号数、暂停",
     "POST /api/vendor/password": "厂商后台：替客户重设密码",
+    "GET /api/product-kits": "查询商品套餐、组成与可用状态",
+    "POST /api/product-kits": "新建含组成和定价的商品套餐",
+    "GET /api/product-kits/barcode": "按条码精确查找商品套餐",
+    "GET /api/product-kits/{ref}": "查看商品套餐及子商品库存",
+    "PUT /api/product-kits/{ref}": "修改商品套餐及其定价",
+    "POST /api/product-kits/{ref}/status": "启用或停用商品套餐",
+    "POST /api/product-kits/{ref}/expand": "按批发价或零售价分摊套餐金额并展开商品行",
 }
 GROUPS = [  # 按路径开头分组，先写的先匹配
+    ("/api/product-kits", "商品"),
     ("/api/vendor", "厂商后台"), ("/api/export", "Excel"), ("/api/products/import", "Excel"), ("/api/parties/import", "Excel"),
     ("/api/products/template", "Excel"), ("/api/parties/template", "Excel"), ("/api/products", "商品"), ("/api/categories", "商品"),
     ("/api/files", "商品"), ("/api/parties", "客户和供应商"), ("/api/warehouses", "仓库"), ("/api/docs", "货单"),
