@@ -162,6 +162,8 @@ NAMES = {
     "PUT /api/vendor/bundles/{version}": "厂商后台：试点、全部发布、撤回页面版本",
     "GET /api/app/check": "App 启动时问正在用的页面版本有没有被撤回",
     "POST /api/app/report": "App 换上新页面没能打开、退回原来的页面时报一声",
+    "GET /api/reports/sales-activity": "按天统计销售、退货、优惠与可见的期间经营概览",
+    "GET /api/export/sales-activity": "按当前筛选导出销售经营按天明细",
 }
 GROUPS = [  # 按路径开头分组，先写的先匹配
     ("/api/transfers", "收付款和收支"),
