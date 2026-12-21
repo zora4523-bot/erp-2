@@ -4,6 +4,8 @@ import { Link, useNavigate } from 'react-router'
 import { ApiError, newKey, post, put, refresh, useGet, type Row } from '../api'
 import { big, day, money, plain, time } from '../format'
 import MoneyExport from '../features/money-export'
+import { MoveTransferForm } from '../features/transfer-tools/MoveTransferForm'
+import type { TransferDraftSeed } from '../features/transfer-tools/model'
 import { CASH } from '../kinds'
 import { useMe } from '../session'
 import { ask, Badge, Combo, Field, FormSheet, List, Loading, Menu, Num, Page, Pick, Range, Search, Sheet, Text, toast, Toggle, useFilters, useNarrow, useSame, useSubmit } from '../ui'
@@ -62,11 +64,24 @@ function CashCard({ id, onClose }: { id: number; onClose: () => void }) {
   )
 }
 
-/** 收款、付款、退款、日常收支、互转，都用这一个表单。给了 doc 就只结清那一张单。 */
-export function CashForm({ type, party, doc, onClose }: { type: string; party?: { id: number; name: string }; doc?: number; onClose: () => void }) {
+export type CashFormProps = {
+  type: string
+  party?: { id: number; name: string }
+  doc?: number
+  initialMove?: TransferDraftSeed | null
+  onClose: () => void
+}
+
+/** 收款、付款、退款、日常收支、互转，都用这一个入口；互转表单独立隔离。给了 doc 就只结清那一张单。 */
+export function CashForm({ type, party, doc, initialMove, onClose }: CashFormProps) {
+  if (type === 'move') return <MoveTransferForm initial={initialMove} onClose={onClose} />
+  return <RegularCashForm type={type} party={party} doc={doc} onClose={onClose} />
+}
+
+function RegularCashForm({ type, party, doc, onClose }: { type: string; party?: { id: number; name: string }; doc?: number; onClose: () => void }) {
   const k = CASH[type], { today, can } = useMe(), small = useNarrow(), go = useNavigate(), same = useSame<Row>()
   const funds: Row[] = (useGet('/funds').data?.rows ?? []).filter((f: Row) => f.active), home = funds.find((f) => f.is_default) ?? funds[0]
-  const [who, setWho] = useState(party ?? null), [pays, setPays] = useState<{ fund: string; amount: string }[]>([{ fund: '', amount: '' }]), [to, setTo] = useState('')
+  const [who, setWho] = useState(party ?? null), [pays, setPays] = useState<{ fund: string; amount: string }[]>([{ fund: '', amount: '' }])
   const [f, setF] = useState({ date: '', discount: '', note: '', item: '' }), [pick, setPick] = useState(false), [part, setPart] = useState<Record<number, string>>({}), [key] = useState(newKey), [adding, setAdding] = useState(false)
   const items = useGet(k.item ? '/cash-items' : null), about = useGet<Row>(who ? `/parties/${who.id}` : null, undefined, { fresh: true }), info = about.isFetchedAfterMount ? about.data : undefined, only = doc ? info?.open.find((d: Row) => d.id === doc) : null
   const filled = useRef(false)
@@ -84,10 +99,8 @@ export function CashForm({ type, party, doc, onClose }: { type: string; party?: 
     if (k.party && !who) throw new Error(k.party === 'customer' ? '请选择客户' : '请选择供应商')
     if (k.item && !f.item) throw new Error('请选择收支项目')
     if (value.lte(0)) throw new Error('金额要大于 0')
-    if (type === 'move' && (!to || to === (pays[0].fund || String(home?.id)))) throw new Error('请选两个不同的账户')
     const rows = pays.filter((p) => big(p.amount).gt(0)).map((p) => ({ fund: Number(p.fund || home.id), amount: plain(p.amount) }))
-    if (type === 'move') rows.push({ fund: Number(to), amount: rows[0].amount })
-    const body = same([who, pays, to, f, pick, part], () => {
+    const body = same([who, pays, f, pick, part], () => {
       const allocs = only ? [{ doc, amount: (value.lt(only.open) ? value : big(only.open)).toString() }] : pick ? Object.entries(part).filter(([, a]) => big(a).gt(0)).map(([d, a]) => ({ doc: Number(d), amount: plain(a) })) : []
       return { key, type, date: f.date || null, party: who?.id ?? null, item: Number(f.item) || null, funds: rows, discount: plain(f.discount), allocs, auto: !!k.party && !only && !pick, note: f.note }
     })
@@ -101,20 +114,19 @@ export function CashForm({ type, party, doc, onClose }: { type: string; party?: 
     }
   }
   return (
-    <FormSheet title={{ receive: '收款', refund: '退款给客户', pay: '付款给供应商', pay_back: '供应商退款给我们', expense: '记一笔支出', income: '记一笔收入', move: '账户互转' }[type]!} wide={pick} onClose={onClose} onSave={save}>
+    <FormSheet title={{ receive: '收款', refund: '退款给客户', pay: '付款给供应商', pay_back: '供应商退款给我们', expense: '记一笔支出', income: '记一笔收入' }[type]!} wide={pick} onClose={onClose} onSave={save}>
       {k.party && <Field label={k.party === 'customer' ? '客户' : '供应商'} must wide><Combo text={who?.name ?? ''} disabled={!!party} autoFocus={!party && !small} placeholder={k.party === 'customer' ? '选择客户' : '选择供应商'} load={(q, more) => ['/parties', { kind: k.party, q, size: more.size, hot: true }]}
         show={(r) => <span className="opt"><span>{r.name}</span>{!big(r.balance).eq(0) && <span className="side-info">{big(r.balance).gt(0) ? `欠 ${money(r.balance)}` : `余 ${money(big(r.balance).abs().toString())}`}</span>}</span>} onPick={(r) => (setWho({ id: r.id, name: r.name }), setPart({}))} /></Field>}
       {info && <p className="wide soft">{only ? <>这张单还差 <b className="n">{money(only.open)}</b></> : <>{k.party === 'customer' ? '现在欠我们' : '现在我们欠'} <b className="n">{money(info.balance)}</b>{cut && big(info.balance).gt(0) && <button type="button" className="link" style={{ marginLeft: 10 }} onClick={() => setPays([{ ...pays[0], amount: big(info.balance).minus(big(f.discount)).toString() }])}>按全部欠款填</button>}</>}</p>}
       {k.item && <Field label="项目" must wide><span className="row" style={{ flexWrap: 'nowrap' }}><Pick value={f.item} empty="请选择" onChange={(item) => setF({ ...f, item })} options={(items.data?.rows ?? []).filter((i: Row) => i.kind === k.item).map((i: Row) => [i.id, i.name])} /><button type="button" className="icon-btn" aria-label="新建项目" onClick={() => setAdding(true)}><Plus size={17} /></button></span></Field>}
       {pays.map((p, i) => (
         <div className="wide grid" key={i} style={{ gridTemplateColumns: i ? '1fr 1fr 36px' : '1fr 1fr', alignItems: 'end' }}>
-          <Field label={type === 'move' ? '从哪个账户转出' : k.sign > 0 ? '收到哪个账户' : '从哪个账户付'}><Pick value={p.fund || home?.id} onChange={(fund) => setPays(pays.map((x, n) => (n === i ? { ...x, fund } : x)))} options={funds.map((x) => [x.id, x.balance !== undefined ? `${x.name}（${money(x.balance)}）` : x.name])} /></Field>
+          <Field label={k.sign > 0 ? '收到哪个账户' : '从哪个账户付'}><Pick value={p.fund || home?.id} onChange={(fund) => setPays(pays.map((x, n) => (n === i ? { ...x, fund } : x)))} options={funds.map((x) => [x.id, x.balance !== undefined ? `${x.name}（${money(x.balance)}）` : x.name])} /></Field>
           <Field label="金额" must={!i}><Num value={p.amount} placeholder="0.00" data-auto={!i && !!party && !small ? '' : undefined} onChange={(a) => setPays(pays.map((x, n) => (n === i ? { ...x, amount: a } : x)))} /></Field>
           {i > 0 && <button type="button" className="icon-btn" aria-label="去掉这个账户" onClick={() => setPays(pays.filter((_, n) => n !== i))}><Trash2 size={16} /></button>}
         </div>
       ))}
-      {type === 'move' && <Field label="转到哪个账户" must><Pick value={to} empty="请选择" onChange={setTo} options={funds.filter((x) => String(x.id) !== (pays[0].fund || String(home?.id))).map((x) => [x.id, x.name])} /></Field>}
-      {type !== 'move' && pays.length < Math.min(funds.length, 4) && <div className="wide"><button type="button" className="btn tiny" onClick={() => setPays([...pays, { fund: String(funds.find((x) => !pays.some((p) => (p.fund || String(home.id)) === String(x.id)))?.id ?? ''), amount: '' }])}><Plus size={14} />分到几个账户</button></div>}
+      {pays.length < Math.min(funds.length, 4) && <div className="wide"><button type="button" className="btn tiny" onClick={() => setPays([...pays, { fund: String(funds.find((x) => !pays.some((p) => (p.fund || String(home.id)) === String(x.id)))?.id ?? ''), amount: '' }])}><Plus size={14} />分到几个账户</button></div>}
       {cut && <Field label={type === 'receive' ? '优惠（少收的零头）' : '优惠（供应商少收的）'}><Num value={f.discount} placeholder="0.00" onChange={(discount) => setF({ ...f, discount })} /></Field>}
       <Field label="日期"><Text type="date" value={f.date || today} max={today} onChange={(date) => setF({ ...f, date })} /></Field>
       <Field label="备注" wide={!cut}><Text value={f.note} maxLength={500} onChange={(note) => setF({ ...f, note })} /></Field>
