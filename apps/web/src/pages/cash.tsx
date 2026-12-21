@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { ApiError, newKey, post, put, refresh, useGet, type Row } from '../api'
 import { big, day, money, plain, time } from '../format'
+import MoneyExport from '../features/money-export'
 import { CASH } from '../kinds'
 import { useMe } from '../session'
 import { ask, Badge, Combo, Field, FormSheet, List, Loading, Menu, Num, Page, Pick, Range, Search, Sheet, Text, toast, Toggle, useFilters, useNarrow, useSame, useSubmit } from '../ui'
@@ -15,9 +16,11 @@ export function Cash() {
   const data = useGet('/cash', { ...params, page, size: 20 }), d = data.data, [managing, setManaging] = useState(false)
   const sign = (r: Row) => CASH[r.type].sign
   return (
-    <Page title="收付款和收支" actions={can('cash.edit') && <>
+    <Page title="收付款和收支" actions={<>
+      <MoneyExport kind="cash" params={params} disabled={!d || !!data.error} />
+      {can('cash.edit') && <>
       <button className="btn main" onClick={() => set({ new: 'receive' })}>收款</button>{cost && <button className="btn" onClick={() => set({ new: 'pay' })}>付款</button>}<button className="btn" onClick={() => set({ new: 'expense' })}>记支出</button>
-      <Menu button={<>更多<ChevronDown size={15} /></>}>{(close) => <>{(['income', 'move', 'refund', 'pay_back'] as const).filter((t) => cost || t !== 'pay_back').map((t) => <button key={t} onClick={() => (close(), set({ new: t }))}>{{ income: '记其他收入', move: '账户互转', refund: '退款给客户', pay_back: '供应商退款给我们' }[t]}</button>)}<hr /><button onClick={() => (close(), setManaging(true))}>管理收支项目</button></>}</Menu></>}>
+      <Menu button={<>更多<ChevronDown size={15} /></>}>{(close) => <>{(['income', 'move', 'refund', 'pay_back'] as const).filter((t) => cost || t !== 'pay_back').map((t) => <button key={t} onClick={() => (close(), set({ new: t }))}>{{ income: '记其他收入', move: '账户互转', refund: '退款给客户', pay_back: '供应商退款给我们' }[t]}</button>)}<hr /><button onClick={() => (close(), setManaging(true))}>管理收支项目</button></>}</Menu></>}</>}>
       <div className="card">
         <div className="filters"><Search value={f.q} onChange={(q) => set({ q })} placeholder="搜单号、往来单位、项目、备注" /><Range since={f.since} until={f.until} today={today} onChange={(since, until) => set({ since, until })} />
           <div className="chips">{TABS.filter(([v]) => cost || !v.startsWith('pay')).map(([v, t]) => <button key={v} className={`chip ${f.type === v && !f.spare && !f.status ? 'on' : ''}`} onClick={() => set({ type: v, spare: '', status: '' })}>{t}</button>)}
@@ -149,13 +152,13 @@ export function Funds() {
   const { can, today } = useMe(), [f, set, page] = useFilters({ fund: '', since: '', until: '' }), funds = useGet('/funds'), data = useGet('/funds/moves', { ...f, page, size: 30 }), d = data.data
   const [form, setForm] = useState<{ what: string; fund?: Row } | null>(null), rows: Row[] = funds.data?.rows ?? []
   return (
-    <Page title="资金账户" actions={<>{can('cash.edit') && <button className="btn" onClick={() => setForm({ what: 'move' })}><ArrowLeftRight size={16} />互转</button>}{can('setting.edit') && <button className="btn main" onClick={() => setForm({ what: 'fund' })}><Plus size={16} />新建账户</button>}</>}>
+    <Page title="资金账户" actions={<><MoneyExport kind="funds" disabled={!funds.data || !!funds.error} />{can('cash.edit') && <button className="btn" onClick={() => setForm({ what: 'move' })}><ArrowLeftRight size={16} />互转</button>}{can('setting.edit') && <button className="btn main" onClick={() => setForm({ what: 'fund' })}><Plus size={16} />新建账户</button>}</>}>
       <div className="stats" style={{ marginBottom: 16 }}>
         <button className="stat" onClick={() => set({ fund: '' })} style={f.fund ? undefined : { borderColor: 'var(--main)' }}><span>全部账户</span><b>{money(rows.reduce((a, r) => a.plus(big(r.balance)), big(0)).toString())}</b></button>
         {rows.filter((r) => r.active).map((r) => <button className="stat" key={r.id} onClick={() => set({ fund: String(r.id) })} style={f.fund === String(r.id) ? { borderColor: 'var(--main)' } : undefined}><span>{r.name}{r.is_default && '（默认）'}</span><b className={big(r.balance).lt(0) ? 'bad-text' : ''}>{money(r.balance)}</b></button>)}
       </div>
       <div className="card">
-        <div className="filters"><h2>{rows.find((r) => String(r.id) === f.fund)?.name ?? '全部账户'}流水</h2><Range since={f.since} until={f.until} today={today} onChange={(since, until) => set({ since, until })} /><span className="push" />
+        <div className="filters"><MoneyExport kind="fund-moves" params={f} disabled={!d || !!data.error} /><h2>{rows.find((r) => String(r.id) === f.fund)?.name ?? '全部账户'}流水</h2><Range since={f.since} until={f.until} today={today} onChange={(since, until) => set({ since, until })} /><span className="push" />
           {f.fund && can('setting.edit') && <><button className="btn" onClick={() => setForm({ what: 'adjust', fund: rows.find((r) => String(r.id) === f.fund) })}>余额不对，调整</button><button className="btn" onClick={() => setForm({ what: 'fund', fund: rows.find((r) => String(r.id) === f.fund) })}><Pencil size={15} />修改</button></>}</div>
         {d && d.count > 0 && <div className="sums"><span>收入 <b>{money(d.income)}</b></span><span>支出 <b>{money(d.outgo)}</b></span></div>}
         <List data={data} to={(r) => (r.cash ? `/cash?open=${r.cash}` : null)} onPage={(n) => set({ page: String(n) })} empty="没有流水"
