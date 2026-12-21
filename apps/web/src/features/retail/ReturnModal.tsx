@@ -1,16 +1,36 @@
 import { Check, Minus, Plus, Printer, RotateCcw } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ApiError, newKey, post, refresh, useGet, type Row } from '../../api'
 import { big, money, plain, price, qty } from '../../format'
 import { useMe } from '../../session'
 import { Badge, Empty, Field, Loading, Num, Sheet, Text, toast, useNarrow, useSubmit } from '../../ui'
 import { canApproveSale, maxReturnQty, type CheckoutResult, type ReturnPreview } from './model'
+import {
+  applyCandidateToReturnState,
+  applyFillAllToReturnState,
+  applyManualQtyToReturnState,
+  applyScanToReturnState,
+  applyStepQtyToReturnState,
+  formatCandidatePickMessage,
+  formatScanMessage,
+  getReturnGuard,
+  isBaseUnitLine,
+  resolveReturnScan,
+  selectedReturnLines,
+  shouldTriggerPreviewShortcut,
+  type ReturnDocLine,
+  type ReturnFormState,
+  type ReturnQtyMap,
+} from './return-scan'
+import { ReturnScan, type ScanFeedback } from './ReturnScan'
 
 type Props = {
   src: number
   onClose: () => void
   onDone?: (res: CheckoutResult) => void
 }
+
+type QuotedPreview = ReturnPreview & { key: string }
 
 export function ReturnModal({ src, onClose, onDone }: Props) {
   const me = useMe(), small = useNarrow()
@@ -19,66 +39,114 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
   const d = doc.data
   const ptsQ = useGet<Row>(d?.party && !d.party_default ? `/retail/points/${d.party}` : null, undefined, { keep: false })
 
-  const [qtys, setQtys] = useState<Record<number, string>>({})
+  const [qtys, setQtys] = useState<ReturnQtyMap>({})
   const [fund, setFund] = useState<number | null>(null)
   const [note, setNote] = useState('')
-  const [key, setKey] = useState(() => newKey())
-  const [quote, setPreview] = useState<(ReturnPreview & { key: string }) | null>(null)
+  const [key, setKey] = useState<string>(() => newKey())
+  const [quote, setPreview] = useState<QuotedPreview | null>(null)
   const preview = quote?.key === key ? quote : null
   const [done, setDone] = useState<CheckoutResult | null>(null)
   const [inited, setInited] = useState<string>('')
+  const [scanResetCount, setScanResetCount] = useState(0)
+  const [ambiguousCode, setAmbiguousCode] = useState<string | null>(null)
+  const [scanFeedback, setScanFeedback] = useState<ScanFeedback | null>(null)
+  const [highlightedLine, setHighlightedLine] = useState<number | null>(null)
+
+  const modalBodyRef = useRef<HTMLDivElement>(null)
+  const scanInputRef = useRef<HTMLInputElement>(null)
+  const autoFocusedSig = useRef('')
+  const formRef = useRef<ReturnFormState<QuotedPreview>>({ qtys: {}, preview: null, key })
+  const fundRef = useRef<number | null>(fund)
+  const noteRef = useRef(note)
+  const previewingLockRef = useRef(false)
+  const submittingLockRef = useRef(false)
+  fundRef.current = fund
+  noteRef.current = note
 
   const activeFunds: Row[] = (fundsQ.data?.rows ?? []).filter((f: Row) => f.active)
+
+  const commitForm = (next: ReturnFormState<QuotedPreview>) => {
+    formRef.current = next
+    setQtys(next.qtys)
+    setPreview(next.preview)
+    setKey(next.key)
+  }
+
+  const mutateMeta = (fn: () => void) => {
+    fn()
+    const nextKey = newKey()
+    formRef.current = { qtys: formRef.current.qtys, preview: null, key: nextKey }
+    setPreview(null)
+    setKey(nextKey)
+  }
 
   useEffect(() => {
     if (!d || !fundsQ.data) return
     const sig = `${d.id}:${d.version}:${d.lines?.map((x: Row) => x.done).join(',')}`
     if (sig === inited) return
+    if (inited) {
+      setScanResetCount((c) => c + 1)
+      if (!inited.startsWith(`${d.id}:`)) {
+        setDone(null)
+        noteRef.current = ''
+        setNote('')
+      }
+    }
     setInited(sig)
-    setQtys({})
+    commitForm({ qtys: {}, preview: null, key: newKey() })
     const origOk = activeFunds.some((f) => f.id === d.paid_fund)
-    setFund(origOk ? d.paid_fund : (activeFunds.find((f) => f.is_default)?.id ?? activeFunds[0]?.id ?? null))
-    setPreview(null)
-    setKey(newKey())
+    const nextFund = origOk ? d.paid_fund : (activeFunds.find((f) => f.is_default)?.id ?? activeFunds[0]?.id ?? null)
+    fundRef.current = nextFund
+    setFund(nextFund)
+    setAmbiguousCode(null)
+    setScanFeedback(null)
+    setHighlightedLine(null)
   }, [d, fundsQ.data]) // eslint-disable-line
 
-  const mutate = (fn: () => void) => {
-    fn()
-    setPreview(null)
-    setKey(newKey())
-  }
-
-  const lines: Row[] = d?.lines ?? []
-  const refundable = lines.filter((l) => maxReturnQty(l.base, l.done, l.factor).gt(0))
-  const selected = lines
-    .map((l) => ({ line: l, qty: qtys[l.n] ?? '', max: maxReturnQty(l.base, l.done, l.factor) }))
-    .filter((x) => x.qty !== '' && big(x.qty).gt(0))
+  const lines: ReturnDocLine[] = (d?.lines ?? []) as ReturnDocLine[]
+  const selected = selectedReturnLines(lines, qtys)
+  const linesRef = useRef<ReturnDocLine[]>(lines)
+  linesRef.current = lines
 
   const buildPayload = () => {
-    if (!selected.length) throw new Error('请填写至少一行退货数量')
-    for (const x of selected) {
+    const liveSelected = selectedReturnLines(linesRef.current, formRef.current.qtys)
+    if (!liveSelected.length) throw new Error('请填写至少一行退货数量')
+    for (const x of liveSelected) {
       if (big(x.qty).gt(x.max)) throw new Error(`${x.line.name} 超过剩余可退数量 ${qty(x.max.toString())}${x.line.unit}`)
     }
     return {
-      key,
+      key: formRef.current.key,
       src,
-      lines: selected.map((x) => ({ src_line: x.line.n, qty: plain(x.qty) })),
-      paid_fund: fund,
-      note: note.trim(),
+      lines: liveSelected.map((x) => ({ src_line: x.line.n, qty: plain(x.qty) })),
+      paid_fund: fundRef.current,
+      note: noteRef.current.trim(),
     }
   }
 
   const [runPreview, previewing] = useSubmit(async () => {
-    const res = await post<ReturnPreview>('/retail/return/preview', buildPayload())
-    setPreview({ ...res, key })
+    previewingLockRef.current = true
+    try {
+      const payload = buildPayload()
+      const res = await post<ReturnPreview>('/retail/return/preview', payload)
+      const quoted: QuotedPreview = { ...res, key: payload.key }
+      if (formRef.current.key === payload.key) {
+        formRef.current = { ...formRef.current, preview: quoted }
+      }
+      setPreview(quoted)
+    } finally {
+      previewingLockRef.current = false
+    }
   })
 
   const [runSubmit, submitting] = useSubmit(async () => {
     if (!preview) throw new Error('请先核算应退金额和扣回积分')
+    submittingLockRef.current = true
     try {
+      const payload = buildPayload()
+      if (payload.key !== preview.key) throw new Error('退货内容已变动，请重新核算应退金额和扣回积分')
       const res = await post<CheckoutResult>('/retail/return', {
-        ...buildPayload(),
-        paid_fund: preview.paid_fund ?? fund,
+        ...payload,
+        paid_fund: preview.paid_fund ?? fundRef.current,
         paid: preview.paid,
       })
       await refresh()
@@ -87,22 +155,175 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
       onDone?.(res)
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
+        formRef.current = { ...formRef.current, preview: null }
         setPreview(null)
-        doc.refetch()
+        await doc.refetch()
       }
       throw e
+    } finally {
+      submittingLockRef.current = false
     }
   })
 
+  const hasError = Boolean(doc.error || fundsQ.error)
+  const loadingDoc = !d || !fundsQ.data || (doc.isEnabled && !doc.isFetchedAfterMount)
   const canDo = canApproveSale(me, 'sale_return')
-  const fillAll = (yes: boolean) => mutate(() => {
-    const next: Record<number, string> = {}
-    for (const l of lines) {
-      const m = maxReturnQty(l.base, l.done, l.factor)
-      next[l.n] = yes && m.gt(0) ? plain(m.toString()) : ''
-    }
-    setQtys(next)
+    && (!me.company.warehouses || !d?.warehouse || me.company.warehouses.includes(d.warehouse))
+
+  const guard = getReturnGuard({
+    loading: loadingDoc,
+    hasError,
+    done: Boolean(done),
+    canApproveReturn: canDo,
+    doc: d,
+    previewing,
+    submitting,
+    selectedCount: selected.length,
   })
+  const busy = !guard.canScan
+
+  const canScanRef = useRef(guard.canScan)
+  canScanRef.current = guard.canScan
+  const isActionAllowed = () => canScanRef.current && !previewingLockRef.current && !submittingLockRef.current
+
+  const shortcutCtxRef = useRef({
+    loading: loadingDoc,
+    hasError,
+    done: Boolean(done),
+    canApproveReturn: canDo,
+    doc: d,
+    previewing,
+    submitting,
+    trigger: () => { void runPreview() },
+  })
+  shortcutCtxRef.current = {
+    loading: loadingDoc,
+    hasError,
+    done: Boolean(done),
+    canApproveReturn: canDo,
+    doc: d,
+    previewing,
+    submitting,
+    trigger: () => { void runPreview() },
+  }
+
+  useEffect(() => {
+    if (!guard.editable) return
+    const dialog = modalBodyRef.current?.closest('dialog')
+    if (!dialog) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      const ctx = shortcutCtxRef.current
+      const liveGuard = getReturnGuard({
+        loading: ctx.loading,
+        hasError: ctx.hasError,
+        done: ctx.done,
+        canApproveReturn: ctx.canApproveReturn,
+        doc: ctx.doc,
+        previewing: ctx.previewing || previewingLockRef.current,
+        submitting: ctx.submitting || submittingLockRef.current,
+        selectedCount: selectedReturnLines(linesRef.current, formRef.current.qtys).length,
+      })
+      if (!shouldTriggerPreviewShortcut(e, liveGuard.canPreview)) return
+      e.preventDefault()
+      e.stopPropagation()
+      ctx.trigger()
+    }
+    dialog.addEventListener('keydown', onKeyDown)
+    return () => dialog.removeEventListener('keydown', onKeyDown)
+  }, [guard.editable])
+
+  useEffect(() => {
+    if (small || !guard.editable || !d) return
+    const sig = `${d.id}:${d.version}`
+    if (autoFocusedSig.current === sig) return
+    autoFocusedSig.current = sig
+    requestAnimationFrame(() => scanInputRef.current?.focus())
+  }, [small, guard.editable, d])
+
+  const focusLineInput = (lineNo: number) => {
+    if (!isActionAllowed()) return
+    const line = linesRef.current.find((l) => l.n === lineNo)
+    setAmbiguousCode(null)
+    setHighlightedLine(lineNo)
+    if (line) {
+      const unitHint = isBaseUnitLine(line)
+        ? `已定位第 ${line.n} 行“${line.name}”，请手动调整退货数量（${line.unit}）`
+        : `已定位第 ${line.n} 行“${line.name}”（非基本单位 ${line.unit}，1 ${line.unit} = ${plain(line.factor)} ${line.base_unit || '基本单位'}），请手动填写本次退货数量`
+      setScanFeedback({ tone: 'warn', text: unitHint })
+    }
+    requestAnimationFrame(() => {
+      const el = modalBodyRef.current?.querySelector<HTMLInputElement>(`[data-return-line="${lineNo}"]`)
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        el.focus()
+      }
+    })
+  }
+
+  const handleScan = (rawCode: string) => {
+    if (!isActionAllowed()) return
+    const { state, result, changed } = applyScanToReturnState(linesRef.current, formRef.current, rawCode, newKey)
+    if (result.kind === 'empty') return
+    if (changed && result.kind === 'increment') {
+      commitForm(state)
+      setAmbiguousCode(null)
+      setHighlightedLine(result.line.n)
+      setScanFeedback({ tone: 'ok', text: formatScanMessage(result) })
+      return
+    }
+    if (result.kind === 'ambiguous') {
+      setAmbiguousCode(result.code)
+      setScanFeedback(null)
+      return
+    }
+    setAmbiguousCode(null)
+    setScanFeedback({
+      tone: result.kind === 'over_limit' ? 'warn' : 'bad',
+      text: formatScanMessage(result),
+    })
+  }
+
+  const handlePickCandidate = (lineNo: number) => {
+    if (!isActionAllowed()) return
+    const { state, result, changed } = applyCandidateToReturnState(linesRef.current, formRef.current, lineNo, newKey)
+    if (changed && result.ok) {
+      commitForm(state)
+      setAmbiguousCode(null)
+      setHighlightedLine(result.line.n)
+      setScanFeedback({ tone: 'ok', text: formatCandidatePickMessage(result) })
+      if (!small) requestAnimationFrame(() => scanInputRef.current?.focus())
+      return
+    }
+    if (!result.ok && result.reason === 'non_base_unit') {
+      focusLineInput(lineNo)
+      return
+    }
+    setScanFeedback({ tone: 'warn', text: formatCandidatePickMessage(result) })
+  }
+
+  const fillAll = (yes: boolean) => {
+    if (!isActionAllowed()) return
+    commitForm(applyFillAllToReturnState(linesRef.current, formRef.current, yes, newKey))
+    setAmbiguousCode(null)
+    setHighlightedLine(null)
+    setScanFeedback(null)
+  }
+
+  const setManualQty = (lineNo: number, nv: string) => {
+    if (!isActionAllowed()) return
+    commitForm(applyManualQtyToReturnState(linesRef.current, formRef.current, lineNo, nv, newKey))
+  }
+
+  const stepQty = (lineNo: number, delta: 1 | -1) => {
+    if (!isActionAllowed()) return
+    commitForm(applyStepQtyToReturnState(linesRef.current, formRef.current, lineNo, delta, newKey))
+  }
+
+  const activeAmbiguity = (() => {
+    if (!ambiguousCode || !guard.editable) return null
+    const resolved = resolveReturnScan(lines, qtys, ambiguousCode)
+    return resolved.kind === 'ambiguous' ? resolved : null
+  })()
 
   const fundName = activeFunds.find((f) => f.id === (preview?.paid_fund ?? fund))?.name ?? d?.paid_fund_name ?? '默认账户'
 
@@ -111,12 +332,18 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
       <a className="btn" href={`/print/doc/${done.id}`} target="_blank" rel="noreferrer"><Printer size={15} />打印退货单</a>
       <button className="btn main" onClick={onClose}>完成</button>
     </>
-  ) : d && refundable.length > 0 && canDo ? (
+  ) : guard.editable ? (
     <>
-      <button className="btn" onClick={onClose}>取消</button>
+      <button className="btn" disabled={submitting} onClick={onClose}>取消</button>
       <span className="push" />
-      <button className="btn" disabled={previewing || submitting || !selected.length} onClick={() => runPreview()}>
+      <button
+        className="btn"
+        title="快捷键 Ctrl+Q：仅核算应退金额与扣回积分，不自动提交退款"
+        disabled={!guard.canPreview}
+        onClick={() => runPreview()}
+      >
         {previewing ? '核算中…' : preview ? '重新核算' : '核算退款与扣分'}
+        {!small && !previewing && <span className="mute" aria-hidden="true" style={{ fontSize: 12 }}>Ctrl+Q</span>}
       </button>
       <button className="btn main" disabled={!preview || submitting || previewing} onClick={() => runSubmit()}>
         <RotateCcw size={15} />{submitting ? '提交中…' : '确认退款并提交'}
@@ -129,7 +356,7 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
   return (
     <Sheet title={d ? `零售退货 · 原单 ${d.no}` : '零售退货'} wide onClose={onClose} foot={foot}>
       {doc.error || fundsQ.error ? (
-        <Empty text={(doc.error ?? fundsQ.error)!.message}><button className="btn" onClick={() => doc.refetch()}>重试</button></Empty>
+        <Empty text={(doc.error ?? fundsQ.error)!.message}><button className="btn" onClick={() => (doc.refetch(), fundsQ.refetch())}>重试</button></Empty>
       ) : !d || !fundsQ.data || (doc.isEnabled && !doc.isFetchedAfterMount) ? (
         <Loading />
       ) : done ? (
@@ -139,14 +366,14 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
             <span>退货单 <b>{done.no}</b> 已生效，实退 <b>¥{money(done.paid)}</b>，积分变动 <b>{qty(done.points)}</b></span>
           </div>
         </div>
-      ) : !canDo ? (
+      ) : guard.reason === 'no_permission' ? (
         <Empty text="你没有零售退货结清权限（需要开销售单且具备审核权限，或开启“保存就生效”）" />
-      ) : d.ticket_kind !== 'sale' || d.status !== 'done' ? (
-        <Empty text="只能对已生效的零售销售小票办理退货" />
-      ) : !refundable.length ? (
+      ) : guard.reason === 'exhausted' ? (
         <Empty text="这张小票的商品已经全部退完，没有剩余可退数量" />
+      ) : !guard.editable ? (
+        <Empty text={d.ticket_kind === 'sale' && d.status === 'done' && !d.closed ? '当前原单不可办理零售退货或你没有操作权限' : '只能对已生效的零售销售小票办理退货'} />
       ) : (
-        <div className="stack">
+        <div className="stack" ref={modalBodyRef}>
           <dl className="facts" style={{ padding: '4px 0' }}>
             <div><dt>客户</dt><dd>{d.party_name ?? '散客'}</dd></div>
             <div><dt>仓库</dt><dd>{d.warehouse_name}</dd></div>
@@ -155,11 +382,27 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
             {!d.party_default && ptsQ.data && <div><dt>客户当前积分</dt><dd className="strong">{qty(ptsQ.data.points)}</dd></div>}
           </dl>
 
+          <ReturnScan
+            key={scanResetCount}
+            disabled={busy}
+            small={small}
+            inputRef={scanInputRef}
+            ambiguity={activeAmbiguity}
+            feedback={scanFeedback}
+            onScan={handleScan}
+            onPickCandidate={handlePickCandidate}
+            onFocusLine={focusLineInput}
+            onDismissAmbiguity={() => {
+              setAmbiguousCode(null)
+              if (!small) requestAnimationFrame(() => scanInputRef.current?.focus())
+            }}
+          />
+
           <div className="row">
             <span className="soft">只填本次要退的数量，留空的商品不退。</span>
             <span className="push" />
-            <button type="button" className="btn tiny" onClick={() => fillAll(true)}>全部退清</button>
-            <button type="button" className="btn tiny" onClick={() => fillAll(false)}>清空数量</button>
+            <button type="button" className="btn tiny" disabled={busy} onClick={() => fillAll(true)}>全部退清</button>
+            <button type="button" className="btn tiny" disabled={busy} onClick={() => fillAll(false)}>清空数量</button>
           </div>
 
           {small ? (
@@ -168,19 +411,40 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
                 const m = maxReturnQty(l.base, l.done, l.factor)
                 const v = qtys[l.n] ?? ''
                 const selIdx = selected.findIndex((x) => x.line.n === l.n)
+                const nonBase = !isBaseUnitLine(l)
+                const unitHint = nonBase ? `1${l.unit}=${plain(l.factor)}${l.base_unit || '基本单位'}` : ''
+                const codes = [l.code ? `编号 ${l.code}` : '', l.barcode ? `条码 ${l.barcode}` : ''].filter(Boolean).join(' · ')
+                const hi = highlightedLine === l.n
                 return (
-                  <div className="card-row" key={l.n} style={{ paddingInline: 2 }}>
+                  <div
+                    className="card-row"
+                    key={l.n}
+                    style={{
+                      paddingInline: hi ? 8 : 2,
+                      borderRadius: hi ? 'var(--r)' : undefined,
+                      background: hi ? 'var(--main-l)' : undefined,
+                    }}
+                  >
                     <div className="line">
-                      <b>{l.name}{l.gift && <> <Badge tone="main">赠</Badge></>}</b>
+                      <b>
+                        <span className="mute" style={{ marginRight: 4 }}>#{l.n}</span>
+                        {l.name}
+                        {l.gift && <> <Badge tone="main">赠</Badge></>}
+                        {nonBase && <> <Badge tone="warn">非基本单位</Badge></>}
+                      </b>
                       {m.lte(0) ? <Badge tone="mute">已退完</Badge> : <small className="soft">可退 {qty(m.toString())}{l.unit}</small>}
                     </div>
-                    <div className="line mute"><small>原购 {qty(l.qty)}{l.unit} · 单价 {l.gift ? '0.00' : price(l.price)}</small>{selIdx >= 0 && preview && <span className="strong bad-text">退 ¥{money(preview.amounts[selIdx])}</span>}</div>
+                    <div className="line mute">
+                      <small>{[`原购 ${qty(l.qty)}${l.unit}`, l.gift ? '单价 0.00' : `单价 ${price(l.price)}`, unitHint].filter(Boolean).join(' · ')}</small>
+                      {selIdx >= 0 && preview && <span className="strong bad-text">退 ¥{money(preview.amounts[selIdx])}</span>}
+                    </div>
+                    {codes && <div className="line mute"><small>{codes}</small></div>}
                     {m.gt(0) && (
                       <div className="row" style={{ marginTop: 8 }}>
                         <span className="stepper">
-                          <button type="button" aria-label="减少" onClick={() => mutate(() => setQtys((old) => ({ ...old, [l.n]: big(v).gt(1) ? plain(big(v).minus(1).toString()) : '' })))}><Minus size={15} /></button>
-                          <Num places={6} aria-label={`${l.name} 退货数量`} value={v} placeholder="0" onChange={(nv) => mutate(() => setQtys((old) => ({ ...old, [l.n]: big(nv).gt(m) ? plain(m.toString()) : nv })))} />
-                          <button type="button" aria-label="增加" onClick={() => mutate(() => setQtys((old) => { const n = big(v).plus(1); return { ...old, [l.n]: plain((n.gt(m) ? m : n).toString()) } }))}><Plus size={15} /></button>
+                          <button type="button" disabled={busy} aria-label="减少" onClick={() => stepQty(l.n, -1)}><Minus size={15} /></button>
+                          <Num places={6} disabled={busy} data-return-line={String(l.n)} aria-label={`${l.name} 退货数量`} value={v} placeholder="0" onChange={(nv) => setManualQty(l.n, nv)} />
+                          <button type="button" disabled={busy} aria-label="增加" onClick={() => stepQty(l.n, 1)}><Plus size={15} /></button>
                         </span>
                         <span>{l.unit}</span>
                       </div>
@@ -207,18 +471,33 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
                     const m = maxReturnQty(l.base, l.done, l.factor)
                     const v = qtys[l.n] ?? ''
                     const selIdx = selected.findIndex((x) => x.line.n === l.n)
+                    const nonBase = !isBaseUnitLine(l)
+                    const unitHint = nonBase ? `1${l.unit}=${plain(l.factor)}${l.base_unit || '基本单位'}` : ''
                     return (
-                      <tr key={l.n}>
+                      <tr key={l.n} style={highlightedLine === l.n ? { background: 'var(--main-l)' } : undefined}>
                         <td className="mute">{l.n}</td>
-                        <td>{l.name}{l.gift && <> <Badge tone="main">赠</Badge></>}<span className="sub">{[l.spec, l.gift ? '赠品' : `单价 ${price(l.price)}`].filter(Boolean).join(' · ')}</span></td>
+                        <td>
+                          {l.name}
+                          {l.gift && <> <Badge tone="main">赠</Badge></>}
+                          {nonBase && <> <Badge tone="warn">非基本单位</Badge></>}
+                          <span className="sub">
+                            {[
+                              l.spec,
+                              l.gift ? '赠品' : `单价 ${price(l.price)}`,
+                              unitHint,
+                              l.code ? `编号 ${l.code}` : '',
+                              l.barcode ? `条码 ${l.barcode}` : '',
+                            ].filter(Boolean).join(' · ')}
+                          </span>
+                        </td>
                         <td className="r">{qty(l.qty)} {l.unit}</td>
                         <td className="r">{m.lte(0) ? <Badge tone="mute">已退完</Badge> : `${qty(m.toString())} ${l.unit}`}</td>
                         <td className="r">
                           {m.gt(0) && (
                             <span className="stepper">
-                              <button type="button" aria-label="减少" onClick={() => mutate(() => setQtys((old) => ({ ...old, [l.n]: big(v).gt(1) ? plain(big(v).minus(1).toString()) : '' })))}><Minus size={14} /></button>
-                              <Num places={6} aria-label={`${l.name} 退货数量`} value={v} placeholder="0" onChange={(nv) => mutate(() => setQtys((old) => ({ ...old, [l.n]: big(nv).gt(m) ? plain(m.toString()) : nv })))} />
-                              <button type="button" aria-label="增加" onClick={() => mutate(() => setQtys((old) => { const n = big(v).plus(1); return { ...old, [l.n]: plain((n.gt(m) ? m : n).toString()) } }))}><Plus size={14} /></button>
+                              <button type="button" disabled={busy} aria-label="减少" onClick={() => stepQty(l.n, -1)}><Minus size={14} /></button>
+                              <Num places={6} disabled={busy} data-return-line={String(l.n)} aria-label={`${l.name} 退货数量`} value={v} placeholder="0" onChange={(nv) => setManualQty(l.n, nv)} />
+                              <button type="button" disabled={busy} aria-label="增加" onClick={() => stepQty(l.n, 1)}><Plus size={14} /></button>
                             </span>
                           )}
                         </td>
@@ -235,14 +514,26 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
             <Field label="退款账户">
               <div className="retail-funds">
                 {activeFunds.map((f) => (
-                  <button type="button" key={f.id} className={`chip ${fund === f.id ? 'on' : ''}`} onClick={() => mutate(() => setFund(f.id))}>
+                  <button
+                    type="button"
+                    key={f.id}
+                    disabled={busy}
+                    className={`chip ${fund === f.id ? 'on' : ''}`}
+                    onClick={() => mutateMeta(() => { fundRef.current = f.id; setFund(f.id) })}
+                  >
                     {f.name}
                   </button>
                 ))}
               </div>
             </Field>
             <Field label="退货备注">
-              <Text value={note} maxLength={500} placeholder="可选" onChange={(v) => mutate(() => setNote(v))} />
+              <Text
+                value={note}
+                disabled={busy}
+                maxLength={500}
+                placeholder="可选"
+                onChange={(v) => mutateMeta(() => { noteRef.current = v; setNote(v) })}
+              />
             </Field>
           </div>
 
