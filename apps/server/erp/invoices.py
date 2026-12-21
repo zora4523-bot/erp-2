@@ -14,10 +14,10 @@ from pydantic import BaseModel, Field
 
 from . import engine
 from .auth import route
-from .catalog import Page, Size, party_mine, words
+from .catalog import Page, Size, initials, party_mine, words
 from .db import Args, Work
 from .docs import DOC_HANDLERS, Key, Money, mine as mine_doc
-from .report_scope import DOC_MAKER, LINE_WAREHOUSE
+from .report_scope import DOC_MAKER, LINE_WAREHOUSE, SALES_STAFF
 from .rules import ZERO, Stop
 
 router = APIRouter(prefix="/api")
@@ -27,6 +27,34 @@ SIDES: dict[str, tuple[str, str, str, str, str, str]] = {
     "sales": ("sale", "sale_return", "customer", "sale.view", "销售单", "销售发票"),
     "purchases": ("purchase", "purchase_return", "supplier", "buy.view", "进货单", "进货发票"),
 }
+PAY_CASH: dict[str, tuple[str, str, str]] = {
+    "sales": ("receive", "pre_in", "refund"),
+    "purchases": ("pay", "pre_out", "pay_back"),
+}
+
+
+def _check_dates(since: dt.date | None, until: dt.date | None) -> None:
+    if since and until and since > until:
+        raise Stop(422, "开始日期不能晚于结束日期")
+
+
+def _visible_funds(w: Work) -> list[int] | None:
+    funds = getattr(w, "funds", None)
+    if funds is None:
+        scopes = getattr(w, "scopes", None)
+        if isinstance(scopes, dict) and "fund" in scopes:
+            funds = scopes["fund"]
+    return list(funds) if funds is not None else None
+
+
+def _company_title(w: Work) -> str:
+    return (w.settings.get("print_title") or "").strip() or w.me["tenant_name"]
+
+
+def _company_matches(w: Work, q: str) -> bool:
+    raw = [x for x in (_company_title(w), w.me.get("tenant_name") or "") if x]
+    terms = [x.lower() for x in raw] + [initials(x).lower() for x in raw]
+    return all(any(tok.lower() in t for t in terms) for tok in q.split()[:5])
 
 
 def gate(w: Work, side: str, *, write: bool = False):
@@ -116,26 +144,161 @@ def _doc_state(row) -> str:
     return "open"
 
 
-def _doc_cte(w: Work, a: Args, side: str, *, q: str = "", party: int | None = None, warehouse: int | None = None,
-             since: dt.date | None = None, until: dt.date | None = None, search_doc: bool = True) -> str:
-    where = ["d.type = $1", "d.status = 'done'", *_doc_scope(w, a, side)]
+def _token_product_cond(like: str) -> str:
+    return (
+        f"(l.name ILIKE {like} OR g.name ILIKE {like} OR l.spec ILIKE {like} OR g.spec ILIKE {like}"
+        f" OR g.code ILIKE {like} OR g.barcode ILIKE {like} OR g.pinyin ILIKE {like}"
+        f" OR EXISTS (SELECT 1 FROM product_unit u WHERE u.product = l.product AND u.barcode ILIKE {like}))"
+    )
+
+
+def _line_product_cond(a: Args, q: str, alias: str = "d") -> str:
+    checks = [_token_product_cond(a(f"%{tok}%")) for tok in q.split()[:5]]
+    return (
+        f"EXISTS (SELECT 1 FROM doc_line l JOIN product g ON g.id = l.product "
+        f"WHERE l.doc = {alias}.id AND {' AND '.join(checks)})"
+    )
+
+
+def _fund_filter_cond(w: Work, a: Args, fund: int, cash_type: str, alias: str = "d") -> str:
+    vis = _visible_funds(w)
+    if vis is not None and fund not in vis:
+        return "false"
+    return (
+        f"EXISTS (SELECT 1 FROM alloc al JOIN cash c ON c.id = al.cash "
+        f"JOIN cash_fund cf ON cf.cash = c.id "
+        f"WHERE al.doc = {alias}.id AND c.status = 'done' AND c.type = {a(cash_type)} "
+        f"AND cf.fund = {a(fund)})"
+    )
+
+
+def _doc_funds_sql(w: Work, a: Args, cash_type: str, alias: str = "d") -> str:
+    vis = _visible_funds(w)
+    vis_cond = f" AND f.id = ANY({a(vis)}::bigint[])" if vis is not None else ""
+    return (
+        f"(SELECT coalesce(json_agg(json_build_object('id', f.id, 'name', f.name) "
+        f"ORDER BY f.is_default DESC, f.id), '[]') "
+        f"FROM fund f "
+        f"WHERE EXISTS ("
+        f"SELECT 1 FROM alloc al JOIN cash c ON c.id = al.cash "
+        f"JOIN cash_fund cf ON cf.cash = c.id "
+        f"WHERE al.doc = {alias}.id AND c.status = 'done' AND c.type = {a(cash_type)} AND cf.fund = f.id"
+        f"){vis_cond})"
+    )
+
+
+def _doc_paid_amount_sql(a: Args, pay_type: str, pre_type: str, alias: str = "d") -> str:
+    # 先按同一收付款单的全部正向核销行分摊，再用相邻累计值之差取本单的份额。
+    # 这样按原单筛选不会改变尾差归属，三张单合收 299.99 也不会被逐行舍入成 300。
+    pt, prt = a(pay_type), a(pre_type)
+    return f"""coalesce((
+        SELECT sum(CASE
+            WHEN c.type = {pt} AND c.amount > 0 THEN
+                round((ct.prior + al.amount) * c.amount / greatest(c.amount + c.discount, ct.pos_total), 2)
+              - round(ct.prior * c.amount / greatest(c.amount + c.discount, ct.pos_total), 2)
+            WHEN c.type = {prt} AND c.amount > 0 THEN al.amount
+            ELSE 0 END)
+        FROM alloc al
+        JOIN cash c ON c.id = al.cash
+        LEFT JOIN LATERAL (
+            SELECT sum(a2.amount) AS pos_total,
+                   coalesce(sum(a2.amount) FILTER (WHERE a2.doc < al.doc), 0) AS prior
+            FROM alloc a2 JOIN doc d2 ON d2.id = a2.doc
+            WHERE a2.cash = al.cash AND d2.type NOT IN ('sale_return', 'purchase_return')
+        ) ct ON c.type = {pt}
+        WHERE al.doc = {alias}.id AND c.status = 'done'
+    ), 0)"""
+
+
+def _doc_filter_conds(
+    w: Work,
+    a: Args,
+    side: str,
+    cash_type: str,
+    *,
+    alias: str = "d",
+    q: str = "",
+    product_q: str = "",
+    product: int | None = None,
+    doc_no: str = "",
+    note: str = "",
+    maker: int | None = None,
+    fund: int | None = None,
+    party: int | None = None,
+    warehouse: int | None = None,
+    since: dt.date | None = None,
+    until: dt.date | None = None,
+) -> list[str]:
+    conds = list(_doc_scope(w, a, side, alias))
     if party is not None:
-        where.append(f"d.party = {a(party)}")
+        conds.append(f"{alias}.party = {a(party)}")
     if warehouse is not None:
-        where.append(f"d.warehouse = {a(warehouse)}")
+        conds.append(f"{alias}.warehouse = {a(warehouse)}")
     if since:
-        where.append(f"d.date >= {a(since)}")
+        conds.append(f"{alias}.date >= {a(since)}")
     if until:
-        where.append(f"d.date <= {a(until)}")
+        conds.append(f"{alias}.date <= {a(until)}")
+    if maker is not None:
+        doc_maker = DOC_MAKER.replace("d.", f"{alias}.")
+        conds.append(f"{doc_maker} = {a(maker)}")
+    if doc_no.strip():
+        conds += words(a, doc_no, f"{alias}.no")
+    if note.strip():
+        conds += words(a, note, f"{alias}.note")
+    if product is not None:
+        conds.append(f"EXISTS (SELECT 1 FROM doc_line l WHERE l.doc = {alias}.id AND l.product = {a(product)})")
+    if product_q.strip():
+        conds.append(_line_product_cond(a, product_q, alias))
+    if fund is not None:
+        conds.append(_fund_filter_cond(w, a, fund, cash_type, alias))
     if q.strip():
-        cols = ("d.no", "d.note", "p.name", "p.pinyin") if search_doc else ("p.name", "p.pinyin", "p.contact", "p.phone")
-        where += words(a, q, *cols)
+        for tok in q.split()[:5]:
+            like = a(f"%{tok}%")
+            conds.append(
+                f"({alias}.no ILIKE {like} OR {alias}.note ILIKE {like}"
+                f" OR p.name ILIKE {like} OR p.pinyin ILIKE {like} OR p.contact ILIKE {like} OR p.phone ILIKE {like}"
+                f" OR EXISTS (SELECT 1 FROM doc_line l JOIN product g ON g.id = l.product"
+                f" WHERE l.doc = {alias}.id AND {_token_product_cond(like)}))"
+            )
+    return conds
+
+
+def _doc_cte(
+    w: Work,
+    a: Args,
+    side: str,
+    *,
+    q: str = "",
+    product_q: str = "",
+    product: int | None = None,
+    doc_no: str = "",
+    note: str = "",
+    maker: int | None = None,
+    fund: int | None = None,
+    party: int | None = None,
+    warehouse: int | None = None,
+    since: dt.date | None = None,
+    until: dt.date | None = None,
+) -> str:
+    pay_type, pre_type, _ = PAY_CASH[side]
+    where = [
+        "d.type = $1",
+        "d.status = 'done'",
+        *_doc_filter_conds(
+            w, a, side, pay_type,
+            alias="d", q=q, product_q=product_q, product=product,
+            doc_no=doc_no, note=note, maker=maker, fund=fund,
+            party=party, warehouse=warehouse, since=since, until=until,
+        ),
+    ]
     return f"""
         base_docs AS (
             SELECT d.id, d.type, d.no, d.date, d.party, p.name AS party_name,
                    d.warehouse, wh.name AS warehouse_name,
-                   m.name AS maker_name, s.name AS salesman_name,
-                   d.total, d.note,
+                   {DOC_MAKER} AS maker, m.name AS maker_name, s.name AS salesman_name,
+                   d.total, d.paid, d.settled,
+                   {_doc_paid_amount_sql(a, pay_type, pre_type, "d")} AS paid_amount,
+                   d.note,
                    coalesce((SELECT sum(r.total) FROM doc r WHERE r.src = d.id AND r.type = $2 AND r.status = 'done'), 0) AS returned,
                    coalesce((SELECT sum(x.amount) FROM invoice_doc x JOIN invoice inv ON inv.id = x.invoice WHERE x.doc = d.id AND inv.status = 'done'), 0) AS invoiced,
                    (SELECT count(*) FROM invoice_doc x JOIN invoice inv ON inv.id = x.invoice WHERE x.doc = d.id AND inv.status = 'done') AS invoice_count
@@ -143,7 +306,7 @@ def _doc_cte(w: Work, a: Args, side: str, *, q: str = "", party: int | None = No
             JOIN party p ON p.id = d.party
             LEFT JOIN warehouse wh ON wh.id = d.warehouse
             LEFT JOIN member m ON m.account = {DOC_MAKER}
-            LEFT JOIN member s ON s.account = d.salesman
+            LEFT JOIN {SALES_STAFF} s ON s.account = d.salesman
             WHERE {' AND '.join(where)}
         ),
         calc AS (
@@ -163,6 +326,12 @@ async def summary(
     w: Work,
     side: Side = "sales",
     q: str = "",
+    product_q: str = "",
+    product: int | None = None,
+    doc_no: str = "",
+    note: str = "",
+    maker: int | None = None,
+    fund: int | None = None,
     party: int | None = None,
     warehouse: int | None = None,
     since: dt.date | None = None,
@@ -172,20 +341,26 @@ async def summary(
     size: Size = 50,
 ):
     primary, ret_type, _, _, _, _ = gate(w, side)
+    _check_dates(since, until)
+    _, _, ret_cash_type = PAY_CASH[side]
     a = Args(primary, ret_type)
-    cte = _doc_cte(w, a, side, q=q, party=party, warehouse=warehouse, since=since, until=until, search_doc=False)
+    cte = _doc_cte(
+        w, a, side,
+        q=q, product_q=product_q, product=product, doc_no=doc_no, note=note,
+        maker=maker, fund=fund, party=party, warehouse=warehouse, since=since, until=until,
+    )
 
-    u_where = ["r.type = $2", "r.status = 'done'", "r.src IS NULL", *_doc_scope(w, a, side, "r")]
-    if party is not None:
-        u_where.append(f"r.party = {a(party)}")
-    if warehouse is not None:
-        u_where.append(f"r.warehouse = {a(warehouse)}")
-    if since:
-        u_where.append(f"r.date >= {a(since)}")
-    if until:
-        u_where.append(f"r.date <= {a(until)}")
-    if q.strip():
-        u_where += words(a, q, "p.name", "p.pinyin", "p.contact", "p.phone")
+    u_where = [
+        "r.type = $2",
+        "r.status = 'done'",
+        "r.src IS NULL",
+        *_doc_filter_conds(
+            w, a, side, ret_cash_type,
+            alias="r", q=q, product_q=product_q, product=product,
+            doc_no=doc_no, note=note, maker=maker, fund=fund,
+            party=party, warehouse=warehouse, since=since, until=until,
+        ),
+    ]
 
     pick = {
         "": "true",
@@ -201,6 +376,8 @@ async def summary(
                    count(*) FILTER (WHERE pending > 0) AS pending_docs,
                    count(*) FILTER (WHERE over_invoiced > 0) AS over_docs,
                    coalesce(sum(total), 0) AS doc_total,
+                   coalesce(sum(settled), 0) AS settled,
+                   coalesce(sum(paid_amount), 0) AS paid_amount,
                    coalesce(sum(returned), 0) AS returned,
                    coalesce(sum(invoiceable), 0) AS invoiceable,
                    coalesce(sum(invoiced), 0) AS invoiced,
@@ -225,6 +402,8 @@ async def summary(
                    coalesce(da.pending_docs, 0) AS pending_docs,
                    coalesce(da.over_docs, 0) AS over_docs,
                    coalesce(da.doc_total, 0) AS doc_total,
+                   coalesce(da.settled, 0) AS settled,
+                   coalesce(da.paid_amount, 0) AS paid_amount,
                    coalesce(da.returned, 0) AS returned,
                    coalesce(u.unlinked_returned, 0) AS unlinked_returned,
                    coalesce(da.invoiceable, 0) AS invoiceable,
@@ -241,6 +420,8 @@ async def summary(
         f"""{full_cte}
             SELECT count(*) AS count,
                    coalesce(sum(doc_total), 0) AS doc_total,
+                   coalesce(sum(settled), 0) AS settled,
+                   coalesce(sum(paid_amount), 0) AS paid_amount,
                    coalesce(sum(returned), 0) AS returned,
                    coalesce(sum(unlinked_returned), 0) AS unlinked_returned,
                    coalesce(sum(invoiceable), 0) AS invoiceable,
@@ -265,6 +446,12 @@ async def invoice_docs(
     w: Work,
     side: Side = "sales",
     q: str = "",
+    product_q: str = "",
+    product: int | None = None,
+    doc_no: str = "",
+    note: str = "",
+    maker: int | None = None,
+    fund: int | None = None,
     party: int | None = None,
     warehouse: int | None = None,
     since: dt.date | None = None,
@@ -274,8 +461,14 @@ async def invoice_docs(
     size: Size = 50,
 ):
     primary, ret_type, _, _, _, _ = gate(w, side)
+    _check_dates(since, until)
+    pay_type, _, _ = PAY_CASH[side]
     a = Args(primary, ret_type)
-    cte = _doc_cte(w, a, side, q=q, party=party, warehouse=warehouse, since=since, until=until, search_doc=True)
+    cte = _doc_cte(
+        w, a, side,
+        q=q, product_q=product_q, product=product, doc_no=doc_no, note=note,
+        maker=maker, fund=fund, party=party, warehouse=warehouse, since=since, until=until,
+    )
     pick = {
         "": "true",
         "pending": "pending > 0",
@@ -287,6 +480,8 @@ async def invoice_docs(
         f"""WITH {cte}
             SELECT count(*) AS count,
                    coalesce(sum(total), 0) AS total,
+                   coalesce(sum(settled), 0) AS settled,
+                   coalesce(sum(paid_amount), 0) AS paid_amount,
                    coalesce(sum(returned), 0) AS returned,
                    coalesce(sum(invoiceable), 0) AS invoiceable,
                    coalesce(sum(invoiced), 0) AS invoiced,
@@ -296,13 +491,29 @@ async def invoice_docs(
         *a.values,
     )
     rows = await w.db.fetch(
-        f"""WITH {cte}
-            SELECT * FROM calc WHERE {pick}
-            ORDER BY date DESC, id DESC
-            LIMIT {a(size)} OFFSET {a((page - 1) * size)}""",
+        f"""WITH {cte},
+            picked AS (
+                SELECT * FROM calc WHERE {pick}
+                ORDER BY date DESC, id DESC
+                LIMIT {a(size)} OFFSET {a((page - 1) * size)}
+            )
+            SELECT picked.*,
+                   {_doc_funds_sql(w, a, pay_type, "picked")} AS funds,
+                   (SELECT string_agg(l.name, '、' ORDER BY l.n) FILTER (WHERE l.n <= 3) FROM doc_line l WHERE l.doc = picked.id) AS brief,
+                   (SELECT count(*) FROM doc_line l WHERE l.doc = picked.id) AS line_count
+            FROM picked
+            ORDER BY date DESC, id DESC""",
         *a.values,
     )
-    out = [dict(r) | {"invoice_state": _doc_state(r)} for r in rows]
+    out = []
+    for r in rows:
+        item = dict(r)
+        funds = item.get("funds") or []
+        item["funds"] = funds
+        item["fund_names"] = "、".join(f["name"] for f in funds)
+        item["brief"] = item.get("brief") or ""
+        item["invoice_state"] = _doc_state(r)
+        out.append(item)
     return {"side": side, "rows": out, "page": page, "size": size, **dict(sums)}
 
 
@@ -313,6 +524,12 @@ async def listing(
     w: Work,
     side: Side = "sales",
     q: str = "",
+    invoice_no: str = "",
+    title: str = "",
+    seller: str = "",
+    doc_no: str = "",
+    note: str = "",
+    maker: int | None = None,
     party: int | None = None,
     warehouse: int | None = None,
     status: Literal["", "done", "void"] = "",
@@ -322,6 +539,8 @@ async def listing(
     size: Size = 20,
 ):
     _, ret_type, _, _, _, _ = gate(w, side)
+    _check_dates(since, until)
+    company_title = _company_title(w)
     a = Args(side, ret_type)
     where = ["inv.side = $1", *_invoice_scope(w, a, side)]
     if status:
@@ -330,19 +549,41 @@ async def listing(
         where.append(f"inv.party = {a(party)}")
     if warehouse is not None:
         where.append(f"EXISTS (SELECT 1 FROM invoice_doc x JOIN doc d ON d.id = x.doc WHERE x.invoice = inv.id AND d.warehouse = {a(warehouse)})")
+    if maker is not None:
+        where.append(f"inv.maker = {a(maker)}")
     if since:
         where.append(f"inv.date >= {a(since)}")
     if until:
         where.append(f"inv.date <= {a(until)}")
+    if invoice_no.strip():
+        where += words(a, invoice_no, "inv.no")
+    if note.strip():
+        where += words(a, note, "inv.note", "inv.void_reason")
+    if doc_no.strip():
+        for tok in doc_no.split()[:5]:
+            like = a(f"%{tok}%")
+            where.append(
+                f"EXISTS (SELECT 1 FROM invoice_doc x JOIN doc d ON d.id = x.doc WHERE x.invoice = inv.id AND d.no ILIKE {like})"
+            )
+    if title.strip():
+        if side == "sales":
+            where += words(a, title, "p.name", "p.pinyin")
+        elif not _company_matches(w, title):
+            where.append("false")
+    if seller.strip():
+        if side == "purchases":
+            where += words(a, seller, "p.name", "p.pinyin")
+        elif not _company_matches(w, seller):
+            where.append("false")
     if q.strip():
         for word in q.split()[:5]:
             like = a(f"%{word}%")
             where.append(
                 f"(inv.no ILIKE {like} OR inv.note ILIKE {like} OR inv.void_reason ILIKE {like}"
-                f" OR p.name ILIKE {like} OR p.pinyin ILIKE {like}"
+                f" OR p.name ILIKE {like} OR p.pinyin ILIKE {like} OR coalesce(m.name, '') ILIKE {like}"
                 f" OR EXISTS (SELECT 1 FROM invoice_doc x JOIN doc d ON d.id = x.doc WHERE x.invoice = inv.id AND d.no ILIKE {like}))"
             )
-    base = f"FROM invoice inv JOIN party p ON p.id = inv.party WHERE {' AND '.join(where)}"
+    base = f"FROM invoice inv JOIN party p ON p.id = inv.party LEFT JOIN member m ON m.account = inv.maker WHERE {' AND '.join(where)}"
     sums = await w.db.fetchrow(
         f"""SELECT count(*) AS count,
                    count(*) FILTER (WHERE inv.status = 'done') AS active_count,
@@ -359,6 +600,10 @@ async def listing(
                    inv.void_by, vm.name AS void_by_name, inv.void_at, inv.void_reason,
                    (SELECT count(*) FROM invoice_doc x WHERE x.invoice = inv.id) AS doc_count,
                    (SELECT string_agg(d.no, '、' ORDER BY d.date, d.id) FROM invoice_doc x JOIN doc d ON d.id = x.doc WHERE x.invoice = inv.id) AS doc_nos,
+                   (SELECT coalesce(json_agg(json_build_object(
+                       'id', d.id, 'no', d.no, 'date', d.date, 'amount', x.amount::text
+                   ) ORDER BY d.date, d.id), '[]')
+                    FROM invoice_doc x JOIN doc d ON d.id = x.doc WHERE x.invoice = inv.id) AS docs,
                    (inv.status = 'done' AND EXISTS (
                        SELECT 1 FROM invoice_doc x JOIN doc d ON d.id = x.doc
                        WHERE x.invoice = inv.id
@@ -374,7 +619,17 @@ async def listing(
         *a.values,
     )
     can_edit = w.can("cash.edit")
-    out = [dict(r) | {"can_void": r["status"] == "done" and can_edit and (not w.own or r["maker"] == w.account)} for r in rows]
+    out = []
+    for r in rows:
+        item = dict(r)
+        item["docs"] = [
+            {"id": d["id"], "no": d["no"], "date": d["date"], "amount": Decimal(d["amount"])}
+            for d in (item.get("docs") or [])
+        ]
+        item["title"] = r["party_name"] if side == "sales" else company_title
+        item["seller"] = company_title if side == "sales" else r["party_name"]
+        item["can_void"] = r["status"] == "done" and can_edit and (not w.own or r["maker"] == w.account)
+        out.append(item)
     return {"side": side, "rows": out, "page": page, "size": size, **dict(sums)}
 
 
@@ -613,17 +868,26 @@ async def detail(w: Work, ref: int):
     if inv["side"] == "sales" and not party_mine(w, {"kind": inv["party_kind"], "salesman": inv["party_salesman"]}):
         raise Stop(403, "这个客户不归你管")
 
+    pay_type, pre_type, _ = PAY_CASH[inv["side"]]
+    company_title = _company_title(w)
+    ia = Args(ref, ret_type)
     items = await w.db.fetch(
         f"""SELECT x.doc, x.amount, d.no AS doc_no, d.date AS doc_date, d.status AS doc_status,
                   d.warehouse, wh.name AS warehouse_name, {DOC_HANDLERS}, d.total AS doc_total,
+                  d.settled AS doc_settled, d.note AS doc_note,
+                  {DOC_MAKER} AS doc_maker, mk.name AS maker_name,
+                  {_doc_paid_amount_sql(ia, pay_type, pre_type, "d")} AS doc_paid_amount,
+                  {_doc_funds_sql(w, ia, pay_type, "d")} AS doc_funds,
+                  (SELECT string_agg(l.name, '、' ORDER BY l.n) FILTER (WHERE l.n <= 3) FROM doc_line l WHERE l.doc = d.id) AS doc_brief,
                   coalesce((SELECT sum(r.total) FROM doc r WHERE r.src = d.id AND r.type = $2 AND r.status = 'done'), 0) AS returned,
                   coalesce((SELECT sum(y.amount) FROM invoice_doc y JOIN invoice iy ON iy.id = y.invoice WHERE y.doc = d.id AND iy.status = 'done'), 0) AS doc_invoiced
            FROM invoice_doc x
            JOIN doc d ON d.id = x.doc
            LEFT JOIN warehouse wh ON wh.id = d.warehouse
+           LEFT JOIN member mk ON mk.account = {DOC_MAKER}
            WHERE x.invoice = $1
            ORDER BY d.date, d.id""",
-        ref, ret_type,
+        *ia.values,
     )
     out_items = []
     for r in items:
@@ -631,6 +895,7 @@ async def detail(w: Work, ref: int):
         if not mine_doc(w, r):
             raise Stop(403, "这张单不是你经手的")
         invoiceable = max(ZERO, r["doc_total"] - r["returned"])
+        doc_funds = r["doc_funds"] or []
         out_items.append({
             "doc": r["doc"],
             "doc_no": r["doc_no"],
@@ -638,7 +903,15 @@ async def detail(w: Work, ref: int):
             "doc_status": r["doc_status"],
             "warehouse": r["warehouse"],
             "warehouse_name": r["warehouse_name"],
+            "maker": r["doc_maker"],
+            "maker_name": r["maker_name"],
+            "doc_note": r["doc_note"],
+            "doc_brief": r["doc_brief"] or "",
             "doc_total": r["doc_total"],
+            "doc_settled": r["doc_settled"],
+            "doc_paid_amount": r["doc_paid_amount"],
+            "doc_funds": doc_funds,
+            "doc_fund_names": "、".join(f["name"] for f in doc_funds),
             "returned": r["returned"],
             "invoiceable": invoiceable,
             "doc_invoiced": r["doc_invoiced"],
@@ -656,6 +929,8 @@ async def detail(w: Work, ref: int):
         "date": inv["date"],
         "party": inv["party"],
         "party_name": inv["party_name"],
+        "title": inv["party_name"] if inv["side"] == "sales" else company_title,
+        "seller": company_title if inv["side"] == "sales" else inv["party_name"],
         "amount": inv["amount"],
         "status": inv["status"],
         "note": inv["note"],

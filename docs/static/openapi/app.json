@@ -7356,6 +7356,72 @@
      },
      {
       "in": "query",
+      "name": "invoice_no",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Invoice No",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "title",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Title",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "seller",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Seller",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "doc_no",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Doc No",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "maker",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Maker"
+      }
+     },
+     {
+      "in": "query",
       "name": "party",
       "required": false,
       "schema": {
@@ -7553,6 +7619,84 @@
      },
      {
       "in": "query",
+      "name": "product_q",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Product Q",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "product",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Product"
+      }
+     },
+     {
+      "in": "query",
+      "name": "doc_no",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Doc No",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "maker",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Maker"
+      }
+     },
+     {
+      "in": "query",
+      "name": "fund",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Fund"
+      }
+     },
+     {
+      "in": "query",
       "name": "party",
       "required": false,
       "schema": {
@@ -7711,6 +7855,84 @@
        "default": "",
        "title": "Q",
        "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "product_q",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Product Q",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "product",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Product"
+      }
+     },
+     {
+      "in": "query",
+      "name": "doc_no",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Doc No",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "maker",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Maker"
+      }
+     },
+     {
+      "in": "query",
+      "name": "fund",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Fund"
       }
      },
      {
