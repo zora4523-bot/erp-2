@@ -48,6 +48,7 @@ class KitIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     barcode: str = Field(default="", max_length=40)
     category: int | None = None
+    image: int | None = None
     trade_price: Price = ZERO
     retail_price: Price = ZERO
     note: str = Field(default="", max_length=500)
@@ -59,6 +60,13 @@ class KitIn(BaseModel):
 class KitStatusIn(BaseModel):
     active: bool
     version: int | None = None
+    key: Key | None = None
+
+
+class KitRemoveIn(BaseModel):
+    version: int | None = None
+    confirm: bool = False
+    key: Key | None = None
 
 
 class KitExpandIn(BaseModel):
@@ -82,6 +90,17 @@ def need_manage(w: Work):
         raise Stop(403, "维护商品套餐需要完整数据范围")
     if w.own:
         raise Stop(403, "仅看本人单据的员工不能维护商品套餐")
+
+
+def can_remove(w: Work) -> bool:
+    """只有店主（老板）在具备完整维护范围时可以移除未使用的已停用套餐。"""
+    return w.me.get("role") == "owner" and can_manage(w)
+
+
+def need_remove(w: Work):
+    if w.me.get("role") != "owner":
+        raise Stop(403, "只有老板才能移除商品套餐")
+    need_manage(w)
 
 
 def has_warehouse_access(w: Work) -> bool:
@@ -236,14 +255,39 @@ def allocate_kit_lines(
 
 # ---------- 数据库读写与复用展开 ----------
 
-def _digest(body: KitIn) -> str:
-    return hashlib.blake2b(body.model_dump_json(exclude={"key", "version"}).encode(), digest_size=8).hexdigest()
+def _digest(body: KitIn, *, image: int | None = None) -> str:
+    exclude = {"key", "version"}
+    if image is None:
+        exclude.add("image")
+    sample = body if body.image == image else body.model_copy(update={"image": image})
+    return hashlib.blake2b(sample.model_dump_json(exclude=exclude).encode(), digest_size=8).hexdigest()
 
 
 def _again(seen, mark: str) -> dict:
     if seen["hash"] != mark:
+        if seen["removed"]:
+            raise Stop(409, f"刚才那次已经保存成套餐 {seen['code']} 且已移除，这次改的内容没有存进去，请重新新建", code="repeated", id=seen["id"])
         raise Stop(409, f"刚才那次已经保存成套餐 {seen['code']}，这次改的内容没有存进去，请打开原套餐修改", code="repeated", id=seen["id"])
-    return {"id": seen["id"], "code": seen["code"], "active": seen["active"], "version": seen["version"], "repeated": True}
+    out = {"id": seen["id"], "code": seen["code"], "active": seen["active"], "image": seen["image"], "version": seen["version"], "repeated": True}
+    if seen["removed"]:
+        out["removed"] = True
+    return out
+
+
+def _same_kit_state(old, old_items, body: KitIn, image: int | None) -> bool:
+    code = body.code.strip()
+    return (
+        (not code or old["code"] == code)
+        and old["name"] == body.name.strip()
+        and old["category"] == body.category
+        and old["barcode"] == body.barcode.strip()
+        and old["image"] == image
+        and old["trade_price"] == body.trade_price
+        and old["retail_price"] == body.retail_price
+        and old["note"] == body.note
+        and old["active"] == body.active
+        and [(r["product"], r["qty"]) for r in old_items] == [(x.product, x.qty) for x in body.items]
+    )
 
 
 async def _next_code(w: Work) -> str:
@@ -272,6 +316,7 @@ def _pack_kit(row, items: list[dict]) -> dict:
     out.pop("key", None)
     out.pop("hash", None)
     out.pop("pinyin", None)
+    out.pop("removed", None)
     return out | {
         "item_count": len(items),
         "disabled_items": disabled,
@@ -289,8 +334,8 @@ async def _fetch_items(w: Work, kit_ids: list[int], warehouse: int | None = None
     rows = await w.db.fetch(
         """SELECT i.kit, i.n, i.product, i.qty, p.code, p.name, p.spec, p.barcode, p.unit, p.trade_price, p.retail_price, p.min_price, p.active,
             coalesce((SELECT sum(s.qty) FROM stock s WHERE s.product = p.id AND ($2::bigint IS NULL OR s.warehouse = $2) AND ($3::bigint[] IS NULL OR s.warehouse = ANY($3))), 0) AS stock
-        FROM product_kit_item i JOIN product p ON p.id = i.product
-        WHERE i.kit = ANY($1) ORDER BY i.kit, i.n""",
+        FROM product_kit_item i JOIN product_kit k ON k.id = i.kit JOIN product p ON p.id = i.product
+        WHERE i.kit = ANY($1) AND NOT k.removed ORDER BY i.kit, i.n""",
         kit_ids, warehouse, getattr(w, "stock_warehouses", w.warehouses),
     )
     grouped: dict[int, list[dict]] = defaultdict(list)
@@ -303,7 +348,8 @@ async def _fetch_items(w: Work, kit_ids: list[int], warehouse: int | None = None
 
 async def _load_kit(w: Work, ref: int, *, warehouse: int | None = None) -> dict:
     r = await w.db.fetchrow(
-        "SELECT k.*, c.name AS category_name FROM product_kit k LEFT JOIN category c ON c.id = k.category WHERE k.id = $1 "
+        "SELECT k.*, c.name AS category_name, EXISTS (SELECT 1 FROM doc_kit dk WHERE dk.kit = k.id) AS used "
+        "FROM product_kit k LEFT JOIN category c ON c.id = k.category WHERE k.id = $1 AND NOT k.removed "
         "AND NOT EXISTS (SELECT 1 FROM product_kit_item i LEFT JOIN product p ON p.id=i.product WHERE i.kit=k.id AND p.id IS NULL)",
         ref,
     )
@@ -344,7 +390,7 @@ async def expand_kit_lines(
         kit, kit["items"], price_type=price_type, sets=sets_dec, allow_low=w.can("price.low"),
     )
     meta = {
-        "kit": {"id": kit["id"], "version": kit["version"], "code": kit["code"], "name": kit["name"], "barcode": kit["barcode"]},
+        "kit": {"id": kit["id"], "version": kit["version"], "code": kit["code"], "name": kit["name"], "barcode": kit["barcode"], "image": kit["image"]},
         "price_type": price_type,
         "sets": sets_dec,
         "unit_price": kit["trade_price"] if price_type == "trade" else kit["retail_price"],
@@ -381,7 +427,7 @@ async def _put_items(w: Work, kit_id: int, items: list[KitItemIn]):
     )
 
 
-async def _validate_kit(w: Work, b: KitIn, ref: int | None, old_products: set[int]) -> tuple[str, str, str]:
+async def _validate_kit(w: Work, b: KitIn, ref: int | None, old_products: set[int], image: int | None) -> tuple[str, str, str]:
     name = b.name.strip()
     if not name:
         raise Stop(422, "套餐名称没有填")
@@ -394,6 +440,8 @@ async def _validate_kit(w: Work, b: KitIn, ref: int | None, old_products: set[in
         seen_products.add(item.product)
     if b.category is not None and not await w.db.fetchval("SELECT 1 FROM category WHERE id = $1", b.category):
         raise Stop(422, "选择的分类不存在")
+    if image is not None and (image <= 0 or not await w.db.fetchval("SELECT 1 FROM file WHERE id = $1", image)):
+        raise Stop(422, "选择的套餐图片不存在")
 
     ids = sorted(seen_products)
     goods = {r["id"]: r for r in await w.db.fetch("SELECT id, name, active FROM product WHERE id = ANY($1)", ids)}
@@ -413,10 +461,10 @@ async def _validate_kit(w: Work, b: KitIn, ref: int | None, old_products: set[in
         )
         if clash:
             raise Stop(409, f"条码已经用在商品“{clash['name']}”上")
-        kclash = await w.db.fetchrow("SELECT name FROM product_kit WHERE barcode = $1 AND id IS DISTINCT FROM $2 LIMIT 1", barcode, ref)
+        kclash = await w.db.fetchrow("SELECT name FROM product_kit WHERE barcode = $1 AND NOT removed AND id IS DISTINCT FROM $2 LIMIT 1", barcode, ref)
         if kclash:
             raise Stop(409, f"条码已经用在套餐“{kclash['name']}”上")
-    if code and await w.db.fetchval("SELECT 1 FROM product_kit WHERE code = $1 AND id IS DISTINCT FROM $2 LIMIT 1", code, ref):
+    if code and await w.db.fetchval("SELECT 1 FROM product_kit WHERE code = $1 AND NOT removed AND id IS DISTINCT FROM $2 LIMIT 1", code, ref):
         raise Stop(409, "套餐编号已经有了")
     return code, name, barcode
 
@@ -443,7 +491,7 @@ async def list_kits(
         raise Stop(403, "你没有维护商品套餐的权限，只能查看启用中的适用套餐")
 
     a = Args()
-    where = [f"k.active = {a(active)}"]
+    where = ["NOT k.removed", f"k.active = {a(active)}"]
     if not manager or usable:
         where.append("k.active AND EXISTS (SELECT 1 FROM product_kit_item i WHERE i.kit = k.id) AND NOT EXISTS (SELECT 1 FROM product_kit_item i LEFT JOIN product p ON p.id = i.product WHERE i.kit = k.id AND p.active IS NOT TRUE)")
     if c := code.strip():
@@ -461,12 +509,13 @@ async def list_kits(
     count = await w.db.fetchval(f"SELECT count(*) FROM product_kit k WHERE {cond}", *a.values)
     exact = f"({a(q.strip())} IN (k.code, k.barcode)) DESC, " if q.strip() else ""
     rows = await w.db.fetch(
-        f"""SELECT k.*, c.name AS category_name FROM product_kit k LEFT JOIN category c ON c.id = k.category
+        f"""SELECT k.*, c.name AS category_name, EXISTS (SELECT 1 FROM doc_kit dk WHERE dk.kit = k.id) AS used
+        FROM product_kit k LEFT JOIN category c ON c.id = k.category
         WHERE {cond} ORDER BY {exact}k.id DESC LIMIT {a(size)} OFFSET {a((page - 1) * size)}""",
         *a.values,
     )
     items_map = await _fetch_items(w, [r["id"] for r in rows], warehouse)
-    return {"rows": [_pack_kit(r, items_map.get(r["id"], [])) for r in rows], "page": page, "size": size, "count": count, "can_manage": manager}
+    return {"rows": [_pack_kit(r, items_map.get(r["id"], [])) for r in rows], "page": page, "size": size, "count": count, "can_manage": manager, "can_remove": can_remove(w)}
 
 
 @route(router, "GET", "/product-kits/barcode")
@@ -478,7 +527,7 @@ async def find_by_barcode(w: Work, barcode: str = Query(min_length=1, max_length
     clean = barcode.strip()
     if not clean:
         raise Stop(422, "请填写条码")
-    ref = await w.db.fetchval("SELECT id FROM product_kit WHERE barcode = $1", clean)
+    ref = await w.db.fetchval("SELECT id FROM product_kit WHERE barcode = $1 AND NOT removed", clean)
     if ref is None:
         raise Stop(404, "找不到对应条码的套餐")
     kit = await _load_kit(w, ref, warehouse=warehouse)
@@ -501,70 +550,89 @@ async def get_kit(w: Work, ref: int, warehouse: int | None = None):
 async def add_kit(w: Work, body: KitIn):
     """新建商品套餐。"""
     need_manage(w)
-    mark = _digest(body)
+    mark = _digest(body, image=body.image)
     if body.key:
         # 同一请求先排队再查条码，避免重试在第一次提交后误报条码重复。
         await w.db.execute("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", f"kit_request:{w.company}", body.key)
-        seen = await w.db.fetchrow("SELECT id, code, active, version, hash FROM product_kit WHERE key = $1", body.key)
+        seen = await w.db.fetchrow("SELECT id, code, active, image, version, hash, removed FROM product_kit WHERE key = $1", body.key)
         if seen:
             return _again(seen, mark)
 
-    code, name, barcode = await _validate_kit(w, body, None, set())
+    code, name, barcode = await _validate_kit(w, body, None, set(), body.image)
     code = code or await _next_code(w)
     try:
         if body.key:
             ref = await w.db.fetchval(
-                """INSERT INTO product_kit(company, code, name, category, barcode, trade_price, retail_price, note, pinyin, active, key, hash)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                """INSERT INTO product_kit(company, code, name, category, barcode, image, trade_price, retail_price, note, pinyin, active, key, hash)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
                 ON CONFLICT (company, edition, key) WHERE key IS NOT NULL DO NOTHING RETURNING id""",
-                w.company, code, name, body.category, barcode, body.trade_price, body.retail_price, body.note, initials(name), body.active, body.key, mark,
+                w.company, code, name, body.category, barcode, body.image, body.trade_price, body.retail_price, body.note, initials(name), body.active, body.key, mark,
             )
             if ref is None:
-                return _again(await w.db.fetchrow("SELECT id, code, active, version, hash FROM product_kit WHERE key = $1", body.key), mark)
+                return _again(await w.db.fetchrow("SELECT id, code, active, image, version, hash, removed FROM product_kit WHERE key = $1", body.key), mark)
         else:
             ref = await w.db.fetchval(
-                """INSERT INTO product_kit(company, code, name, category, barcode, trade_price, retail_price, note, pinyin, active, hash)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id""",
-                w.company, code, name, body.category, barcode, body.trade_price, body.retail_price, body.note, initials(name), body.active, mark,
+                """INSERT INTO product_kit(company, code, name, category, barcode, image, trade_price, retail_price, note, pinyin, active, hash)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id""",
+                w.company, code, name, body.category, barcode, body.image, body.trade_price, body.retail_price, body.note, initials(name), body.active, mark,
             )
         await _put_items(w, ref, body.items)
     except asyncpg.UniqueViolationError as e:
         raise Stop(409, UNIQUE_ERRORS.get(e.constraint_name, "已经有一样的套餐记录了"))
     await w.log("新建商品套餐", f"{code} {name}")
-    return {"id": ref, "code": code, "active": body.active, "version": 1}
+    return {"id": ref, "code": code, "active": body.active, "image": body.image, "version": 1}
 
 
 @route(router, "PUT", "/product-kits/{ref}")
 async def edit_kit(w: Work, ref: int, body: KitIn):
-    """修改商品套餐资料、价格、状态及组成明细。"""
+    """修改商品套餐资料、图像、价格、状态及组成明细。旧客户端未传 image 时保留原图。"""
     need_manage(w)
-    old = await w.db.fetchrow("SELECT id, code, name, active, version FROM product_kit WHERE id = $1 FOR NO KEY UPDATE", ref)
-    if old is None:
+    old = await w.db.fetchrow(
+        "SELECT id, code, name, category, barcode, image, trade_price, retail_price, note, active, version, hash, removed "
+        "FROM product_kit WHERE id = $1 FOR NO KEY UPDATE",
+        ref,
+    )
+    if old is None or old["removed"]:
         raise Stop(404, "找不到这个套餐")
+    image = body.image if "image" in body.model_fields_set else old["image"]
+    old_item_rows = await w.db.fetch("SELECT product, qty FROM product_kit_item WHERE kit = $1 ORDER BY n", ref)
+    mark = _digest(body, image=image)
+    if (
+        body.version is not None
+        and body.version == old["version"] - 1
+        and old["hash"] == mark
+        and _same_kit_state(old, old_item_rows, body, image)
+    ):
+        return {"id": ref, "code": old["code"], "active": old["active"], "image": old["image"], "version": old["version"], "repeated": True}
     unchanged("商品套餐", body.version, old["version"])
-    old_products = {r["product"] for r in await w.db.fetch("SELECT product FROM product_kit_item WHERE kit = $1", ref)}
-    code, name, barcode = await _validate_kit(w, body, ref, old_products)
+    old_products = {r["product"] for r in old_item_rows}
+    code, name, barcode = await _validate_kit(w, body, ref, old_products, image)
     code = code or old["code"]
     try:
         await w.db.execute(
-            """UPDATE product_kit SET code = $2, name = $3, category = $4, barcode = $5, trade_price = $6, retail_price = $7,
-                note = $8, pinyin = $9, active = $10, version = version + 1, updated_at = now() WHERE id = $1""",
-            ref, code, name, body.category, barcode, body.trade_price, body.retail_price, body.note, initials(name), body.active,
+            """UPDATE product_kit SET code = $2, name = $3, category = $4, barcode = $5, image = $6, trade_price = $7, retail_price = $8,
+                note = $9, pinyin = $10, active = $11, hash = $12, version = version + 1, updated_at = now() WHERE id = $1""",
+            ref, code, name, body.category, barcode, image, body.trade_price, body.retail_price, body.note, initials(name), body.active, mark,
         )
         await _put_items(w, ref, body.items)
     except asyncpg.UniqueViolationError as e:
         raise Stop(409, UNIQUE_ERRORS.get(e.constraint_name, "已经有一样的套餐记录了"))
     await w.log("修改商品套餐", f"{code} {name}")
-    return {"id": ref, "code": code, "active": body.active, "version": old["version"] + 1}
+    return {"id": ref, "code": code, "active": body.active, "image": image, "version": old["version"] + 1}
 
 
 @route(router, "POST", "/product-kits/{ref}/status")
 async def set_kit_status(w: Work, ref: int, body: KitStatusIn):
-    """启用或停用商品套餐（重复同状态幂等）。"""
+    """启用或停用商品套餐（重复同状态与重试幂等）。"""
     need_manage(w)
-    old = await w.db.fetchrow("SELECT id, code, name, active, version FROM product_kit WHERE id = $1 FOR NO KEY UPDATE", ref)
-    if old is None:
+    old = await w.db.fetchrow("SELECT id, code, name, active, version, removed FROM product_kit WHERE id = $1 FOR NO KEY UPDATE", ref)
+    if old is None or old["removed"]:
         raise Stop(404, "找不到这个套餐")
+    if old["active"] == body.active:
+        if body.version is None or body.version == old["version"]:
+            return {"id": ref, "active": old["active"], "version": old["version"]}
+        if body.version == old["version"] - 1:
+            return {"id": ref, "active": old["active"], "version": old["version"], "repeated": True}
     unchanged("商品套餐", body.version, old["version"])
     if body.active:
         items = await w.db.fetch("SELECT p.name, p.active FROM product_kit_item i JOIN product p ON p.id = i.product WHERE i.kit = $1 ORDER BY i.n", ref)
@@ -572,11 +640,44 @@ async def set_kit_status(w: Work, ref: int, body: KitStatusIn):
             raise Stop(422, "套餐没有组成商品，不能启用")
         if bad := next((x for x in items if not x["active"]), None):
             raise Stop(409, f"子商品“{bad['name']}”已停用，无法启用这个套餐")
-    if old["active"] == body.active:
-        return {"id": ref, "active": old["active"], "version": old["version"]}
     await w.db.execute("UPDATE product_kit SET active = $2, version = version + 1, updated_at = now() WHERE id = $1", ref, body.active)
     await w.log("启用商品套餐" if body.active else "停用商品套餐", f"{old['code']} {old['name']}")
     return {"id": ref, "active": body.active, "version": old["version"] + 1}
+
+
+@route(router, "POST", "/product-kits/{ref}/remove")
+async def remove_kit(w: Work, ref: int, body: KitRemoveIn):
+    """店主明确确认后软移除未使用的已停用商品套餐，保留 key 防御重试并保护历史引用。"""
+    need_remove(w)
+    if not body.confirm:
+        raise Stop(422, "请先确认移除这个商品套餐")
+    if body.version is None or body.version < 1:
+        raise Stop(422, "请刷新后携带当前版本再移除套餐")
+    old = await w.db.fetchrow(
+        "SELECT id, code, name, active, version, removed FROM product_kit WHERE id = $1 FOR UPDATE",
+        ref,
+    )
+    if old is None:
+        raise Stop(404, "找不到这个套餐")
+    if old["removed"]:
+        if body.version in (old["version"] - 1, old["version"]):
+            return {"id": ref, "code": old["code"], "active": False, "removed": True, "version": old["version"], "repeated": True}
+        unchanged("商品套餐", body.version, old["version"])
+    unchanged("商品套餐", body.version, old["version"])
+    if old["active"]:
+        raise Stop(409, "在用套餐不能直接移除，请先停用")
+    if await w.db.fetchval("SELECT 1 FROM doc_kit WHERE kit = $1 LIMIT 1", ref):
+        raise Stop(409, "这个套餐已有单据引用，不能移除，只能停用保留历史")
+    await w.db.execute("DELETE FROM product_kit_item WHERE kit = $1", ref)
+    await w.db.execute(
+        """UPDATE product_kit
+        SET removed = true, active = false, barcode = '', category = NULL, image = NULL,
+            version = version + 1, updated_at = now()
+        WHERE id = $1""",
+        ref,
+    )
+    await w.log("移除商品套餐", f"{old['code']} {old['name']}")
+    return {"id": ref, "code": old["code"], "active": False, "removed": True, "version": old["version"] + 1}
 
 
 @route(router, "POST", "/product-kits/{ref}/expand")
