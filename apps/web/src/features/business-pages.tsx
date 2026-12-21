@@ -1,4 +1,4 @@
-import { ChartNoAxesCombined, ClipboardList, Warehouse, type LucideIcon } from 'lucide-react'
+import { ChartNoAxesCombined, ClipboardList, Tags, Warehouse, type LucideIcon } from 'lucide-react'
 import { lazy, Suspense, type ComponentType } from 'react'
 import { useMe } from '../session'
 import { Empty, Loading } from '../ui'
@@ -28,6 +28,11 @@ export const businessPages: BusinessPage[] = [
     section: '报表', name: '商品收发分析', to: '/reports/inventory', icon: Warehouse,
     allowed: m => m.can('report.view') && m.can('stock.view') && !m.own,
     Screen: lazy(() => import('../pages/inventory-flow')),
+  },
+  {
+    section: '管理', name: '客户等级价', to: '/customer-prices', icon: Tags,
+    allowed: m => m.can('customer.edit') && m.can('price.edit') && !m.own && !m.company.warehouses,
+    Screen: lazy(() => import('../pages/customer-prices')),
   },
 ]
 

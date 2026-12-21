@@ -22,14 +22,25 @@ type Big = ReturnType<typeof big>
 
 const uid = () => Math.random().toString(36).slice(2)
 
-/** 这个商品按这个单位平时卖多少、进多少：先看上次成交价，再看资料里的价 */
-export function usual(p: Row, unit: string, buy: boolean, level: string): string {
+function usualBase(p: Row, unit: string, buy: boolean, level: string): string {
   if (p.last_price?.[unit]) return plain(p.last_price[unit])
   const u = unit === p.unit ? null : p.units?.find((x: Row) => x.name === unit)
   const of = (f: string) => (u ? (big(u[f]).gt(0) ? big(u[f]) : big(p[f]).times(u.factor).round(4, 2)) : big(p[f]))
   if (buy) return of('buy_price').toString()
   const [a, b] = level === 'retail' ? ['retail_price', 'trade_price'] : ['trade_price', 'retail_price']
   return (of(a).gt(0) ? of(a) : of(b)).toString()
+}
+
+/** 这个商品按这个单位适用的单价和折扣：销售时客户等级价优先于上次成交价和默认价，避免重复打折 */
+export function usualLine(p: Row, unit: string, buy: boolean, level: string): { price: string; rate: string } {
+  if (!buy && p.tier_price?.[unit]) return { price: plain(p.tier_price[unit].price), rate: plain(p.tier_price[unit].rate) }
+  return { price: usualBase(p, unit, buy, level), rate: '100' }
+}
+
+/** 这个商品按这个单位平时卖多少、进多少：销售时先看客户等级折后价，再看上次成交价和资料里的价 */
+export function usual(p: Row, unit: string, buy: boolean, level: string): string {
+  if (!buy && p.tier_price?.[unit]) return plain(p.tier_price[unit].net)
+  return usualBase(p, unit, buy, level)
 }
 
 /** 一个单位等于几个基本单位。原单那一行没换过单位，就按原单开出时的倍数算 */
@@ -120,13 +131,13 @@ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; 
   const got = useGet(ids ? '/products' : null, { ids, size: 500, ...ctx }, { every: count ? 10_000 : undefined })
   const [seen, setSeen] = useState<Record<number, Row>>({})
   const info = useMemo(() => ({ ...seen, ...Object.fromEntries(((got.data?.rows ?? []) as Row[]).map((p) => [p.id, p])) }) as Record<number, Row>, [got.data, seen])
-  const priceOf = (p: Row, unit: string) => (priced ? usual(p, unit, buy, level) : '0')
+  const linePriceOf = (p: Row, unit: string) => (priced ? usualLine(p, unit, buy, level) : { price: '0', rate: '100' })
   const lastParty = useRef(head.party)
-  useEffect(() => {      // 换了客户：没手动改过的价格跟着变
+  useEffect(() => {      // 换了客户：没手动改过的单价和折扣跟着变，避免残留旧折扣重复打折
     if (!got.data || got.isPlaceholderData || lastParty.current === head.party || whoIs.isLoading) return
     lastParty.current = head.party
     const now = Object.fromEntries(got.data.rows.map((p: Row) => [p.id, p]))
-    setLines((all) => all.map((l) => (l.touched || l.src_line || !now[l.product] ? l : { ...l, price: priceOf(now[l.product], l.unit) })))
+    setLines((all) => all.map((l) => (l.touched || l.src_line || !now[l.product] ? l : { ...l, ...linePriceOf(now[l.product], l.unit) })))
   }, [got.data, got.isPlaceholderData, head.party, whoIs.isLoading]) // eslint-disable-line
 
   useEffect(() => {
@@ -168,7 +179,8 @@ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; 
       tally(same, big(same.qty).plus(1).toString(), p.stock)
       return o.move && jump(same.uid, 'qty')
     }
-    const l: Line = { uid: uid(), product: p.id, name: p.name, spec: p.spec, unit, qty: count && o.move ? '' : '1', price: r ? half(big(r.price).times(one(r)).div(r.factor), 4).toString() : priceOf(p, unit), rate: r ? plain(r.rate) : '100', gift: !!r?.gift, note: '', touched: !!r, src_line: r?.src_line, ...(count && !o.move ? { at: Date.now(), book: p.stock } : {}) }
+    const init = r ? { price: half(big(r.price).times(one(r)).div(r.factor), 4).toString(), rate: plain(r.rate) } : linePriceOf(p, unit)
+    const l: Line = { uid: uid(), product: p.id, name: p.name, spec: p.spec, unit, qty: count && o.move ? '' : '1', price: init.price, rate: init.rate, gift: !!r?.gift, note: '', touched: !!r, src_line: r?.src_line, ...(count && !o.move ? { at: Date.now(), book: p.stock } : {}) }
     setLines((all) => [...all, l])
     if (o.move) jump(l.uid, 'qty')
   }
@@ -264,9 +276,9 @@ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; 
   const approve = settings.auto_approve || can(k.module + '.approve')
   // 没有改价权限的销售员：价格按资料，从原单转来的按原单；不能送赠品，整单只能抹掉零头
   const free = !sale || can('price.edit'), gifts = priced && (free || (back && !start.src))
-  const locked = (l: Line) => !free && (l.src_line !== undefined || (!!info[l.product] && (big(info[l.product].trade_price).gt(0) || big(info[l.product].retail_price).gt(0))))
+  const locked = (l: Line) => !free && (l.src_line !== undefined || (!!info[l.product] && (!!info[l.product].tier_price?.[l.unit] || big(info[l.product].trade_price).gt(0) || big(info[l.product].retail_price).gt(0))))
   const units = (l: Line) => [...new Set([info[l.product]?.unit ?? l.unit, ...((info[l.product]?.units ?? []) as Row[]).map((u) => u.name), l.unit])]
-  const turnUnit = (l: Line, unit: string) => edit(l.uid, { unit, ...(count && l.qty !== '' ? { at: Date.now(), book: info[l.product]?.stock } : {}), ...(l.touched && info[l.product] ? { price: half(big(l.price).div(factor(l)).times(sizeOf(info[l.product], unit, rootOf(from, l))), 4).toString() } : { price: info[l.product] ? priceOf(info[l.product], unit) : l.price }) })
+  const turnUnit = (l: Line, unit: string) => edit(l.uid, { unit, ...(count && l.qty !== '' ? { at: Date.now(), book: info[l.product]?.stock } : {}), ...(l.touched && info[l.product] ? { price: half(big(l.price).div(factor(l)).times(sizeOf(info[l.product], unit, rootOf(from, l))), 4).toString() } : info[l.product] ? linePriceOf(info[l.product], unit) : { price: l.price, rate: l.rate }) })
   const left = (l: Line) => {
     const p = info[l.product], r = rootOf(from, l)
     if (!p) return ''
@@ -313,7 +325,7 @@ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; 
               <div className="row">
                 <span className="stepper"><button type="button" aria-label="减少" onClick={() => tally(l, big(l.qty).gt(1) ? big(l.qty).minus(1).toString() : count ? '0' : '1')}><Minus size={16} /></button><Num places={6} aria-label="数量" data-cell={`${l.uid}:qty`} value={l.qty} onChange={(qty) => tally(l, qty)} /><button type="button" aria-label="增加" onClick={() => tally(l, big(l.qty).plus(1).toString())}><Plus size={16} /></button></span>
                 {units(l).length > 1 ? <Pick aria-label="单位" value={l.unit} onChange={(u) => turnUnit(l, u)} options={units(l).map((u) => [u, u])} /> : <span>{l.unit}</span>}
-                {priced && !l.gift && <Num places={4} aria-label="单价" value={l.price} disabled={locked(l)} onChange={(price) => edit(l.uid, { price, touched: true })} />}
+                {priced && !l.gift && <><Num places={4} aria-label="单价" value={l.price} disabled={locked(l)} onChange={(price) => edit(l.uid, { price, touched: true })} />{big(l.rate).lt(100) && <small className="mute nw">{plain(l.rate)}%</small>}</>}
                 <span className="push" />
                 {gifts && <button type="button" className="icon-btn" aria-label="赠品" style={l.gift ? { color: 'var(--main)' } : undefined} onClick={() => edit(l.uid, { gift: !l.gift })}><Gift size={18} /></button>}
                 <button type="button" className="icon-btn" aria-label="删除" onClick={() => setLines(lines.filter((x) => x !== l))}><Trash2 size={18} /></button>
@@ -330,7 +342,7 @@ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; 
                   <td className="c-unit">{units(l).length > 1 ? <Pick aria-label="单位" value={l.unit} onChange={(u) => turnUnit(l, u)} options={units(l).map((u) => [u, u])} /> : l.unit}</td>
                   {priced && <>
                     <td className="c-price"><Num places={4} aria-label={`${l.name} 单价`} {...cell(l, 'price')} value={l.gift ? '0' : l.price} disabled={l.gift || locked(l)} onChange={(price) => edit(l.uid, { price, touched: true })} /></td>
-                    {k.party && <td className="c-rate"><Num places={2} aria-label={`${l.name} 折扣`} {...cell(l, 'rate')} disabled={l.gift || locked(l)} onChange={(rate) => edit(l.uid, { rate: big(rate).gt(100) ? '100' : rate })} /></td>}
+                    {k.party && <td className="c-rate"><Num places={4} aria-label={`${l.name} 折扣`} {...cell(l, 'rate')} disabled={l.gift || locked(l)} onChange={(rate) => edit(l.uid, { rate: big(rate).gt(100) ? '100' : rate, touched: true })} /></td>}
                     <td className="c-sum r strong">{money(sums[i].toString())}</td>
                   </>}
                   {count && <td>{diff(l)}</td>}

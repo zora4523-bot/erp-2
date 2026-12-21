@@ -227,6 +227,52 @@
     "title": "CompanyEdit",
     "type": "object"
    },
+   "CustomerTierBatchIn": {
+    "properties": {
+     "parties": {
+      "items": {
+       "type": "integer"
+      },
+      "maxItems": 200,
+      "minItems": 1,
+      "title": "Parties",
+      "type": "array"
+     },
+     "tier": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Tier"
+     }
+    },
+    "required": [
+     "parties"
+    ],
+    "title": "CustomerTierBatchIn",
+    "type": "object"
+   },
+   "CustomerTierIn": {
+    "properties": {
+     "tier": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Tier"
+     }
+    },
+    "title": "CustomerTierIn",
+    "type": "object"
+   },
    "DocIn": {
     "properties": {
      "address": {
@@ -1502,6 +1548,105 @@
     "title": "SignupIn",
     "type": "object"
    },
+   "TierIn": {
+    "properties": {
+     "active": {
+      "default": true,
+      "title": "Active",
+      "type": "boolean"
+     },
+     "name": {
+      "maxLength": 40,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+     },
+     "note": {
+      "default": "",
+      "maxLength": 200,
+      "title": "Note",
+      "type": "string"
+     },
+     "sort": {
+      "default": 0,
+      "maximum": 999999.0,
+      "minimum": -999999.0,
+      "title": "Sort",
+      "type": "integer"
+     },
+     "version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Version"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "title": "TierIn",
+    "type": "object"
+   },
+   "TierItemIn": {
+    "properties": {
+     "mode": {
+      "default": "price",
+      "enum": [
+       "price",
+       "discounted"
+      ],
+      "title": "Mode",
+      "type": "string"
+     },
+     "price": {
+      "anyOf": [
+       {
+        "exclusiveMinimum": 0.0,
+        "type": "number"
+       },
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Price"
+     },
+     "product": {
+      "title": "Product",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "product"
+    ],
+    "title": "TierItemIn",
+    "type": "object"
+   },
+   "TierItemsIn": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/TierItemIn"
+      },
+      "maxItems": 200,
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     }
+    },
+    "required": [
+     "items"
+    ],
+    "title": "TierItemsIn",
+    "type": "object"
+   },
    "UnitIn": {
     "properties": {
      "barcode": {
@@ -2391,6 +2536,641 @@
     "summary": "在几家企业之间切换",
     "tags": [
      "登录和员工"
+    ]
+   }
+  },
+  "/api/customer-prices/applicable": {
+   "get": {
+    "description": "查询可见客户当前适用价。支持单商品或批量商品，供开单与后续零售收银复用。",
+    "operationId": "applicable_api_customer_prices_applicable_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "party",
+      "required": true,
+      "schema": {
+       "title": "Party",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "product",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Product"
+      }
+     },
+     {
+      "in": "query",
+      "name": "products",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Products",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "unit",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Unit",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "include_memory",
+      "required": false,
+      "schema": {
+       "default": true,
+       "title": "Include Memory",
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "查询当前客户和商品单位适用的开单价格",
+    "tags": [
+     "客户和供应商"
+    ]
+   }
+  },
+  "/api/customer-prices/customers": {
+   "get": {
+    "operationId": "list_customers_api_customer_prices_customers_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "tier",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Tier"
+      }
+     },
+     {
+      "in": "query",
+      "name": "assigned",
+      "required": false,
+      "schema": {
+       "default": "",
+       "enum": [
+        "",
+        "yes",
+        "no"
+       ],
+       "title": "Assigned",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "q",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Q",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "active",
+      "required": false,
+      "schema": {
+       "default": true,
+       "title": "Active",
+       "type": "boolean"
+      }
+     },
+     {
+      "in": "query",
+      "name": "page",
+      "required": false,
+      "schema": {
+       "default": 1,
+       "maximum": 100000,
+       "minimum": 1,
+       "title": "Page",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "size",
+      "required": false,
+      "schema": {
+       "default": 30,
+       "maximum": 200,
+       "minimum": 1,
+       "title": "Size",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "按客户查询所属价格等级",
+    "tags": [
+     "客户和供应商"
+    ]
+   }
+  },
+  "/api/customer-prices/customers/batch": {
+   "post": {
+    "operationId": "batch_assign_customers_api_customer_prices_customers_batch_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CustomerTierBatchIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "批量调整客户所属价格等级",
+    "tags": [
+     "客户和供应商"
+    ]
+   }
+  },
+  "/api/customer-prices/customers/{party}": {
+   "put": {
+    "operationId": "assign_customer_api_customer_prices_customers__party__put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "party",
+      "required": true,
+      "schema": {
+       "title": "Party",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CustomerTierIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "设置或清除单个客户的价格等级",
+    "tags": [
+     "客户和供应商"
+    ]
+   }
+  },
+  "/api/customer-prices/items": {
+   "get": {
+    "operationId": "list_items_api_customer_prices_items_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "tier",
+      "required": true,
+      "schema": {
+       "title": "Tier",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "q",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Q",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "category",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Category"
+      }
+     },
+     {
+      "in": "query",
+      "name": "configured",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Configured",
+       "type": "boolean"
+      }
+     },
+     {
+      "in": "query",
+      "name": "active",
+      "required": false,
+      "schema": {
+       "default": true,
+       "title": "Active",
+       "type": "boolean"
+      }
+     },
+     {
+      "in": "query",
+      "name": "page",
+      "required": false,
+      "schema": {
+       "default": 1,
+       "maximum": 100000,
+       "minimum": 1,
+       "title": "Page",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "size",
+      "required": false,
+      "schema": {
+       "default": 30,
+       "maximum": 200,
+       "minimum": 1,
+       "title": "Size",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "查询等级商品价及填入方式",
+    "tags": [
+     "客户和供应商"
+    ]
+   }
+  },
+  "/api/customer-prices/tiers": {
+   "get": {
+    "operationId": "list_tiers_api_customer_prices_tiers_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "q",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Q",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "active",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Active"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "查询客户价格等级与启用状态",
+    "tags": [
+     "客户和供应商"
+    ]
+   },
+   "post": {
+    "operationId": "create_tier_api_customer_prices_tiers_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TierIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "新建客户价格等级",
+    "tags": [
+     "客户和供应商"
+    ]
+   }
+  },
+  "/api/customer-prices/tiers/{ref}": {
+   "put": {
+    "operationId": "edit_tier_api_customer_prices_tiers__ref__put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ref",
+      "required": true,
+      "schema": {
+       "title": "Ref",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TierIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "修改名称或启停客户价格等级",
+    "tags": [
+     "客户和供应商"
+    ]
+   }
+  },
+  "/api/customer-prices/tiers/{tier}/items": {
+   "put": {
+    "operationId": "save_items_api_customer_prices_tiers__tier__items_put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "tier",
+      "required": true,
+      "schema": {
+       "title": "Tier",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TierItemsIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "设置客户等级的商品价格",
+    "tags": [
+     "客户和供应商"
+    ]
+   }
+  },
+  "/api/customer-prices/tiers/{tier}/items/{product}": {
+   "delete": {
+    "operationId": "delete_item_api_customer_prices_tiers__tier__items__product__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "tier",
+      "required": true,
+      "schema": {
+       "title": "Tier",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "product",
+      "required": true,
+      "schema": {
+       "title": "Product",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "清除指定商品的等级价",
+    "tags": [
+     "客户和供应商"
     ]
    }
   },
@@ -6779,6 +7559,9 @@
    "name": "零售和积分"
   },
   {
+   "name": "客户和供应商"
+  },
+  {
    "name": "厂商后台"
   },
   {
@@ -6786,9 +7569,6 @@
   },
   {
    "name": "商品"
-  },
-  {
-   "name": "客户和供应商"
   },
   {
    "name": "仓库"

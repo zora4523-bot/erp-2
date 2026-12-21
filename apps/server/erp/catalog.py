@@ -10,6 +10,7 @@ from pypinyin import Style, lazy_pinyin
 
 from . import engine, storage
 from .auth import route
+from .customer_prices import tier_prices_for_products
 from .db import Args, Work
 from .docs import Money, Price, Qty, last_prices
 from .rules import ZERO, Stop, cents
@@ -199,6 +200,10 @@ async def products(w: Work, q: str = "", category: int | None = None, active: bo
             last.setdefault(r["product"], {})[r["unit"]] = r["price"]
         for x in out:
             x["last_price"] = last.get(x["id"], {})
+    if party and kind == "sale" and out and (w.can("sale.edit") or w.can("sale.view") or w.can("customer.edit")):
+        tiered = await tier_prices_for_products(w, party, out)
+        for x in out:
+            x["tier_price"] = tiered.get(x["id"], {})
     return {"rows": out, "page": page, "size": size, **count}
 
 
