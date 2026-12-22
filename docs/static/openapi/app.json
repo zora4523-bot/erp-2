@@ -429,6 +429,12 @@
       "title": "Note",
       "type": "string"
      },
+     "reason": {
+      "default": "",
+      "maxLength": 500,
+      "title": "Reason",
+      "type": "string"
+     },
      "state": {
       "enum": [
        "draft",
@@ -652,7 +658,8 @@
        "unfreeze",
        "note",
        "purpose",
-       "sub_kind"
+       "sub_kind",
+       "plan"
       ],
       "title": "Action",
       "type": "string"
@@ -695,6 +702,18 @@
        }
       ],
       "title": "Note"
+     },
+     "plan": {
+      "anyOf": [
+       {
+        "maxLength": 64,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Plan"
      },
      "purpose": {
       "anyOf": [
@@ -764,62 +783,6 @@
      "version"
     ],
     "title": "CompanyActionIn",
-    "type": "object"
-   },
-   "CompanyEdit": {
-    "properties": {
-     "expires": {
-      "format": "date",
-      "title": "Expires",
-      "type": "string"
-     },
-     "frozen": {
-      "default": false,
-      "title": "Frozen",
-      "type": "boolean"
-     },
-     "note": {
-      "default": "",
-      "maxLength": 500,
-      "title": "Note",
-      "type": "string"
-     },
-     "plan": {
-      "anyOf": [
-       {
-        "maxLength": 50,
-        "minLength": 1,
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Plan"
-     },
-     "seats": {
-      "maximum": 10000.0,
-      "minimum": 1.0,
-      "title": "Seats",
-      "type": "integer"
-     },
-     "trial": {
-      "anyOf": [
-       {
-        "type": "boolean"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Trial"
-     }
-    },
-    "required": [
-     "seats",
-     "expires"
-    ],
-    "title": "CompanyEdit",
     "type": "object"
    },
    "ConfigEdit": {
@@ -2925,6 +2888,21 @@
    },
    "NewCompany": {
     "properties": {
+     "existing": {
+      "anyOf": [
+       {
+        "enum": [
+         "keep",
+         "reset"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Existing"
+     },
      "expires": {
       "format": "date",
       "title": "Expires",
@@ -2966,11 +2944,43 @@
       "title": "Plan",
       "type": "string"
      },
+     "purpose": {
+      "default": "customer",
+      "enum": [
+       "customer",
+       "test",
+       "demo"
+      ],
+      "title": "Purpose",
+      "type": "string"
+     },
+     "reason": {
+      "default": "",
+      "maxLength": 500,
+      "title": "Reason",
+      "type": "string"
+     },
      "seats": {
       "maximum": 10000.0,
       "minimum": 1.0,
       "title": "Seats",
       "type": "integer"
+     },
+     "sub_kind": {
+      "anyOf": [
+       {
+        "enum": [
+         "trial",
+         "paid",
+         "gift"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sub Kind"
      },
      "trial": {
       "default": false,
@@ -3071,6 +3081,34 @@
      "qty"
     ],
     "title": "OpeningIn",
+    "type": "object"
+   },
+   "OpsLoginIn": {
+    "properties": {
+     "code": {
+      "maxLength": 16,
+      "minLength": 1,
+      "title": "Code",
+      "type": "string"
+     },
+     "password": {
+      "maxLength": 100,
+      "minLength": 1,
+      "title": "Password",
+      "type": "string"
+     },
+     "phone": {
+      "pattern": "^1\\d{10}$",
+      "title": "Phone",
+      "type": "string"
+     }
+    },
+    "required": [
+     "phone",
+     "password",
+     "code"
+    ],
+    "title": "OpsLoginIn",
     "type": "object"
    },
    "Output": {
@@ -4012,6 +4050,34 @@
      "version"
     ],
     "title": "ReportIn",
+    "type": "object"
+   },
+   "ResetIn": {
+    "properties": {
+     "password": {
+      "maxLength": 100,
+      "minLength": 8,
+      "title": "Password",
+      "type": "string"
+     },
+     "phone": {
+      "pattern": "^1\\d{10}$",
+      "title": "Phone",
+      "type": "string"
+     },
+     "reason": {
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Reason",
+      "type": "string"
+     }
+    },
+    "required": [
+     "phone",
+     "password",
+     "reason"
+    ],
+    "title": "ResetIn",
     "type": "object"
    },
    "ReturnIn": {
@@ -5624,42 +5690,6 @@
      "name"
     ],
     "title": "WarehouseIn",
-    "type": "object"
-   },
-   "erp__auth__ResetIn": {
-    "properties": {
-     "password": {
-      "maxLength": 100,
-      "minLength": 8,
-      "title": "Password",
-      "type": "string"
-     }
-    },
-    "required": [
-     "password"
-    ],
-    "title": "ResetIn",
-    "type": "object"
-   },
-   "erp__vendor__ResetIn": {
-    "properties": {
-     "password": {
-      "maxLength": 100,
-      "minLength": 8,
-      "title": "Password",
-      "type": "string"
-     },
-     "phone": {
-      "pattern": "^1\\d{10}$",
-      "title": "Phone",
-      "type": "string"
-     }
-    },
-    "required": [
-     "phone",
-     "password"
-    ],
-    "title": "ResetIn",
     "type": "object"
    }
   }
@@ -13754,7 +13784,7 @@
      "content": {
       "application/json": {
        "schema": {
-        "$ref": "#/components/schemas/erp__auth__ResetIn"
+        "$ref": "#/components/schemas/ResetIn"
        }
       }
      },
@@ -13802,6 +13832,83 @@
     "summary": "是否允许自己注册",
     "tags": [
      "登录和员工"
+    ]
+   }
+  },
+  "/api/ops/login": {
+   "post": {
+    "operationId": "ops_login_api_ops_login_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/OpsLoginIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "运营后台：手机号、密码和动态码登录",
+    "tags": [
+     "厂商后台"
+    ]
+   }
+  },
+  "/api/ops/logout": {
+   "post": {
+    "operationId": "ops_logout_api_ops_logout_post",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "运营后台：退出登录并清除会话",
+    "tags": [
+     "厂商后台"
+    ]
+   }
+  },
+  "/api/ops/me": {
+   "get": {
+    "operationId": "ops_me_api_ops_me_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "运营后台：当前操作员信息、角色和权限",
+    "tags": [
+     "厂商后台"
     ]
    }
   },
@@ -20388,6 +20495,7 @@
   },
   "/api/vendor/companies": {
    "get": {
+    "description": "可以按完整手机号搜，但不管什么角色，返回的手机号都只有脱敏后的。",
     "operationId": "companies_api_vendor_companies_get",
     "parameters": [
      {
@@ -20398,6 +20506,48 @@
        "default": "",
        "title": "Q",
        "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "purpose",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "customer",
+          "test",
+          "demo"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Purpose"
+      }
+     },
+     {
+      "in": "query",
+      "name": "sub_kind",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "trial",
+          "paid",
+          "gift"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Sub Kind"
       }
      },
      {
@@ -20526,55 +20676,6 @@
     "tags": [
      "厂商后台"
     ]
-   },
-   "put": {
-    "description": "只记在平台库，下一次点击就生效。",
-    "operationId": "edit_api_vendor_companies__ref__put",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "ref",
-      "required": true,
-      "schema": {
-       "title": "Ref",
-       "type": "integer"
-      }
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/CompanyEdit"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {}
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "厂商后台：续期、改账号数、暂停",
-    "tags": [
-     "厂商后台"
-    ]
    }
   },
   "/api/vendor/companies/{ref}/action": {
@@ -20621,7 +20722,7 @@
       "description": "Validation Error"
      }
     },
-    "summary": "厂商后台：按版本校验执行企业续期、改席位、暂停、恢复、改备注或分类",
+    "summary": "厂商后台：按版本校验执行企业续期、改席位、暂停、恢复、改备注、改套餐或分类",
     "tags": [
      "厂商后台"
     ]
@@ -20850,7 +20951,7 @@
      "content": {
       "application/json": {
        "schema": {
-        "$ref": "#/components/schemas/erp__vendor__ResetIn"
+        "$ref": "#/components/schemas/ResetIn"
        }
       }
      },

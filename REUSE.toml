@@ -7,7 +7,7 @@ SPDX-FileCopyrightText = "2026 ERP 2 contributors"
 SPDX-License-Identifier = "AGPL-3.0-only"
 
 [[annotations]]
-path = ["apps/web/**", "apps/mobile/**", "docs/static/openapi/**"]
+path = ["apps/web/**", "apps/ops/**", "apps/mobile/**", "docs/static/openapi/**"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 ERP 2 contributors"
 SPDX-License-Identifier = "Apache-2.0"

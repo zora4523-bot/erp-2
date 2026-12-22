@@ -20,28 +20,63 @@ SUITES += bundles
 SUITES += sales_activity
 SUITES += return_import
 SUITES += combined_schema integrated_business
-SUITES += acceptance_batches books business directory portal printing tracking trade vouchers ops_governance ops_config
+SUITES += acceptance_batches books business directory portal printing tracking trade vouchers ops_governance ops_config ops_integration ops_security
 PORT ?= 1313
 HOST ?= 127.0.0.1
 APP_PORT ?= 8000
+OPS_PORT ?= 8001
 WEB_VERSION = $(shell python3 -c 'import json; print(json.load(open("apps/web/package.json"))["version"])')
 
-.PHONY: help app app-setup web ios android android-check android-device android-release bundle bundle-sign test test-app test-web test-migrations api api-check docs serve verify
+.PHONY: help app app-setup web ops-web ios android android-check android-device android-release bundle bundle-sign test test-app test-web test-migrations api api-check docs serve verify
 
 help:
-	@printf '%s\n' 'make app-setup           安装进销存要用的东西（只要一次）' 'make app                 打开进销存，带示例数据' 'make -j6 test-app        进销存的全部测试' 'make test-web            前端业务规则测试' 'make test-migrations     跨工作树迁移检查' 'make web                 改过页面以后重新打包' 'make ios                 打测试包：打包页面、装进 iOS 工程并打开 Xcode' 'make android             生成安卓调试 APK' 'make android-check       安卓单元测试和 lint' 'make android-device      已连接的模拟器上运行安卓测试' 'make android-release     固定 VITE_SERVER，生成未签名 APK 和 AAB' 'make bundle              打远程下发的页面包 .lab/bundle-版本号.zip；正式包加 SERVER=https://域名' 'make bundle-sign KEY=…   用私钥文件给页面包签名' 'make api                 改过接口以后重新导出接口说明' 'make serve               本地文档站' 'make docs / make verify  生成文档站 / 测试、核对接口说明并检查文档'
+	@printf '%s\n' 'make app-setup           安装进销存要用的东西（只要一次）' 'make app                 打开进销存和运营后台，带示例数据' 'make -j6 test-app        进销存的全部测试' 'make test-web            前端业务规则测试' 'make test-migrations     跨工作树迁移检查' 'make web                 改过客户页面以后重新打包' 'make ops-web             改过运营后台页面以后重新打包' 'make ios                 打测试包：打包页面、装进 iOS 工程并打开 Xcode' 'make android             生成安卓调试 APK' 'make android-check       安卓单元测试和 lint' 'make android-device      已连接的模拟器上运行安卓测试' 'make android-release     固定 VITE_SERVER，生成未签名 APK 和 AAB' 'make bundle              打远程下发的页面包 .lab/bundle-版本号.zip；正式包加 SERVER=https://域名' 'make bundle-sign KEY=…   用私钥文件给页面包签名' 'make api                 改过接口以后重新导出接口说明' 'make serve               本地文档站' 'make docs / make verify  生成文档站 / 测试、核对接口说明并检查文档'
 
 app-setup:
 	"$(PYTHON)" -m venv .venv-app
 	"$(APP_PY)" -m pip install -r apps/server/requirements-dev.txt
 	cd apps/web && npm ci && npm run build
+	cd apps/ops && npm ci && npm run build
 	cd apps/mobile && npm ci
 
 app:
-	"$(APP_PY)" apps/server/local.py --host "$(HOST)" --port "$(APP_PORT)"
+	@mkdir -p .lab
+	@test -f .lab/ops_key || (umask 077 && "$(APP_PY)" -c "import secrets; print(secrets.token_hex(32))" > .lab/ops_key)
+	@set -eu; \
+	OPS_KEY="$$(cat .lab/ops_key)"; \
+	OPS_WEB_DIR="$$(pwd)/apps/ops/dist"; \
+	APP_PID=""; OPS_PID=""; \
+	cleanup() { \
+		if [ -n "$$OPS_PID" ]; then kill "$$OPS_PID" 2>/dev/null || true; fi; \
+		if [ -n "$$APP_PID" ]; then kill "$$APP_PID" 2>/dev/null || true; fi; \
+		wait 2>/dev/null || true; \
+	}; \
+	trap cleanup EXIT INT TERM; \
+	ERP_ROLE=app ERP_OPS_KEY="$$OPS_KEY" "$(APP_PY)" apps/server/local.py --host "$(HOST)" --port "$(APP_PORT)" & \
+	APP_PID=$$!; \
+	i=0; \
+	while [ $$i -lt 60 ]; do \
+		if [ -f .lab/pgdata/postmaster.pid ] && [ -f .lab/pg.secret ] && "$(APP_PY)" -c "import socket,sys; s=socket.socket(); sys.exit(0 if s.connect_ex(('127.0.0.1', $(APP_PORT)))==0 else 1)"; then \
+			break; \
+		fi; \
+		kill -0 "$$APP_PID" 2>/dev/null || wait "$$APP_PID"; \
+		i=$$((i + 1)); \
+		sleep 0.5; \
+	done; \
+	if [ $$i -ge 60 ]; then echo "主站启动超时"; exit 1; fi; \
+	DB_URLS="$$("$(APP_PY)" -c "import json,pathlib; p=pathlib.Path('.lab/pgdata/postmaster.pid').read_text().splitlines()[3]; s=pathlib.Path('.lab/pg.secret').read_text(); print(json.dumps({n:f'postgresql://erp_app:{s}@127.0.0.1:{p}/{n}' for n in ('platform','biz0')}))")"; \
+	(cd apps/server && DB_URLS="$$DB_URLS" ERP_ROLE=ops ERP_OPS_KEY="$$OPS_KEY" ERP_OPS_WEB_DIR="$$OPS_WEB_DIR" PYTHONDONTWRITEBYTECODE=1 "$(abspath $(APP_PY))" -m uvicorn erp.main:app --host "$(HOST)" --port "$(OPS_PORT)" --log-level warning) & \
+	OPS_PID=$$!; \
+	DISPLAY_HOST="$(HOST)"; \
+	if [ "$$DISPLAY_HOST" = "0.0.0.0" ]; then DISPLAY_HOST="127.0.0.1"; fi; \
+	printf '\n  客户主站：http://%s:%s\n  运营后台：http://%s:%s\n  按 Ctrl+C 同时停止两个进程\n\n' "$$DISPLAY_HOST" "$(APP_PORT)" "$$DISPLAY_HOST" "$(OPS_PORT)"; \
+	wait "$$APP_PID"
 
 web:
 	cd apps/web && npm run build
+
+ops-web:
+	cd apps/ops && npm run build
 
 ios:
 	cd apps/web && VITE_SERVER_EDITABLE=1 npm run build
@@ -77,7 +112,7 @@ bundle-sign:
 test: test-app test-web test-migrations
 
 test-web:
-	node --test apps/web/tests/*.test.mjs
+	node --test apps/web/tests/*.test.mjs apps/ops/tests/*.test.mjs
 
 test-migrations:
 	"$(APP_PY)" -B -m unittest discover -s tools/migration_check/tests
@@ -99,5 +134,5 @@ docs:
 serve:
 	PORT="$(PORT)" sh tools/docs.sh serve
 
-verify: test api-check docs
+verify: test api-check ops-web docs
 	"$(APP_PY)" -B tools/check_site.py

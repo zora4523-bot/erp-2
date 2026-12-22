@@ -414,24 +414,29 @@ class People(unittest.TestCase):
         self.refused(429, "错误次数太多", y.post, "/join", {"company": b.id, "code": good, "password": "onlyme123"})
 
     def test_vendor_sets_a_new_password(self):
-        """给买家开通时，手机号就算被人抢先注册过，也换成新密码，原来的马上失效。买家忘了密码，我们核实以后重设。"""
-        boss, thief = Shop(), Shop()
-        rows("UPDATE account SET vendor = true WHERE id = $1", boss.account, db_name="platform")
+        """给买家开通时，手机号要是被人抢先注册过，核实后选重设，原来的马上失效。买家忘了密码，我们核实以后重设。"""
+        from .support import make_ops_staff
+        boss = make_ops_staff(role="admin")
+        thief = Shop()
         x = thief.staff("sales")
         new = {"phone": x.phone, "owner": "钱老板", "name": "真买家", "seats": 3, "expires": "2099-01-01"}
         self.refused(422, "密码", boss.post, "/vendor/companies", new)
-        boss.post("/vendor/companies", new | {"password": "fromvendor1"})
+        self.refused(409, "已经有账号", boss.post, "/vendor/companies", new | {"password": "fromvendor1"})
+        self.refused(422, "填写原因", boss.post, "/vendor/companies", new | {"password": "fromvendor1", "existing": "reset", "reason": " "})
+        x.get("/me")                                                                    # 没开成，原来的登录不受影响
+        self.assertEqual(boss.get("/vendor/companies", q="真买家")["count"], 0)
+        boss.post("/vendor/companies", new | {"password": "fromvendor1", "existing": "reset", "reason": "电话核实是本人"})
         self.refused(401, "已过期", x.get, "/me")
         self.refused(401, "手机号或密码不对", Client().login, x.phone)
         real = Client().login(x.phone, "fromvendor1")
         self.assertIn("真买家", [c["name"] for c in real.get("/me")["companies"]])
         self.refused(409, "只能由本人修改密码", thief.post, f"/members/{real.get('/me')['account']['id']}/password", {"password": "newpass12"})
-        self.assertEqual(boss.post("/vendor/password", {"phone": x.phone, "password": "again12345"}), {"name": "sales"})
+        self.assertEqual(boss.post("/vendor/password", {"phone": x.phone, "password": "again12345", "reason": "客户申请重置"}), {"name": "sales"})
         self.refused(401, "已过期", real.get, "/me")
         Client().login(x.phone, "again12345")
-        self.refused(404, "还没有注册", boss.post, "/vendor/password", {"phone": "13711111111", "password": "again12345"})
-        self.refused(404, "自己人", boss.post, "/vendor/password", {"phone": boss.phone, "password": "again12345"})
-        self.refused(403, "没有权限", thief.post, "/vendor/password", {"phone": x.phone, "password": "again12345"})
+        self.refused(404, "还没有注册", boss.post, "/vendor/password", {"phone": "13711111111", "password": "again12345", "reason": "客户申请重置"})
+        self.refused(403, "自己人", boss.post, "/vendor/password", {"phone": boss.phone, "password": "again12345", "reason": "客户申请重置"})
+        self.refused(404, "不存在", thief.post, "/vendor/password", {"phone": x.phone, "password": "again12345", "reason": "客户申请重置"})
 
     def test_member_editor_cannot_climb(self):
         """只有“管理员工”权限的人，不能借别人的账号多看多做，也不能开出比自己范围大的账号。"""
@@ -600,18 +605,25 @@ class People(unittest.TestCase):
 
     def test_expired_frozen_and_vendor(self):
         """厂商后台开通企业、续费、暂停；买家自己进不了后台。"""
+        from .support import make_ops_staff
         s = Shop()
-        self.refused(403, "没有权限", s.get, "/vendor/companies")
-        boss = Shop()
-        rows("UPDATE account SET vendor = true WHERE id = $1", boss.account, db_name="platform")
+        self.refused(404, "不存在", s.get, "/vendor/companies")
+        boss = make_ops_staff(role="admin")
         self.assertGreaterEqual(boss.get("/vendor/companies", q="测试")["count"], 1)
-        plan = {"seats": 5, "expires": "2020-01-01", "frozen": False}
-        boss.put(f"/vendor/companies/{s.id}", plan)
+        target = next(r for r in boss.get("/vendor/companies")["rows"] if r["id"] == s.id)
+        v = target["version"]
+        renew = lambda **k: boss.post(f"/vendor/companies/{s.id}/action", {"action": "renew", "version": v, **k})
+        self.refused(422, "不能早于今天", renew, expires="2020-01-01", reason="手误")
+        self.refused(422, "操作原因", renew, expires="2099-01-01")
+        s.get("/products")                                                              # 被拒的续期不影响客户使用
+        rows("UPDATE company SET expires = '2020-01-01' WHERE id = $1", s.id, db_name="platform")
         self.refused(402, "请续费", s.get, "/products")
         self.assertIn("请续费", s.get("/me")["blocked"])
-        boss.put(f"/vendor/companies/{s.id}", plan | {"expires": "2099-01-01", "frozen": True})
+        v = boss.post(f"/vendor/companies/{s.id}/action", {"action": "renew", "version": v, "expires": "2099-01-01", "reason": "已续费"})["version"]
+        v = boss.post(f"/vendor/companies/{s.id}/action", {"action": "freeze", "version": v, "reason": "测试冻结"})["version"]
         self.refused(403, "已暂停使用", s.get, "/products")
-        boss.put(f"/vendor/companies/{s.id}", plan | {"expires": "2099-01-01", "seats": 1})
+        v = boss.post(f"/vendor/companies/{s.id}/action", {"action": "unfreeze", "version": v, "reason": "测试恢复"})["version"]
+        v = boss.post(f"/vendor/companies/{s.id}/action", {"action": "seats", "version": v, "seats": 1})["version"]
         s.get("/products")
         self.refused(402, "共 1 个", s.staff)
         new = boss.post("/vendor/companies", {"phone": "13600000001", "password": "first123", "owner": "赵老板", "name": "新客户", "seats": 3, "expires": "2099-01-01", "note": "合同 12 号"})["id"]

@@ -22,8 +22,8 @@ from unittest.mock import patch
 
 import httpx
 
-from .support import PORT, Client, Fail, Shop, rows
-from erp import API, bundles, config  # noqa: E402  要等测试环境设好以后再读配置
+from .support import PORT, Client, Fail, OPS_PORT, OpsClient, Shop, app as test_app, make_ops_staff, rows
+from erp import API, bundles, config, vendor  # noqa: E402  要等测试环境设好以后再读配置
 
 ROOT = Path(__file__).resolve().parents[3]
 _spec = importlib.util.spec_from_file_location("bundle_tool", ROOT / "tools/bundle.py")
@@ -74,12 +74,22 @@ class Bundles(unittest.TestCase):
         (web / "icon.svg").write_text("<svg/>")
         config.WEB_DIR, config.BUNDLE_DIR = web, box / "bundles"
         bundles._dist = None
-        cls.boss = Shop("厂商")
-        plat("UPDATE account SET vendor = true WHERE id = $1", cls.boss.account)
+        # 在同进程内以独立前缀临时挂载 vendor.router，避免触动 app 的 /api/vendor/* 404 隔离，
+        # 同时让 test_bundles 能动态修改 config.* / patch bundles.* 验证进程内缓存和签名校验。
+        cls._orig_routes = list(test_app.router.routes)
+        test_app.include_router(vendor.router, prefix="/_test_ops")
+        added = test_app.router.routes[len(cls._orig_routes):]
+        test_app.router.routes[:] = added + cls._orig_routes
+        cls.boss = make_ops_staff(role="admin", name="老板")
+        saved_cookies = dict(cls.boss.http.cookies)
+        cls.boss.http.close()
+        cls.boss.http = httpx.Client(base_url=f"{URL}/_test_ops/api", headers={"X-ERP": "1"}, timeout=30)
+        cls.boss.http.cookies.update(saved_cookies)
 
     @classmethod
     def tearDownClass(cls):
         plat("UPDATE bundle SET state = 'draft'")         # 别的测试和这里共用一个库，不留下在发的版本
+        test_app.router.routes[:] = cls._orig_routes
         for k, v in cls.saved.items():
             setattr(config, k, v)
         bundles._dist = None
@@ -125,8 +135,11 @@ class Bundles(unittest.TestCase):
     def upload(self, data: bytes, who=None, note=""):
         return (who or self.boss).call("POST", "/vendor/bundles", content=data, params={"note": note}, headers={"Content-Type": "application/zip"})
 
-    def ship(self, version, state, companies=()):
-        return self.boss.put(f"/vendor/bundles/{version}", {"state": state, "companies": list(companies)})
+    def ship(self, version, state, companies=(), reason="发布说明"):
+        body = {"state": state, "companies": list(companies)}
+        if state == "live":
+            body["reason"] = reason
+        return self.boss.put(f"/vendor/bundles/{version}", body)
 
     def listing(self) -> dict:
         return {r["version"]: r for r in self.boss.get("/vendor/bundles")["rows"]}
@@ -310,8 +323,10 @@ class Bundles(unittest.TestCase):
             config.BUNDLE_KEYS = ""
         try:
             config.HTTPS = True
+            self.boss.http.cookies.set("__Host-erp_ops", self.boss.http.cookies.get("erp_ops"))
             self.refused(409, "ERP_BUNDLE_KEYS", self.upload, self.build()[1])           # 正式环境不配公钥不让传
         finally:
+            self.boss.http.cookies.delete("__Host-erp_ops")
             config.HTTPS = False
 
     def test_server_and_api_must_fit(self):
@@ -327,11 +342,15 @@ class Bundles(unittest.TestCase):
 
     def test_only_vendor(self):
         s = Shop()
+        ops_s = OpsClient()
+        ops_s.http.cookies.update(s.http.cookies)
         _, data = self.build()
-        self.refused(403, "没有权限", s.get, "/vendor/bundles")
-        self.refused(403, "没有权限", self.upload, data, s)
-        self.refused(403, "没有权限", s.put, "/vendor/bundles/5.0.0", {"state": "live"})
-        self.assertEqual(httpx.get(f"{URL}/api/vendor/bundles").status_code, 401)
+        self.refused(404, "不存在", s.get, "/vendor/bundles")
+        self.refused(401, "运营后台", ops_s.get, "/vendor/bundles")
+        self.refused(401, "运营后台", self.upload, data, ops_s)
+        self.refused(401, "运营后台", ops_s.put, "/vendor/bundles/5.0.0", {"state": "live"})
+        self.assertEqual(httpx.get(f"http://127.0.0.1:{OPS_PORT}/api/vendor/bundles").status_code, 401)
+        ops_s.http.close()
 
     # ---------- 发给谁 ----------
 

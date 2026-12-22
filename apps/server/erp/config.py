@@ -42,3 +42,25 @@ PUBLIC_URL = os.environ.get("ERP_PUBLIC_URL", "").rstrip("/")
 # 页面签名公钥文件（PEM，可以放启用的和备用的两把）。设了就只收签过名的包；正式环境（ERP_HTTPS）不设就不让上传
 BUNDLE_KEYS = os.environ.get("ERP_BUNDLE_KEYS", "")
 BUNDLE_DIR = Path(os.environ.get("ERP_BUNDLE_DIR", ROOT / ".lab/bundles"))      # 每台主机把要发的版本解到这里，丢了会从平台库重新解
+
+# 进程角色：app 为客户主站，ops 为独立运营后台
+ROLE = os.environ.get("ERP_ROLE", "app").strip().lower()
+if ROLE not in ("app", "ops"):
+    raise ValueError(f"ERP_ROLE 无效：{ROLE}，只能是 app 或 ops")
+OPS_KEY = os.environ.get("ERP_OPS_KEY", "")
+_ops_web_dir = os.environ.get("ERP_OPS_WEB_DIR", "").strip()
+OPS_WEB_DIR = Path(_ops_web_dir) if _ops_web_dir else None
+
+
+def ops_key_bytes(raw: str | None = None) -> bytes:
+    """读取并校验运营后台主密钥（至少 32 字节）。支持 UTF-8 或十六进制编码。"""
+    val = (OPS_KEY if raw is None else raw).strip()
+    if not val:
+        raise ValueError("ERP_OPS_KEY 必须设置且不少于 32 字节")
+    if len(val) % 2 == 0 and all(c in "0123456789abcdefABCDEF" for c in val):
+        data = bytes.fromhex(val)
+    else:
+        data = val.encode("utf-8")
+    if len(data) < 32:
+        raise ValueError("ERP_OPS_KEY 长度不能少于 32 字节")
+    return data

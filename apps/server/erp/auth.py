@@ -5,7 +5,7 @@ import hashlib
 import hmac
 import inspect
 import secrets
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -206,10 +206,15 @@ async def login_device(body: DeviceLoginIn, request: Request):
     plat = platform()
     who = [f"d:{body.id}", f"i:{request.client.host if request.client else ''}"]
     await guard(who, "面容 ID 登录")
-    d = await plat.fetchrow("SELECT account, secret FROM device WHERE id = $1 AND revoked_at IS NULL", body.id)
+    d = await plat.fetchrow(
+        "SELECT d.account, d.secret, a.disabled FROM device d JOIN account a ON a.id = d.account WHERE d.id = $1 AND d.revoked_at IS NULL",
+        body.id,
+    )
     if d is None or not hmac.compare_digest(d["secret"], hashlib.sha256(body.secret.encode()).digest()):
         await missed(who)
         raise Stop(401, "面容 ID 登录已经失效，请用密码登录")
+    if d["disabled"]:
+        raise Stop(403, "这个账号已被停用，请联系管理员")
     await plat.execute("UPDATE device SET used_at = now() WHERE id = $1", body.id)
     await plat.execute("DELETE FROM login_guard WHERE who = $1 OR until < now()", who[0])
     await plat.execute("DELETE FROM session WHERE account = $1 AND expires_at < now()", d["account"])
@@ -217,7 +222,10 @@ async def login_device(body: DeviceLoginIn, request: Request):
     for c in mine:
         if c["state"] == "opening":
             await open_books(c["id"])
-    return await open_session(d["account"], mine[0]["id"] if len(mine) == 1 and not invites else None, request)
+    async with plat.acquire() as c, c.transaction():
+        if not await c.fetchval("SELECT 1 FROM account WHERE id = $1 AND NOT disabled FOR SHARE", d["account"]):
+            raise Stop(403, "这个账号已被停用，请联系管理员")
+        return await open_session(d["account"], mine[0]["id"] if len(mine) == 1 and not invites else None, request, connection=c)
 
 
 @router.post("/logout")
@@ -322,15 +330,18 @@ async def join(body: JoinIn, request: Request, who: Annotated[Who, Depends(curre
 
 async def lock_account(c, who: Who, password: str):
     """同一账号先锁账号再写会话/加入关系。耗时的密码计算在事务外完成，锁内复核。"""
-    saved = await c.fetchval("SELECT password FROM account WHERE id=$1 FOR UPDATE", who.account)
-    if saved != password or not await c.fetchval("SELECT 1 FROM session WHERE token=$1 AND expires_at>now()", who.token):
+    row = await c.fetchrow("SELECT password, disabled FROM account WHERE id=$1 FOR UPDATE", who.account)
+    if row is None or row["password"] != password or not await c.fetchval("SELECT 1 FROM session WHERE token=$1 AND expires_at>now()", who.token):
         raise Stop(401, "登录状态已改变，请重新登录")
+    if row["disabled"]:
+        raise Stop(403, "这个账号已被停用，请联系管理员")
 
 
 async def set_password(c, account: int, hashed: str, *, temp: bool, keep: bytes = b""):
     """改密码，其他地方全部退出。temp 表示是别人替他设的。"""
     await c.execute("UPDATE account SET password = $2, temp = $3 WHERE id = $1", account, hashed, temp)
     await c.execute("DELETE FROM session WHERE account = $1 AND token <> $2", account, keep)
+    await c.execute("DELETE FROM staff_session WHERE account = $1", account)
     await c.execute("UPDATE device SET revoked_at = now() WHERE account = $1 AND revoked_at IS NULL", account)      # 面容 ID 登录也一起作废，要用再重新开
 
 
@@ -383,25 +394,59 @@ async def signup(body: SignupIn, request: Request):
     return await open_session(account, company, request)
 
 
-async def create_company(phone: str, password: str, person: str, name: str, seats: int, expires: dt.date, note: str = "", fresh: bool = False, trial:bool=False,plan:str="标准版") -> tuple[int, int]:
+async def create_company(
+    phone: str,
+    password: str,
+    person: str,
+    name: str,
+    seats: int,
+    expires: dt.date,
+    note: str = "",
+    fresh: bool = False,
+    trial: bool = False,
+    plan: str = "标准版",
+    purpose: str = "customer",
+    sub_kind: str | None = None,
+    existing: str | None = None,
+    on_created: Callable[[object, int, int, str, str, bool, bool], Awaitable[None]] | None = None,
+) -> tuple[int, int]:
     """平台库先登记，再到业务库开账。第二步要是断了，老板下次登录时会自动补上。
-    fresh 是自己注册：手机号必须是第一次用，不然别人能借注册登进已有的账号。厂商代开时，用过的手机号也换成新密码，免得被人抢先注册过。"""
+    fresh 是自己注册：手机号必须是第一次用，不然别人能借注册登进已有的账号。厂商代开时遇到用过的手机号，要由 existing 说明怎么办：
+    keep 是本来就在用的客户再开一家，密码不动；reset 是手机号被人抢先注册过，换成新密码，原来的登录全部退出。没说明就不开。"""
     person, name, plan = person.strip(), name.strip(), plan.strip()
     if not person or not name or not plan:
         raise Stop(422, "请填写老板姓名、企业名称和套餐")
+    if purpose not in ("customer", "test", "demo"):
+        raise Stop(422, "企业用途不对")
+    if sub_kind is not None:
+        if sub_kind not in ("trial", "paid", "gift"):
+            raise Stop(422, "订阅类型不对")
+        trial = sub_kind == "trial"
+    else:
+        sub_kind = "trial" if trial else "paid"
     hashed = await make_password(password)
     biz = min(n for n in pools if n != "platform")
+    used = False
     async with platform().acquire() as c, c.transaction():
         account = await c.fetchval("INSERT INTO account(phone, name, password, temp) VALUES ($1, $2, $3, $4) ON CONFLICT (phone) DO NOTHING RETURNING id", phone, person, hashed, not fresh)
         if account is None and (fresh or trial):
             raise Stop(409, "这个手机号已经注册过，请直接登录")
         if account is None:
-            old = await c.fetchrow("SELECT id, vendor FROM account WHERE phone = $1", phone)
-            account = old["id"]
-            if not old["vendor"]:
+            if existing not in ("keep", "reset"):
+                raise Stop(409, "这个手机号已经有账号，请核实后选择保留原密码还是重设密码", code="account_exists")
+            old = await c.fetchrow("SELECT a.id, a.vendor OR EXISTS(SELECT 1 FROM staff s WHERE s.account = a.id) AS ours FROM account a WHERE a.phone = $1", phone)
+            account, used = old["id"], True
+            if existing == "reset":
+                if old["ours"]:
+                    raise Stop(403, "我们自己人的账号不能在这里改")
                 await set_password(c, account, hashed, temp=True)
-        company = await c.fetchval("INSERT INTO company(name, db, owner, seats, expires, note, trial,plan) VALUES ($1, $2, $3, $4, $5, $6,$7,$8) RETURNING id", name.strip(), biz, account, seats, expires, note,trial,plan)
+        company = await c.fetchval(
+            "INSERT INTO company(name, db, owner, seats, expires, note, trial, plan, purpose, sub_kind) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
+            name.strip(), biz, account, seats, expires, note, trial, plan, purpose, sub_kind,
+        )
         await c.execute("INSERT INTO membership VALUES ($1, $2)", account, company)
+        if on_created is not None:
+            await on_created(c, account, company, purpose, sub_kind, trial, used)
     await open_books(company)
     return account, company
 

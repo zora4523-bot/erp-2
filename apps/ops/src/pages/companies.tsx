@@ -1,16 +1,32 @@
 import { FlaskConical, Plus, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
-import { refresh, useGet } from '../../api'
-import { iso, time } from '../../format'
-import { Badge, Empty, Field, FormSheet, Loading, Page, Pager, Pick, Search, Sheet, Text, Toggle, toast } from '../../ui'
+import { ApiError, refresh, useGet } from '../api'
+import { useOpsAuth } from '../auth'
+import { iso, time } from '../format'
+import type {
+  CompanyActionKind,
+  CompanyFilterScope,
+  CompanyPurpose,
+  CompanySubKind,
+  ExistingAccountChoice,
+  VendorCompany,
+  VendorCompanyActionPayload,
+  VendorCompanyCreatePayload,
+  VendorCompanyUsage,
+  VendorLedgerEntry,
+  VendorPaged,
+} from '../types'
+import { Badge, Empty, Field, FormSheet, Loading, Page, Pager, Pick, Search, Sheet, Text, Toggle, toast } from '../ui'
 import {
   COMPANY_ACTION_LABELS,
+  COMPANY_ACTION_PERMISSIONS,
   COMPANY_PURPOSE_LABELS,
   COMPANY_SUB_KIND_LABELS,
+  companyScopeToParams,
+  conflictMessage,
   createCompany,
   DEFAULT_PAGE_SIZE,
   maskPhone,
-  matchesCompanyScope,
   resolveCompanyPurpose,
   resolveCompanySubKind,
   runCompanyAction,
@@ -18,18 +34,7 @@ import {
   vendorCompaniesPath,
   vendorCompanyLedgerPath,
   vendorCompanyPath,
-} from '../api'
-import type {
-  CompanyActionKind,
-  CompanyFilterScope,
-  CompanyPurpose,
-  CompanySubKind,
-  VendorCompany,
-  VendorCompanyActionPayload,
-  VendorCompanyDetail,
-  VendorLedgerEntry,
-  VendorPaged,
-} from '../types'
+} from '../vendorApi'
 
 function addOneYear(today: string): string {
   const [y, m, d] = today.split('-').map(Number)
@@ -62,19 +67,37 @@ function stateBadge(company: VendorCompany, today: string) {
   return <Badge tone="ok">使用中</Badge>
 }
 
+function formatLedgerDelta(entry: VendorLedgerEntry): string {
+  const parts: string[] = []
+  if (entry.delta_seats !== null && entry.delta_seats !== 0) {
+    parts.push(`席位 ${entry.delta_seats > 0 ? '+' : ''}${entry.delta_seats}`)
+  }
+  if (entry.old_expires || entry.new_expires) {
+    parts.push(`${entry.old_expires ?? '—'} → ${entry.new_expires ?? '—'}`)
+  }
+  return parts.length ? parts.join('；') : '—'
+}
+
 export function CompaniesPage({ mode }: { mode: 'customer' | 'sandbox' }) {
+  const { can } = useOpsAuth()
+  const canCreate = can('company.create')
   // 敏感搜索词和筛选仅保留在组件内存中，禁止写入浏览器 URL。
   const [q, setQ] = useState('')
   const [page, setPage] = useState(1)
-  const [scope, setScope] = useState<CompanyFilterScope>(mode === 'customer' ? 'customer' : 'sandbox')
-  const [selected, setSelected] = useState<VendorCompany | null>(null)
+  const [scope, setScope] = useState<CompanyFilterScope>(mode === 'customer' ? 'customer' : 'test')
+  const [selectedSnapshot, setSelectedSnapshot] = useState<VendorCompany | null>(null)
   const [createMode, setCreateMode] = useState<'customer' | 'test' | null>(null)
 
-  const path = vendorCompaniesPath({ q, page, size: DEFAULT_PAGE_SIZE })
+  const filterParams = companyScopeToParams(scope)
+  const path = vendorCompaniesPath({ q, ...filterParams, page, size: DEFAULT_PAGE_SIZE })
   const data = useGet<VendorPaged<VendorCompany>>(path)
   const today = data.data?.today ?? iso(new Date())
-  const allRows = data.data?.rows ?? []
-  const filteredRows = allRows.filter((r) => matchesCompanyScope(r, scope))
+  const rows = data.data?.rows ?? []
+
+  // 始终从最新列表数据读取正在查看的企业，确保 409 刷新后 version 与字段同步更新
+  const selected = selectedSnapshot
+    ? (rows.find((r) => r.id === selectedSnapshot.id) ?? selectedSnapshot)
+    : null
 
   const title = mode === 'customer' ? '企业管理' : '测试与试用'
   const scopes: { value: CompanyFilterScope; label: string }[] =
@@ -84,33 +107,34 @@ export function CompaniesPage({ mode }: { mode: 'customer' | 'sandbox' }) {
           { value: 'all', label: '全部企业' },
         ]
       : [
-          { value: 'sandbox', label: '全部测试/试用' },
           { value: 'test', label: '测试企业' },
           { value: 'demo', label: '演示企业' },
           { value: 'trial', label: '试用订阅' },
+          { value: 'all', label: '全部企业' },
         ]
 
   return (
     <Page
       title={title}
-      sub={<Badge>{mode === 'customer' ? '默认正式客户视图' : '隔离测试与演示视图'}</Badge>}
+      sub={<Badge>{mode === 'customer' ? '服务端筛选 · 正式客户视图' : '服务端筛选 · 测试与演示视图'}</Badge>}
       actions={
         <>
           <button type="button" className="btn" onClick={() => data.refetch()} disabled={data.isFetching}>
             <RefreshCw size={15} />
             <span>刷新</span>
           </button>
-          {mode === 'sandbox' ? (
-            <button type="button" className="btn main" onClick={() => setCreateMode('test')}>
-              <FlaskConical size={15} />
-              <span>新建测试企业</span>
-            </button>
-          ) : (
-            <button type="button" className="btn main" onClick={() => setCreateMode('customer')}>
-              <Plus size={15} />
-              <span>开通企业</span>
-            </button>
-          )}
+          {canCreate &&
+            (mode === 'sandbox' ? (
+              <button type="button" className="btn main" onClick={() => setCreateMode('test')}>
+                <FlaskConical size={15} />
+                <span>新建测试企业</span>
+              </button>
+            ) : (
+              <button type="button" className="btn main" onClick={() => setCreateMode('customer')}>
+                <Plus size={15} />
+                <span>开通企业</span>
+              </button>
+            ))}
         </>
       }
     >
@@ -130,7 +154,10 @@ export function CompaniesPage({ mode }: { mode: 'customer' | 'sandbox' }) {
                 key={s.value}
                 type="button"
                 className={`chip ${scope === s.value ? 'on' : ''}`}
-                onClick={() => setScope(s.value)}
+                onClick={() => {
+                  setScope(s.value)
+                  setPage(1)
+                }}
               >
                 {s.label}
               </button>
@@ -146,16 +173,8 @@ export function CompaniesPage({ mode }: { mode: 'customer' | 'sandbox' }) {
           </Empty>
         ) : !data.data ? (
           <Loading />
-        ) : !filteredRows.length ? (
-          <Empty
-            text={
-              allRows.length > 0
-                ? '当前页没有符合筛选条件的企业，可切换筛选视图或翻页查看'
-                : mode === 'sandbox'
-                  ? '暂无测试或试用企业'
-                  : '还没有企业'
-            }
-          />
+        ) : !rows.length ? (
+          <Empty text={mode === 'sandbox' ? '暂无符合条件的测试或试用企业' : '没有符合条件的企业'} />
         ) : (
           <>
             <div className="v-table-wrap">
@@ -173,8 +192,8 @@ export function CompaniesPage({ mode }: { mode: 'customer' | 'sandbox' }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredRows.map((r) => (
-                    <tr key={r.id} className="tap" onClick={() => setSelected(r)}>
+                  {rows.map((r) => (
+                    <tr key={r.id} className="tap" onClick={() => setSelectedSnapshot(r)}>
                       <td>
                         <b>{r.name}</b>
                         <span className="v-sub">编号 {r.id} · {r.plan || '未设套餐'}</span>
@@ -204,7 +223,7 @@ export function CompaniesPage({ mode }: { mode: 'customer' | 'sandbox' }) {
         )}
       </div>
 
-      {createMode && (
+      {createMode && canCreate && (
         <NewCompanySheet
           today={today}
           preset={createMode}
@@ -216,7 +235,10 @@ export function CompaniesPage({ mode }: { mode: 'customer' | 'sandbox' }) {
         <CompanyDetailSheet
           company={selected}
           today={today}
-          onClose={() => setSelected(null)}
+          onRefreshList={async () => {
+            await data.refetch()
+          }}
+          onClose={() => setSelectedSnapshot(null)}
         />
       )}
     </Page>
@@ -244,6 +266,10 @@ function NewCompanySheet({
   const [trial, setTrial] = useState(isTest)
   const [purpose, setPurpose] = useState<CompanyPurpose>(isTest ? 'test' : 'customer')
   const [subKind, setSubKind] = useState<CompanySubKind>(isTest ? 'trial' : 'paid')
+  // 服务端说这个手机号已有账号后才出现，换手机号就重新来
+  const [taken, setTaken] = useState(false)
+  const [existing, setExisting] = useState<ExistingAccountChoice | ''>('')
+  const [reason, setReason] = useState('')
 
   return (
     <FormSheet
@@ -257,7 +283,9 @@ function NewCompanySheet({
         if (password.length < 8) throw new Error('初始密码至少 8 位')
         const seatNum = Number(seats)
         if (!Number.isInteger(seatNum) || seatNum < 1) throw new Error('席位数需为正整数')
-        await createCompany({
+        if (taken && !existing) throw new Error('请选择已有账号的密码怎么处理')
+        if (existing === 'reset' && !reason.trim()) throw new Error('请填写重设密码的原因')
+        const payload: VendorCompanyCreatePayload = {
           name: name.trim(),
           owner: owner.trim(),
           phone,
@@ -269,8 +297,26 @@ function NewCompanySheet({
           plan: plan.trim() || '标准版',
           purpose,
           sub_kind: subKind,
-        })
-        toast(isTest ? '测试企业已创建' : '已开通，把手机号和初始密码告诉老板即可登录')
+          ...(existing ? { existing } : {}),
+          ...(existing === 'reset' ? { reason: reason.trim() } : {}),
+        }
+        try {
+          await createCompany(payload)
+        } catch (e) {
+          if (e instanceof ApiError && e.code === 'account_exists') {
+            setTaken(true)
+            toast(e.message)
+            return false
+          }
+          throw e
+        }
+        toast(
+          existing === 'keep'
+            ? '已开通，老板用原来的密码登录'
+            : isTest
+              ? '测试企业已创建'
+              : '已开通，把手机号和初始密码告诉老板即可登录',
+        )
       }}
     >
       <Field label="企业名称" must wide>
@@ -283,9 +329,36 @@ function NewCompanySheet({
         <Text
           value={phone}
           inputMode="numeric"
-          onChange={(v) => setPhone(v.replace(/\D/g, '').slice(0, 11))}
+          onChange={(v) => {
+            setPhone(v.replace(/\D/g, '').slice(0, 11))
+            setTaken(false)
+            setExisting('')
+          }}
         />
       </Field>
+      {taken && (
+        <>
+          <div className="wide v-banner-bad" role="alert">
+            <span>这个手机号已经有账号。请先和老板本人核实，再选择密码怎么处理。</span>
+          </div>
+          <Field label="已有账号的密码" must wide hint="重设后，该账号在所有企业的登录都会退出，绑定的设备也会作废">
+            <Pick
+              value={existing}
+              options={[
+                ['', '请选择'],
+                ['keep', '保留原密码（老客户再开一家）'],
+                ['reset', '重设为下面的初始密码（手机号被别人抢先注册）'],
+              ]}
+              onChange={(v) => setExisting(v as ExistingAccountChoice | '')}
+            />
+          </Field>
+          {existing === 'reset' && (
+            <Field label="重设原因" must wide hint="将记入操作审计">
+              <Text value={reason} maxLength={200} placeholder="例如 已电话核实是本人" onChange={setReason} />
+            </Field>
+          )}
+        </>
+      )}
       <Field
         label="初始密码"
         must
@@ -314,7 +387,6 @@ function NewCompanySheet({
             ['paid', '付费订阅'],
             ['trial', '试用'],
             ['gift', '赠送'],
-            ['internal', '内部'],
           ]}
           onChange={(v) => setSubKind(v as CompanySubKind)}
         />
@@ -343,33 +415,41 @@ function NewCompanySheet({
 function CompanyDetailSheet({
   company,
   today,
+  onRefreshList,
   onClose,
 }: {
   company: VendorCompany
   today: string
+  onRefreshList: () => Promise<void>
   onClose: () => void
 }) {
+  const { can } = useOpsAuth()
   const [tab, setTab] = useState<'detail' | 'ledger'>('detail')
   const [activeAction, setActiveAction] = useState<CompanyActionKind | null>(null)
-  const detailQuery = useGet<VendorCompanyDetail>(vendorCompanyPath(company.id), undefined, { keep: false })
+  // GET /vendor/companies/{ref} 仅返回使用量统计，不覆盖 company 的基础元数据
+  const usageQuery = useGet<VendorCompanyUsage>(vendorCompanyPath(company.id), undefined, { keep: false })
   const ledgerQuery = useGet<{ rows: VendorLedgerEntry[] } | VendorLedgerEntry[]>(
     tab === 'ledger' ? vendorCompanyLedgerPath(company.id) : null,
     undefined,
     { keep: false },
   )
-  const d = detailQuery.data ?? company
-  const version = detailQuery.data?.version ?? company.version ?? 0
+  const usage = usageQuery.data
   const ledgerRows = Array.isArray(ledgerQuery.data)
     ? ledgerQuery.data
     : (ledgerQuery.data?.rows ?? [])
+
+  const canBilling = can(COMPANY_ACTION_PERMISSIONS.renew)
+  const canNote = can(COMPANY_ACTION_PERMISSIONS.note)
+  const canFreeze = can(COMPANY_ACTION_PERMISSIONS.freeze)
+  const hasAnyAction = canBilling || canNote || canFreeze
 
   return (
     <>
       <Sheet
         title={
           <span className="row">
-            <span>{d.name}</span>
-            {stateBadge(d, today)}
+            <span>{company.name}</span>
+            {stateBadge(company, today)}
           </span>
         }
         wide
@@ -377,7 +457,7 @@ function CompanyDetailSheet({
         foot={
           <>
             <span className="soft" style={{ fontSize: 12 }}>
-              编号 {d.id} · 版本 v{version}
+              编号 {company.id} · 版本 v{company.version}
             </span>
             <span className="push" />
             <button type="button" className="btn" onClick={onClose}>
@@ -405,87 +485,105 @@ function CompanyDetailSheet({
 
         {tab === 'detail' ? (
           <>
-            {detailQuery.error && (
-              <div className="v-banner-warn">详情加载失败：{detailQuery.error.message}</div>
+            {usageQuery.error && (
+              <div className="v-banner-warn">使用量加载失败：{usageQuery.error.message}</div>
             )}
             <dl className="facts" style={{ padding: 0 }}>
               <div>
                 <dt>老板</dt>
-                <dd>{d.owner_name}（{maskPhone(d.phone)}）</dd>
+                <dd>{company.owner_name}（{maskPhone(company.phone)}）</dd>
               </div>
               <div>
                 <dt>套餐</dt>
-                <dd>{d.plan || '—'}</dd>
+                <dd>{company.plan || '—'}</dd>
               </div>
               <div>
                 <dt>用途</dt>
-                <dd>{purposeBadge(d)}</dd>
+                <dd>{purposeBadge(company)}</dd>
               </div>
               <div>
                 <dt>订阅类型</dt>
-                <dd>{subKindBadge(d)}</dd>
+                <dd>{subKindBadge(company)}</dd>
               </div>
               <div>
                 <dt>账号席位</dt>
-                <dd>{d.seats}</dd>
+                <dd>{company.seats}</dd>
               </div>
               <div>
                 <dt>到期日</dt>
-                <dd>{d.expires}</dd>
+                <dd>{company.expires}</dd>
               </div>
-              {detailQuery.data && (
+              {usage && (
                 <>
                   <div>
                     <dt>成员 / 仓库</dt>
-                    <dd>{detailQuery.data.members} 人 / {detailQuery.data.warehouses} 仓</dd>
+                    <dd>{usage.members} 人 / {usage.warehouses} 仓</dd>
                   </div>
                   <div>
                     <dt>商品 / 单据</dt>
-                    <dd>{detailQuery.data.products} 件 / {detailQuery.data.docs} 单</dd>
+                    <dd>{usage.products} 件 / {usage.docs} 单</dd>
                   </div>
                   <div>
                     <dt>最近使用</dt>
-                    <dd>{detailQuery.data.last_used ? time(detailQuery.data.last_used) : '还没用过'}</dd>
+                    <dd>{usage.last_used ? time(usage.last_used) : '还没用过'}</dd>
                   </div>
                 </>
               )}
               <div>
                 <dt>开通时间</dt>
-                <dd>{d.created_at.slice(0, 10)}</dd>
+                <dd>{company.created_at.slice(0, 10)}</dd>
               </div>
             </dl>
 
             <div className="v-detail-note">
-              <b>备注：</b>{d.note || '无'}
+              <b>备注：</b>{company.note || '无'}
             </div>
 
-            <div className="v-section-title">独立变更动作（均需填写变更原因并写入台账）</div>
-            <div className="v-action-grid">
-              <button type="button" className="btn main" onClick={() => setActiveAction('renew')}>
-                续期
-              </button>
-              <button type="button" className="btn" onClick={() => setActiveAction('seats')}>
-                改席位
-              </button>
-              <button type="button" className="btn" onClick={() => setActiveAction('purpose')}>
-                改用途
-              </button>
-              <button type="button" className="btn" onClick={() => setActiveAction('sub_kind')}>
-                改订阅
-              </button>
-              <button type="button" className="btn" onClick={() => setActiveAction('note')}>
-                改备注
-              </button>
-              {d.frozen ? (
-                <button type="button" className="btn" onClick={() => setActiveAction('unfreeze')}>
-                  恢复使用
-                </button>
-              ) : (
-                <button type="button" className="btn warn-line" onClick={() => setActiveAction('freeze')}>
-                  暂停使用
-                </button>
-              )}
-            </div>
+            {hasAnyAction ? (
+              <>
+                <div className="v-section-title">独立变更动作（均需填写变更原因并写入台账）</div>
+                <div className="v-action-grid">
+                  {canBilling && (
+                    <>
+                      <button type="button" className="btn main" onClick={() => setActiveAction('renew')}>
+                        续期
+                      </button>
+                      <button type="button" className="btn" onClick={() => setActiveAction('seats')}>
+                        改席位
+                      </button>
+                      <button type="button" className="btn" onClick={() => setActiveAction('plan')}>
+                        改套餐
+                      </button>
+                      <button type="button" className="btn" onClick={() => setActiveAction('purpose')}>
+                        改用途
+                      </button>
+                      <button type="button" className="btn" onClick={() => setActiveAction('sub_kind')}>
+                        改订阅
+                      </button>
+                    </>
+                  )}
+                  {canNote && (
+                    <button type="button" className="btn" onClick={() => setActiveAction('note')}>
+                      改备注
+                    </button>
+                  )}
+                  {canFreeze &&
+                    (company.frozen ? (
+                      <button type="button" className="btn" onClick={() => setActiveAction('unfreeze')}>
+                        恢复使用
+                      </button>
+                    ) : (
+                      <button type="button" className="btn warn-line" onClick={() => setActiveAction('freeze')}>
+                        暂停使用
+                      </button>
+                    ))}
+                </div>
+              </>
+            ) : (
+              <p className="soft" style={{ marginTop: 14, fontSize: 13 }}>
+                当前角色仅具有只读权限，无法修改企业信息。
+              </p>
+            )}
           </>
         ) : ledgerQuery.error ? (
           <Empty text={ledgerQuery.error.message}>
@@ -495,56 +593,62 @@ function CompanyDetailSheet({
           </Empty>
         ) : !ledgerQuery.data ? (
           <Loading />
-        ) : !ledgerRows.length ? (
-          <Empty text="暂无变更台账记录" />
         ) : (
-          <div className="v-table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>时间</th>
-                  <th>动作</th>
-                  <th>变更前 → 变更后</th>
-                  <th>金额 / 参考号</th>
-                  <th>操作人</th>
-                  <th>原因</th>
-                </tr>
-              </thead>
-              <tbody>
-                {ledgerRows.map((entry) => (
-                  <tr key={entry.id}>
-                    <td className="soft">{time(entry.created_at)}</td>
-                    <td>
-                      <Badge>
-                        {COMPANY_ACTION_LABELS[entry.action as CompanyActionKind] ?? entry.action}
-                      </Badge>
-                    </td>
-                    <td className="soft">
-                      {entry.before ?? '—'} → {entry.after ?? '—'}
-                    </td>
-                    <td className="soft">
-                      {entry.amount || entry.ref_no ? `${entry.amount ?? ''} ${entry.ref_no ?? ''}`.trim() : '—'}
-                    </td>
-                    <td>{entry.actor_name ?? '—'}</td>
-                    <td>{entry.reason || '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <>
+            <div className="v-banner-warn" style={{ marginBottom: 10 }}>
+              金额与参考号仅作人工登记记录，不代表线上支付确认或自动对账。
+            </div>
+            {!ledgerRows.length ? (
+              <Empty text="暂无变更台账记录" />
+            ) : (
+              <div className="v-table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>时间</th>
+                      <th>类型</th>
+                      <th>席位 / 到期日变更</th>
+                      <th>金额 / 参考号（人工登记）</th>
+                      <th>备注</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {ledgerRows.map((entry) => (
+                      <tr key={entry.id}>
+                        <td className="soft" style={{ whiteSpace: 'nowrap' }}>{time(entry.at)}</td>
+                        <td>
+                          <Badge>
+                            {COMPANY_ACTION_LABELS[entry.kind as CompanyActionKind] ?? entry.kind}
+                          </Badge>
+                        </td>
+                        <td className="soft">{formatLedgerDelta(entry)}</td>
+                        <td className="soft">
+                          {entry.amount || entry.ref_no ? `${entry.amount ?? ''} ${entry.ref_no ?? ''}`.trim() : '—'}
+                        </td>
+                        <td>{entry.note || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
         )}
       </Sheet>
 
       {activeAction && (
         <CompanyActionSheet
-          company={d}
-          version={version}
+          company={company}
+          today={today}
           action={activeAction}
           onClose={() => setActiveAction(null)}
+          onConflict={async () => {
+            await Promise.all([onRefreshList(), usageQuery.refetch()])
+          }}
           onDone={async () => {
             setActiveAction(null)
             await refresh()
-            await detailQuery.refetch()
+            await Promise.all([onRefreshList(), usageQuery.refetch()])
           }}
         />
       )}
@@ -554,25 +658,29 @@ function CompanyDetailSheet({
 
 function CompanyActionSheet({
   company,
-  version,
+  today,
   action,
   onClose,
+  onConflict,
   onDone,
 }: {
   company: VendorCompany
-  version: number
+  today: string
   action: CompanyActionKind
   onClose: () => void
+  onConflict: () => Promise<void>
   onDone: () => Promise<void>
 }) {
   const [expires, setExpires] = useState(company.expires)
   const [seats, setSeats] = useState(String(company.seats))
+  const [plan, setPlan] = useState(company.plan)
   const [note, setNote] = useState(company.note)
   const [purpose, setPurpose] = useState<CompanyPurpose>(resolveCompanyPurpose(company))
   const [subKind, setSubKind] = useState<CompanySubKind>(resolveCompanySubKind(company))
   const [amount, setAmount] = useState('')
   const [refNo, setRefNo] = useState('')
   const [reason, setReason] = useState('')
+  const [conflict, setConflict] = useState<string | null>(null)
 
   return (
     <FormSheet
@@ -582,30 +690,51 @@ function CompanyActionSheet({
       onSave={async () => {
         const payload: VendorCompanyActionPayload = {
           action,
-          version,
+          version: company.version,
           reason: reason.trim(),
           ...(action === 'renew' ? { expires, ...(amount.trim() ? { amount: amount.trim() } : {}), ...(refNo.trim() ? { ref_no: refNo.trim() } : {}) } : {}),
           ...(action === 'seats' ? { seats: Number(seats), ...(amount.trim() ? { amount: amount.trim() } : {}), ...(refNo.trim() ? { ref_no: refNo.trim() } : {}) } : {}),
+          ...(action === 'plan' ? { plan: plan.trim() } : {}),
           ...(action === 'note' ? { note: note.trim() } : {}),
           ...(action === 'purpose' ? { purpose } : {}),
           ...(action === 'sub_kind' ? { sub_kind: subKind } : {}),
         }
-        const err = validateCompanyAction(payload)
+        const err = validateCompanyAction(payload, today)
         if (err) throw new Error(err)
-        await runCompanyAction(company.id, payload)
-        toast(`已完成：${COMPANY_ACTION_LABELS[action]}`)
-        await onDone()
+        try {
+          await runCompanyAction(company.id, payload)
+          setConflict(null)
+          toast(`已完成：${COMPANY_ACTION_LABELS[action]}`)
+          await onDone()
+        } catch (e) {
+          if (e instanceof ApiError && e.status === 409) {
+            const msg = conflictMessage(e.message)
+            setConflict(msg)
+            toast(msg)
+            await onConflict()
+            return false
+          }
+          throw e
+        }
       }}
     >
+      {conflict && (
+        <div className="wide v-banner-bad" role="alert">
+          <span>{conflict}（当前最新版本：v{company.version}）</span>
+        </div>
+      )}
+
+      <p className="wide soft">当前数据版本：v{company.version}</p>
+
       {action === 'renew' && (
         <>
           <Field label="新到期日期" must wide>
             <Text type="date" value={expires} onChange={setExpires} />
           </Field>
-          <Field label="金额（选填）">
+          <Field label="金额（人工登记，选填）" hint="仅作人工记录，非线上支付确认">
             <Text value={amount} placeholder="例如 1980.00" onChange={setAmount} />
           </Field>
-          <Field label="参考单号（选填）">
+          <Field label="参考单号（人工登记，选填）" hint="仅作人工记录，非线上支付确认">
             <Text value={refNo} placeholder="合同/收款单号" onChange={setRefNo} />
           </Field>
         </>
@@ -620,13 +749,19 @@ function CompanyActionSheet({
               onChange={(v) => setSeats(v.replace(/\D/g, ''))}
             />
           </Field>
-          <Field label="金额（选填）">
+          <Field label="金额（人工登记，选填）" hint="仅作人工记录，非线上支付确认">
             <Text value={amount} placeholder="增购费用" onChange={setAmount} />
           </Field>
-          <Field label="参考单号（选填）">
+          <Field label="参考单号（人工登记，选填）" hint="仅作人工记录，非线上支付确认">
             <Text value={refNo} placeholder="合同/收款单号" onChange={setRefNo} />
           </Field>
         </>
+      )}
+
+      {action === 'plan' && (
+        <Field label="新套餐" must wide>
+          <Text value={plan} maxLength={50} placeholder="例如 标准版 / 专业版" onChange={setPlan} />
+        </Field>
       )}
 
       {action === 'purpose' && (
@@ -651,7 +786,6 @@ function CompanyActionSheet({
               ['paid', '付费订阅'],
               ['trial', '试用'],
               ['gift', '赠送'],
-              ['internal', '内部'],
             ]}
             onChange={(v) => setSubKind(v as CompanySubKind)}
           />

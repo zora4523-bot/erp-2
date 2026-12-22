@@ -113,7 +113,7 @@ export async function changeCompany(company: number) {
 
 export function Shell() {
   const guard = useRef<(() => boolean) | null>(null)
-  const small = useNarrow(), { pathname } = useLocation(), { company, companies, invites, account, today } = useMe(), nav = useNav()
+  const small = useNarrow(), { pathname } = useLocation(), { company, companies, invites, today } = useMe(), nav = useNav()
   const [pass, setPass] = useState(false)
   const left = Math.round((+new Date(company.expires) - +new Date(today)) / 86400000)
   const writing = /\/new$|\/edit$/.test(pathname), go = useNavigate()
@@ -145,7 +145,7 @@ export function Shell() {
           <nav>{nav.map((g, i) => <div key={i}>{g.title && <h3>{g.title}</h3>}{g.items.map((x) => <NavLink key={x.to} to={x.to} end={x.to === '/' || x.to === '/stock' || x.to === '/retail'}><x.icon size={17} />{x.name}</NavLink>)}</div>)}</nav>
           <div className="side-foot">
             <Menu className="who" button={<><span className="face">{company.member.name.slice(0, 1)}</span><span className="ell">{company.member.name}<small>{company.member.role_name}</small></span></>}>
-              {(close) => <><Reminders /><button onClick={() => (close(), setPass(true))}><KeyRound size={16} />修改密码</button>{account.vendor && <a href="/vendor"><Store size={16} />厂商后台</a>}<button onClick={leave}><LogOut size={16} />退出登录</button></>}
+              {(close) => <><Reminders /><button onClick={() => (close(), setPass(true))}><KeyRound size={16} />修改密码</button><button onClick={leave}><LogOut size={16} />退出登录</button></>}
             </Menu>
           </div>
         </aside>
@@ -249,7 +249,6 @@ export function More() {
         <button onClick={() => setPass(true)}><KeyRound size={24} />修改密码</button>
         {companies.length > 1 && companies.filter((c) => c.id !== company.id).map((c) => <button key={c.id} onClick={() => changeCompany(c.id)}><Store size={24} />{c.name}</button>)}
         {invites.map((c) => <a key={c.id} href="/choose"><Store size={24} />加入 {c.name}</a>)}
-        {account.vendor && <a href="/vendor"><Store size={24} />厂商后台</a>}
         <button onClick={leave}><LogOut size={24} />退出登录</button>
       </div></section>
       <FaceSwitch phone={account.phone} />

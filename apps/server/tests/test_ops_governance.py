@@ -25,9 +25,14 @@ _box = tempfile.TemporaryDirectory(prefix="erp-ops-gov-")
 _DB = Database(Path(_box.name), free_port(), fast=True, books=("biz0",))
 _DB.start()
 asyncio.run(_DB.prepare())
-os.environ |= _DB.env() | {"ERP_OPEN_SIGNUP": "1", "ERP_FILES_DIR": _box.name + "/files", "DB_POOL_MAX": "10"}
+os.environ |= _DB.env() | {
+    "ERP_OPEN_SIGNUP": "1",
+    "ERP_FILES_DIR": _box.name + "/files",
+    "DB_POOL_MAX": "10",
+    "ERP_OPS_KEY": "test-ops-master-key-at-least-32-bytes!!",
+}
 
-from erp import auth, config, db, ops_governance  # noqa: E402
+from erp import auth, config, db, ops_auth, ops_governance  # noqa: E402
 from erp.rules import Stop  # noqa: E402
 
 
@@ -59,6 +64,7 @@ async def _stop(_, e: Stop):
 
 
 _app.include_router(auth.router)
+_app.include_router(ops_auth.router)
 _app.include_router(ops_governance.router)
 
 _PORT = free_port()
@@ -114,6 +120,10 @@ async def _seed():
         vendor_id = await conn.fetchval(
             "INSERT INTO account(phone, name, password, vendor) VALUES ($1, $2, $3, true) RETURNING id",
             "13900000001", "平台运营", pw,
+        )
+        await conn.execute(
+            "INSERT INTO staff(account, role, active, totp_nonce, totp_step) VALUES ($1, 'admin', true, 'ops-gov-nonce', 0)",
+            vendor_id,
         )
         cust_id = await conn.fetchval(
             "INSERT INTO account(phone, name, password, vendor) VALUES ($1, $2, $3, false) RETURNING id",
@@ -175,7 +185,11 @@ _DATA = asyncio.run(_seed())
 
 def _login(phone: str, password: str = "test123456") -> httpx.Client:
     c = _client()
-    r = c.post("/login", json={"phone": phone, "password": password})
+    if phone == "13900000001":
+        secret = ops_auth.totp_secret(config.ops_key_bytes(), _DATA["vendor_id"], "ops-gov-nonce")
+        r = c.post("/ops/login", json={"phone": phone, "password": password, "code": ops_auth.totp_code(secret)})
+    else:
+        r = c.post("/login", json={"phone": phone, "password": password})
     assert r.status_code == 200, r.text
     return c
 
@@ -214,7 +228,7 @@ class OpsGovernanceTest(unittest.TestCase):
         ]
         for method, path, body in checks:
             r = self.customer.request(method, path, json=body)
-            self.assertEqual(r.status_code, 403, f"{method} {path} -> {r.status_code} {r.text}")
+            self.assertEqual(r.status_code, 401, f"{method} {path} -> {r.status_code} {r.text}")
 
     def test_03_accounts_list_and_detail_masked(self):
         r = self.vendor.get("/vendor/accounts", params={"q": "张老板"})

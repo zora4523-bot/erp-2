@@ -1,10 +1,18 @@
 import { RefreshCw, RotateCcw } from 'lucide-react'
 import { useState } from 'react'
-import { useGet } from '../../api'
-import { time } from '../../format'
-import { Badge, Empty, Loading, Page, Pager, Search, Text } from '../../ui'
-import { DEFAULT_PAGE_SIZE, vendorAuditPath } from '../api'
+import { useGet } from '../api'
+import { time } from '../format'
 import type { VendorAuditRow, VendorPaged } from '../types'
+import { Badge, Empty, Loading, Page, Pager, Search, Text } from '../ui'
+import { DEFAULT_PAGE_SIZE, describeAuditChange, vendorAuditPath } from '../vendorApi'
+
+function formatAuditDetail(row: VendorAuditRow): string {
+  const parts: string[] = []
+  if (row.reason) parts.push(row.reason)
+  if (row.ref_no) parts.push(`单号 ${row.ref_no}`)
+  parts.push(...describeAuditChange(row.before_data, row.after_data))
+  return parts.length ? parts.join(' · ') : '—'
+}
 
 export function AuditPage() {
   // 审计筛选条件仅保留在组件内存中，禁止写入浏览器 URL。
@@ -62,22 +70,24 @@ export function AuditPage() {
               }}
             />
           </div>
-          <div style={{ width: 140 }}>
+          <div style={{ width: 130 }}>
             <Text
               value={company}
-              placeholder="企业编号/名称"
+              inputMode="numeric"
+              placeholder="企业编号"
               onChange={(next) => {
-                setCompany(next)
+                setCompany(next.replace(/\D/g, ''))
                 setPage(1)
               }}
             />
           </div>
-          <div style={{ width: 140 }}>
+          <div style={{ width: 130 }}>
             <Text
               value={account}
-              placeholder="账号编号/姓名"
+              inputMode="numeric"
+              placeholder="账号编号"
               onChange={(next) => {
-                setAccount(next)
+                setAccount(next.replace(/\D/g, ''))
                 setPage(1)
               }}
             />
@@ -105,30 +115,30 @@ export function AuditPage() {
                     <th>动作</th>
                     <th>企业</th>
                     <th>账号</th>
-                    <th>原因 / 详情</th>
+                    <th>原因 / 变更详情</th>
                   </tr>
                 </thead>
                 <tbody>
                   {data.data.rows.map((r) => (
                     <tr key={r.id}>
                       <td className="soft" style={{ whiteSpace: 'nowrap' }}>
-                        {time(r.created_at)}
+                        {time(r.at)}
                       </td>
                       <td>
-                        {r.actor_name || '系统'}
-                        {r.actor_id != null && <span className="v-sub">ID {r.actor_id}</span>}
+                        {r.actor_name || (r.action === 'staff.login_failed' ? '未登录' : '系统')}
+                        {r.actor != null && <span className="v-sub">ID {r.actor}</span>}
                       </td>
                       <td>
                         <Badge>{r.action}</Badge>
                       </td>
                       <td>
-                        {r.company_name ?? (r.company_id != null ? `企业 #${r.company_id}` : '—')}
+                        {r.target_company != null ? `企业 #${r.target_company}` : '—'}
                       </td>
                       <td>
-                        {r.account_name ?? (r.account_id != null ? `账号 #${r.account_id}` : '—')}
+                        {r.target_account != null ? `账号 #${r.target_account}` : '—'}
                       </td>
                       <td className="soft">
-                        {r.reason || r.detail || r.target || '—'}
+                        {formatAuditDetail(r)}
                       </td>
                     </tr>
                   ))}

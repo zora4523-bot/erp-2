@@ -9,12 +9,14 @@ type: docs
 
 ```mermaid
 flowchart TB
-  B[浏览器 · React] -->|HTTPS| P[反向代理]
+  B[浏览器 · React] -->|HTTPS| P[反向代理 · 主站域名]
   N[iOS、安卓 App · 原生导航与设备功能] --- W[随包安装的 React 页面]
   W -->|HTTPS · 凭证和版本| P
-  V[厂商后台 · 开通企业、发布页面版本] --> P
-  P --> A[FastAPI · asyncpg]
+  P --> A[FastAPI · ERP_ROLE=app]
+  V[运营后台 · apps/ops] -->|HTTPS · 独立域名| PO[反向代理 · 运营域名]
+  PO --> O_APP[FastAPI · ERP_ROLE=ops]
   A -->|5433| H[应用机 HAProxy]
+  O_APP -->|5433| H
   H -->|6432| G[pg-erp 当前主库的 PgBouncer]
   G --> PL[(platform · 账号与企业路由)]
   G --> Z[(biz0 · 共享业务库)]
@@ -22,6 +24,7 @@ flowchart TB
   H1 -->|6432| G1[pg-biz1 当前主库的 PgBouncer]
   G1 --> O[(biz1 · 共享业务库)]
   A --> F[附件桶]
+  O_APP --> F
   M[Pigsty · PostgreSQL 18] -.-> G
   M -.-> G1
   M --> R[pgBackRest · 独立备份桶]
@@ -48,6 +51,17 @@ flowchart TB
 服务器依赖固定在 `apps/server/requirements.txt`，页面依赖固定在 `apps/web/package-lock.json`。页面已经打包成静态文件，由同一个程序发出。
 
 刻意没用的东西：Redis、消息队列、微服务、ORM、界面组件库。第一版的规模用不上它们，少一样就少一处会坏的地方。
+
+## 进程隔离与运营后台
+
+客户主站和运营后台共用同一套服务端代码，但通过 `ERP_ROLE` 拆成两个独立进程运行，部署在两个独立域名上：
+
+| 进程角色 | 路由与静态文件 | 身份与会话 | 远程页面下发 |
+|---|---|---|---|
+| `ERP_ROLE=app`（默认） | 客户业务接口与 `apps/web/dist`，不挂载 `/api/ops/*` 和 `/api/vendor/*` | `account` / `session`，Cookie `erp_session` | 支持网页和 App 按企业加载 `/b/` 页面包 |
+| `ERP_ROLE=ops` | 仅挂载 `/api/ops/*`、`/api/vendor/*` 与独立前端 `apps/ops/dist`（`ERP_OPS_WEB_DIR`） | 独立 `staff` / `staff_session` 表，密码 + TOTP 动态码（RFC 6238），独立 Cookie `__Host-erp_ops`（本地 HTTP 为 `erp_ops`），8 小时有效且不自动续期 | 不加载任何远程页面包，只提供构建好的本地静态文件 |
+
+运营后台的 TOTP 密钥由主密钥 `ERP_OPS_KEY` 与账号随机盐 `totp_nonce` 通过 HMAC-SHA256 派生，只读取环境变量，即使数据库泄露也无法伪造动态码。运营角色（`admin`、`support`、`finance`、`release`）和权限矩阵只在服务端定义，前端仅按权限隐藏按钮。设计取舍见[运营后台隔离](/decisions/ops-isolation/)。
 
 ## 平台库和业务库
 
@@ -116,7 +130,10 @@ flowchart TB
 | `ERP_S3_ENDPOINT`、`ERP_S3_REGION`、`ERP_S3_KEY`、`ERP_S3_SECRET` | 对象存储的地址、地域和钥匙。用 S3 协议 | 空 |
 | `ERP_S3_STYLE` | 桶名放在域名里填 `virtual`，自己搭的存储多半填 `path` | virtual |
 | `ERP_FILES_DIR` | 没填桶名时，图片放在哪个文件夹 | `.lab/files` |
-| `ERP_WEB_DIR` | 打包好的页面在哪 | `apps/web/dist` |
+| `ERP_WEB_DIR` | 打包好的客户主站页面在哪 | `apps/web/dist` |
+| `ERP_ROLE` | 进程角色：`app` 为客户主站，`ops` 为独立运营后台 | `app` |
+| `ERP_OPS_KEY` | 运营后台主密钥（至少 32 字节，支持 hex 或 UTF-8），用于派生 TOTP 密钥 | 空 |
+| `ERP_OPS_WEB_DIR` | 打包好的运营后台页面目录（`ERP_ROLE=ops` 时使用） | 空（常用 `apps/ops/dist`） |
 | `ERP_API_DOCS` | 打开后可在 `/api/docs-ui` 看接口 | 关 |
 | `ERP_APP_ORIGINS` | 允许哪些 App 页面跨域调接口，逗号隔开 | `capacitor://localhost,https://localhost` |
 | `ERP_MIN_APP_VERSION` | App 低于这个版本就请用户升级 | 空，不检查 |

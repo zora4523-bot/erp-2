@@ -1,10 +1,15 @@
 import { KeyRound, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
-import { refresh, useGet } from '../../api'
-import { time } from '../../format'
-import { ask, Badge, Empty, Field, FormSheet, Loading, Page, Pager, Pick, Search, Sheet, Text, toast, useSubmit } from '../../ui'
+import { refresh, useGet } from '../api'
+import { useOpsAuth } from '../auth'
+import { time } from '../format'
+import type { VendorAccount, VendorAccountDetail, VendorPaged } from '../types'
+import { ask, Badge, Empty, Field, FormSheet, Loading, Page, Pager, Pick, Search, Sheet, Text, toast, useSubmit } from '../ui'
 import {
+  accountCompanyRole,
+  activeDeviceCount,
   DEFAULT_PAGE_SIZE,
+  isAccountLocked,
   maskPhone,
   resetAccountPassword,
   revokeAccountSessions,
@@ -13,10 +18,11 @@ import {
   updateAccountName,
   vendorAccountPath,
   vendorAccountsPath,
-} from '../api'
-import type { VendorAccount, VendorAccountDetail, VendorPaged } from '../types'
+} from '../vendorApi'
 
 export function AccountsPage() {
+  const { can } = useOpsAuth()
+  const canManage = can('account.manage')
   // 手机号/姓名搜索词仅保留在组件内存中，禁止写入浏览器 URL。
   const [q, setQ] = useState('')
   const [disabled, setDisabled] = useState<'' | '0' | '1'>('')
@@ -37,10 +43,12 @@ export function AccountsPage() {
             <RefreshCw size={15} />
             <span>刷新</span>
           </button>
-          <button type="button" className="btn main" onClick={() => setResetOpen(true)}>
-            <KeyRound size={15} />
-            <span>重设密码</span>
-          </button>
+          {canManage && (
+            <button type="button" className="btn main" onClick={() => setResetOpen(true)}>
+              <KeyRound size={15} />
+              <span>重设密码</span>
+            </button>
+          )}
         </>
       }
     >
@@ -95,25 +103,28 @@ export function AccountsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {data.data.rows.map((r) => (
-                    <tr key={r.id} className="tap" onClick={() => setSelected(r)}>
-                      <td>
-                        <b>{r.name}</b>
-                        <span className="v-sub">ID {r.id}</span>
-                      </td>
-                      <td className="v-mono">{maskPhone(r.phone)}</td>
-                      <td>{r.vendor ? <Badge tone="warn">运营管理员</Badge> : <Badge>业务账号</Badge>}</td>
-                      <td>
-                        <div className="row" style={{ gap: 4 }}>
-                          {r.disabled ? <Badge tone="bad">已封禁</Badge> : <Badge tone="ok">正常</Badge>}
-                          {r.locked && <Badge tone="warn">已锁定</Badge>}
-                        </div>
-                      </td>
-                      <td className="r">{r.companies_count ?? '—'}</td>
-                      <td className="r">{r.sessions_count ?? '—'}</td>
-                      <td className="soft">{r.created_at.slice(0, 10)}</td>
-                    </tr>
-                  ))}
+                  {data.data.rows.map((r) => {
+                    const locked = isAccountLocked(r.locked_until)
+                    return (
+                      <tr key={r.id} className="tap" onClick={() => setSelected(r)}>
+                        <td>
+                          <b>{r.name}</b>
+                          <span className="v-sub">ID {r.id}{r.temp ? ' · 临时密码' : ''}</span>
+                        </td>
+                        <td className="v-mono">{maskPhone(r.phone)}</td>
+                        <td>{r.vendor ? <Badge tone="warn">运营管理员</Badge> : <Badge>业务账号</Badge>}</td>
+                        <td>
+                          <div className="row" style={{ gap: 4 }}>
+                            {r.disabled ? <Badge tone="bad">已封禁</Badge> : <Badge tone="ok">正常</Badge>}
+                            {locked && <Badge tone="warn">已锁定</Badge>}
+                          </div>
+                        </td>
+                        <td className="r">{r.company_count}</td>
+                        <td className="r">{r.session_count}</td>
+                        <td className="soft">{r.created_at.slice(0, 10)}</td>
+                      </tr>
+                    )
+                  })}
                 </tbody>
               </table>
             </div>
@@ -122,33 +133,41 @@ export function AccountsPage() {
         )}
       </div>
 
-      {resetOpen && <ResetPasswordSheet onClose={() => setResetOpen(false)} />}
+      {resetOpen && canManage && <ResetPasswordSheet onClose={() => setResetOpen(false)} />}
       {selected && <AccountDetailSheet account={selected} onClose={() => setSelected(null)} />}
     </Page>
   )
 }
 
 function AccountDetailSheet({ account, onClose }: { account: VendorAccount; onClose: () => void }) {
+  const { can } = useOpsAuth()
+  const canManage = can('account.manage')
+  const canDisable = can('account.disable')
   const detail = useGet<VendorAccountDetail>(vendorAccountPath(account.id), undefined, { keep: false })
-  const d = detail.data ?? account
+  const acc = detail.data?.account ?? account
+  const lockedUntil = detail.data ? detail.data.locked_until : account.locked_until
+  const locked = isAccountLocked(lockedUntil)
+  const sessionCount = detail.data ? detail.data.session_count : account.session_count
   const [nameDraft, setNameDraft] = useState(account.name)
   const [reason, setReason] = useState('')
 
   const [saveName, savingName] = useSubmit(async () => {
     const next = nameDraft.trim()
     if (!next) throw new Error('请输入姓名')
-    await updateAccountName(d.id, next, reason.trim() || '运营后台修改姓名')
+    await updateAccountName(acc.id, next, reason.trim() || '运营后台修改姓名')
     toast('姓名已更新')
     await refresh()
     await detail.refetch()
   })
 
   const [toggleDisable, togglingDisable] = useSubmit(async () => {
-    const toDisabled = !d.disabled
+    const trimmedReason = reason.trim()
+    if (!trimmedReason) throw new Error('请填写操作原因')
+    const toDisabled = !acc.disabled
     if (
       toDisabled &&
       !(await ask({
-        title: `封禁账号「${d.name}」？`,
+        title: `封禁账号「${acc.name}」？`,
         body: '封禁后该账号无法登录所有关联企业。',
         ok: '确认封禁',
         danger: true,
@@ -156,20 +175,19 @@ function AccountDetailSheet({ account, onClose }: { account: VendorAccount; onCl
     ) {
       return
     }
-    await setAccountDisabled(
-      d.id,
-      toDisabled,
-      reason.trim() || (toDisabled ? '运营后台封禁账号' : '运营后台解封账号'),
-    )
+    await setAccountDisabled(acc.id, toDisabled, trimmedReason)
     toast(toDisabled ? '账号已封禁' : '账号已解封')
+    setReason('')
     await refresh()
     await detail.refetch()
   })
 
   const [revokeAll, revoking] = useSubmit(async () => {
+    const trimmedReason = reason.trim()
+    if (!trimmedReason) throw new Error('请填写操作原因')
     if (
       !(await ask({
-        title: `撤销「${d.name}」的所有会话与设备？`,
+        title: `撤销「${acc.name}」的所有会话与设备？`,
         body: '所有已登录网页与 App 将被强制退出，需要重新登录。',
         ok: '确认撤销',
         danger: true,
@@ -177,14 +195,15 @@ function AccountDetailSheet({ account, onClose }: { account: VendorAccount; onCl
     ) {
       return
     }
-    await revokeAccountSessions(d.id, reason.trim() || '运营后台撤销会话与设备')
+    await revokeAccountSessions(acc.id, trimmedReason)
     toast('会话与设备已撤销')
+    setReason('')
     await refresh()
     await detail.refetch()
   })
 
   const [unlock, unlocking] = useSubmit(async () => {
-    await unlockAccount(d.id, reason.trim() || '运营后台解锁登录锁定')
+    await unlockAccount(acc.id, reason.trim() || '运营后台解锁登录锁定')
     toast('已解除登录锁定')
     await refresh()
     await detail.refetch()
@@ -194,13 +213,13 @@ function AccountDetailSheet({ account, onClose }: { account: VendorAccount; onCl
 
   return (
     <Sheet
-      title={`账号详情 — ${d.name}`}
+      title={`账号详情 — ${acc.name}`}
       wide
       onClose={onClose}
       foot={
         <>
           <span className="soft" style={{ fontSize: 12 }}>
-            ID {d.id} · {maskPhone(d.phone)}
+            ID {acc.id} · {maskPhone(acc.phone)}
           </span>
           <span className="push" />
           <button type="button" className="btn" onClick={onClose}>
@@ -216,34 +235,48 @@ function AccountDetailSheet({ account, onClose }: { account: VendorAccount; onCl
       <dl className="facts" style={{ padding: 0 }}>
         <div>
           <dt>手机号</dt>
-          <dd className="v-mono">{maskPhone(d.phone)}</dd>
+          <dd className="v-mono">{maskPhone(acc.phone)}</dd>
         </div>
         <div>
           <dt>状态</dt>
           <dd>
-            {d.disabled ? <Badge tone="bad">已封禁</Badge> : <Badge tone="ok">正常</Badge>}
-            {d.locked && <Badge tone="warn"> 已锁定</Badge>}
+            {acc.disabled ? <Badge tone="bad">已封禁</Badge> : <Badge tone="ok">正常</Badge>}
+            {locked && <Badge tone="warn"> 已锁定</Badge>}
+            {acc.temp && <Badge tone="warn"> 临时密码</Badge>}
           </dd>
         </div>
         <div>
           <dt>身份</dt>
-          <dd>{d.vendor ? '运营管理员' : '业务账号'}</dd>
+          <dd>{acc.vendor ? '运营管理员' : '业务账号'}</dd>
         </div>
         <div>
           <dt>创建时间</dt>
-          <dd>{time(d.created_at)}</dd>
+          <dd>{time(acc.created_at)}</dd>
+        </div>
+        <div>
+          <dt>活跃会话</dt>
+          <dd>{sessionCount}</dd>
         </div>
         {detail.data && (
-          <>
-            <div>
-              <dt>活跃会话</dt>
-              <dd>{detail.data.active_sessions ?? d.sessions_count ?? '—'}</dd>
-            </div>
-            <div>
-              <dt>绑定设备</dt>
-              <dd>{detail.data.active_devices ?? '—'}</dd>
-            </div>
-          </>
+          <div>
+            <dt>绑定设备</dt>
+            <dd>{activeDeviceCount(detail.data.devices)}</dd>
+          </div>
+        )}
+        {lockedUntil && (
+          <div>
+            <dt>锁定至</dt>
+            <dd>{time(lockedUntil)}</dd>
+          </div>
+        )}
+        {acc.disabled && (acc.disabled_reason || acc.disabled_at) && (
+          <div>
+            <dt>封禁记录</dt>
+            <dd>
+              {acc.disabled_reason || '—'}
+              {acc.disabled_at ? `（${time(acc.disabled_at)}）` : ''}
+            </dd>
+          </div>
         )}
       </dl>
 
@@ -266,7 +299,7 @@ function AccountDetailSheet({ account, onClose }: { account: VendorAccount; onCl
                       {c.name}
                       <span className="v-sub">编号 {c.id}</span>
                     </td>
-                    <td>{c.role_name ?? c.role ?? '—'}</td>
+                    <td>{accountCompanyRole(c)}</td>
                     <td>{c.frozen ? <Badge tone="bad">已暂停</Badge> : <Badge tone="ok">正常</Badge>}</td>
                   </tr>
                 ))}
@@ -276,37 +309,49 @@ function AccountDetailSheet({ account, onClose }: { account: VendorAccount; onCl
         </>
       )}
 
-      <div className="v-section-title">账号治理操作</div>
-      <div className="grid">
-        <Field label="修改姓名">
-          <div className="row" style={{ flexWrap: 'nowrap' }}>
-            <Text value={nameDraft} maxLength={40} onChange={setNameDraft} />
-            <button type="button" className="btn" disabled={busy} onClick={() => saveName()}>
-              保存
-            </button>
+      {(canManage || canDisable) && (
+        <>
+          <div className="v-section-title">账号治理操作</div>
+          <div className="grid">
+            {canManage && (
+              <Field label="修改姓名">
+                <div className="row" style={{ flexWrap: 'nowrap' }}>
+                  <Text value={nameDraft} maxLength={40} onChange={setNameDraft} />
+                  <button type="button" className="btn" disabled={busy} onClick={() => saveName()}>
+                    保存
+                  </button>
+                </div>
+              </Field>
+            )}
+            <Field label={canDisable ? '操作原因（封禁/解封/撤销会话必填）' : '操作原因（撤销会话必填）'} must>
+              <Text value={reason} maxLength={200} placeholder="例如 客户来电核实" onChange={setReason} />
+            </Field>
           </div>
-        </Field>
-        <Field label="操作原因（选填，将写入审计）">
-          <Text value={reason} maxLength={200} placeholder="例如 客户来电核实" onChange={setReason} />
-        </Field>
-      </div>
 
-      <div className="v-action-grid">
-        <button
-          type="button"
-          className={`btn ${d.disabled ? 'main' : 'warn-line'}`}
-          disabled={busy}
-          onClick={() => toggleDisable()}
-        >
-          {d.disabled ? '解封账号' : '封禁账号'}
-        </button>
-        <button type="button" className="btn" disabled={busy} onClick={() => revokeAll()}>
-          撤销会话与设备
-        </button>
-        <button type="button" className="btn" disabled={busy} onClick={() => unlock()}>
-          解锁登录锁定
-        </button>
-      </div>
+          <div className="v-action-grid">
+            {canDisable && (
+              <button
+                type="button"
+                className={`btn ${acc.disabled ? 'main' : 'warn-line'}`}
+                disabled={busy}
+                onClick={() => toggleDisable()}
+              >
+                {acc.disabled ? '解封账号' : '封禁账号'}
+              </button>
+            )}
+            {canManage && (
+              <>
+                <button type="button" className="btn" disabled={busy} onClick={() => revokeAll()}>
+                  撤销会话与设备
+                </button>
+                <button type="button" className="btn" disabled={busy} onClick={() => unlock()}>
+                  解锁登录锁定
+                </button>
+              </>
+            )}
+          </div>
+        </>
+      )}
     </Sheet>
   )
 }
@@ -314,6 +359,7 @@ function AccountDetailSheet({ account, onClose }: { account: VendorAccount; onCl
 function ResetPasswordSheet({ onClose }: { onClose: () => void }) {
   const [phone, setPhone] = useState('')
   const [password, setPassword] = useState('')
+  const [reason, setReason] = useState('')
 
   return (
     <FormSheet
@@ -323,7 +369,8 @@ function ResetPasswordSheet({ onClose }: { onClose: () => void }) {
       onSave={async () => {
         if (!/^\d{11}$/.test(phone)) throw new Error('请输入 11 位手机号')
         if (password.length < 8) throw new Error('新密码至少 8 位')
-        const res = await resetAccountPassword({ phone, password })
+        if (!reason.trim()) throw new Error('请填写重设原因')
+        const res = await resetAccountPassword({ phone, password, reason: reason.trim() })
         toast(`${res.name} 的密码已重设，原登录设备需重新登录`)
       }}
     >
@@ -338,6 +385,9 @@ function ResetPasswordSheet({ onClose }: { onClose: () => void }) {
       </Field>
       <Field label="新密码" must hint="至少 8 位">
         <Text type="password" value={password} autoComplete="new-password" onChange={setPassword} />
+      </Field>
+      <Field label="重设原因" must wide hint="将写入操作审计日志">
+        <Text value={reason} maxLength={200} placeholder="例如 客户来电核实本人身份后申请重置" onChange={setReason} />
       </Field>
     </FormSheet>
   )

@@ -7,9 +7,10 @@ from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
 from .db import ZONE, Reply, platform
+from .ops_auth import StaffWho, require_staff
 from .rules import Stop
-from .vendor import Staff
 
+public_router = APIRouter(prefix="/api")
 router = APIRouter(prefix="/api")
 
 CONFIG_KEYS = ("app_name", "support_phone", "support_note", "notice", "help_url")
@@ -41,7 +42,7 @@ def _validate_value(key: str, raw: str) -> str:
     return value
 
 
-@router.get("/public/info")
+@public_router.get("/public/info")
 async def public_info():
     rows = await platform().fetch(
         "SELECT key, value FROM ops_config WHERE key = ANY($1::text[])",
@@ -53,7 +54,7 @@ async def public_info():
 
 
 @router.get("/vendor/config")
-async def list_config(who: Staff):
+async def list_config(who: Annotated[StaffWho, require_staff("config.manage")]):
     rows = await platform().fetch(
         """SELECT c.key, c.value, c.version, c.updated_at, COALESCE(a.name, '') AS updated_by_name
            FROM ops_config c
@@ -71,7 +72,7 @@ class ConfigEdit(BaseModel):
 
 
 @router.put("/vendor/config/{key}")
-async def update_config(who: Staff, key: str, body: ConfigEdit):
+async def update_config(who: Annotated[StaffWho, require_staff("config.manage")], key: str, body: ConfigEdit):
     if key not in MAX_LENGTHS:
         raise Stop(404, "不支持这个配置项")
     value = _validate_value(key, body.value)
@@ -108,12 +109,21 @@ async def update_config(who: Staff, key: str, body: ConfigEdit):
             who.account,
             reason,
         )
+        from .ops_governance import log_audit
+        await log_audit(
+            conn,
+            who.account,
+            "config.update",
+            before_data={"key": key, "value": current["value"], "version": current["version"]},
+            after_data={"key": key, "value": value, "version": updated["version"]},
+            reason=reason,
+        )
     return Reply(dict(updated))
 
 
 @router.get("/vendor/config/{key}/history")
 async def config_history(
-    who: Staff,
+    who: Annotated[StaffWho, require_staff("config.manage")],
     key: str,
     page: Annotated[int, Query(ge=1)] = 1,
     size: Annotated[int, Query(ge=1, le=200)] = 20,
@@ -140,7 +150,7 @@ async def config_history(
 
 
 @router.get("/vendor/overview")
-async def overview(who: Staff):
+async def overview(who: Annotated[StaffWho, require_staff("company.read")]):
     """只查平台库，严禁遍历各业务库。"""
     today = dt.datetime.now(ZONE).date()
     soon = today + dt.timedelta(days=7)

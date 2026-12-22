@@ -255,7 +255,7 @@ export function bars(change: Partial<Bar>) {
   queueMicrotask(() => {
     queued = false
     const path = location.pathname
-    const systemBack = bar.back || (bar.nav && path !== '/' && path !== '/vendor')
+    const systemBack = bar.back || (bar.nav && path !== '/')
     Bars.setPage({ ...bar, systemBack }).catch(() => {})
   })
 }

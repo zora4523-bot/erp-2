@@ -21,12 +21,21 @@ _box = tempfile.TemporaryDirectory(prefix="erp-test-")
 DB = Database(Path(_box.name), free_port(), fast=True, books=("biz0", "biz1"))
 DB.start()
 asyncio.run(DB.prepare())
-os.environ |= DB.env() | {"ERP_OPEN_SIGNUP": "1", "ERP_FILES_DIR": _box.name + "/files", "ERP_WEB_DIR": _box.name + "/web", "DB_POOL_MAX": "20"}
+os.environ |= DB.env() | {
+    "ERP_OPEN_SIGNUP": "1",
+    "ERP_FILES_DIR": _box.name + "/files",
+    "ERP_WEB_DIR": _box.name + "/web",
+    "DB_POOL_MAX": "20",
+    "ERP_OPS_KEY": "test-ops-master-key-at-least-32-bytes!!",
+}
 
+import secrets  # noqa: E402
 import uvicorn  # noqa: E402
 
-from erp import config, db  # noqa: E402
-from erp.main import app  # noqa: E402
+from erp import config, db, ops_auth  # noqa: E402
+if not config.OPS_KEY:
+    config.OPS_KEY = os.environ["ERP_OPS_KEY"]
+from erp.main import app, create_app  # noqa: E402
 
 
 async def _migrate():
@@ -45,10 +54,36 @@ _server_thread.start()
 while not _server.started:
     time.sleep(0.02)
 
+OPS_APP = create_app("ops")
+OPS_PORT = free_port()
+_ops_env = os.environ | {"ERP_ROLE": "ops", "ERP_OPS_KEY": os.environ["ERP_OPS_KEY"]}
+import subprocess  # noqa: E402
+_ops_proc = subprocess.Popen(
+    [sys.executable, "-m", "uvicorn", "erp.main:app", "--host", "127.0.0.1", "--port", str(OPS_PORT), "--log-level", "error"],
+    cwd=str(Path(__file__).resolve().parents[1]),
+    env=_ops_env,
+)
+for _ in range(250):
+    if _ops_proc.poll() is not None:
+        raise RuntimeError(f"ops subprocess exited early with code {_ops_proc.returncode}")
+    try:
+        if httpx.get(f"http://127.0.0.1:{OPS_PORT}/api/health", timeout=0.5).status_code == 200:
+            break
+    except httpx.HTTPError:
+        time.sleep(0.05)
+else:
+    _ops_proc.terminate()
+    raise RuntimeError("ops subprocess did not become ready in time")
+
 
 @atexit.register
 def _stop():
     _server.should_exit = True
+    _ops_proc.terminate()
+    try:
+        _ops_proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        _ops_proc.kill()
     # 等待 lifespan 关闭连接池。并行跑浏览器用例时，固定等待可能让 PostgreSQL 先退出。
     _server_thread.join(timeout=10)
     DB.stop()
@@ -91,6 +126,54 @@ class Client:
     def login(self, phone, password="test1234"):
         self.post("/login", {"phone": phone, "password": password})
         return self
+
+
+class OpsClient(Client):
+    """一个登录到独立运营后台（ops 进程）的员工。"""
+
+    def __init__(self):
+        self.http = httpx.Client(base_url=f"http://127.0.0.1:{OPS_PORT}/api", headers={"X-ERP": "1"}, timeout=30)
+
+    def login_ops(self, phone: str, password: str, account_id: int, totp_nonce: str, timestamp: int | None = None):
+        secret = ops_auth.totp_secret(config.ops_key_bytes(), account_id, totp_nonce)
+        code = ops_auth.totp_code(secret, timestamp=timestamp)
+        self.post("/ops/login", {"phone": phone, "password": password, "code": code})
+        return self
+
+
+def make_ops_staff(role: str = "admin", password: str = "test1234", name: str = "运营员工", phone: str | None = None, shop: bool = False) -> OpsClient:
+    """在平台库创建运营账号并通过 /api/ops/login 登录。"""
+    import asyncpg
+    from erp.auth import make_password
+
+    phone = phone or str(next(_phone))
+    nonce = secrets.token_urlsafe(24)
+
+    async def _create():
+        pw_hash = await make_password(password)
+        conn = await asyncpg.connect(config.DB_OWNER_URLS["platform"])
+        try:
+            aid = await conn.fetchval(
+                "INSERT INTO account(phone, name, password, vendor) VALUES ($1, $2, $3, true) RETURNING id",
+                phone, name, pw_hash,
+            )
+            await conn.execute(
+                "INSERT INTO staff(account, role, active, totp_nonce, totp_step) VALUES ($1, $2, true, $3, 0)",
+                aid, role, nonce,
+            )
+            return aid
+        finally:
+            await conn.close()
+
+    aid = asyncio.run(_create())
+    c = OpsClient()
+    c.account = aid
+    c.phone = phone
+    c.password = password
+    c.role = role
+    c.totp_nonce = nonce
+    c.login_ops(phone, password, aid, nonce)
+    return c
 
 
 class Shop(Client):

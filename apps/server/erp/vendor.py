@@ -3,43 +3,52 @@ import datetime as dt
 import json
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 
 from . import API, bundles, config
-from .auth import PHONE, Who, create_company, current, make_password, set_password
+from .auth import PHONE, create_company, make_password, set_password
 from .catalog import take
 from .db import ZONE, Args, Reply, books, home, platform
+from .ops_auth import StaffWho, check_perm, is_staff_or_vendor, require_staff
 from .rules import Stop
 
 router = APIRouter(prefix="/api/vendor")
 
 
-async def staff(who: Annotated[Who, Depends(current)]) -> Who:
-    if not await platform().fetchval("SELECT vendor FROM account WHERE id = $1", who.account):
-        raise Stop(403, "没有权限")
-    return who
-
-
-Staff = Annotated[Who, Depends(staff)]
-
-
 @router.get("/companies")
-async def companies(who: Staff, q: str = "", page: Annotated[int, Query(ge=1)] = 1, size: Annotated[int, Query(ge=1, le=200)] = 30):
+async def companies(
+    who: Annotated[StaffWho, require_staff("company.read")],
+    q: str = "",
+    purpose: Literal["customer", "test", "demo"] | None = None,
+    sub_kind: Literal["trial", "paid", "gift"] | None = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    size: Annotated[int, Query(ge=1, le=200)] = 30,
+):
+    """可以按完整手机号搜，但不管什么角色，返回的手机号都只有脱敏后的。"""
+    from .ops_governance import mask_phone
+
     a = Args()
-    where = "true"
+    conds = ["true"]
     if q := q.strip():
         like = a(f"%{q}%")
-        where = f"(c.name ILIKE {like} OR a.phone LIKE {like} OR a.name ILIKE {like} OR c.note ILIKE {like})"
+        conds.append(f"(c.name ILIKE {like} OR a.phone LIKE {like} OR a.name ILIKE {like} OR c.note ILIKE {like})")
+    if purpose is not None:
+        conds.append(f"c.purpose = {a(purpose)}")
+    if sub_kind is not None:
+        conds.append(f"c.sub_kind = {a(sub_kind)}")
+    where = " AND ".join(conds)
     count = await platform().fetchval(f"SELECT count(*) FROM company c JOIN account a ON a.id = c.owner WHERE {where}", *a.values)
     rows = await platform().fetch(f"""SELECT c.id, c.name, c.seats, c.expires, c.trial, c.plan, c.purpose, c.sub_kind, c.version, c.frozen, c.note, c.state, c.created_at, a.name AS owner_name, a.phone FROM company c JOIN account a ON a.id = c.owner
         WHERE {where} ORDER BY c.id DESC LIMIT {a(size)} OFFSET {a((page - 1) * size)}""", *a.values)
-    return Reply({"rows": [dict(r) for r in rows], "count": count, "page": page, "size": size, "today": dt.datetime.now(ZONE).date()})
+    return Reply({"rows": [dict(r) | {"phone": mask_phone(r["phone"])} for r in rows], "count": count, "page": page, "size": size, "today": dt.datetime.now(ZONE).date()})
 
 
 class NewCompany(BaseModel):
-    trial: bool=False
-    plan:str=Field("标准版",min_length=1,max_length=50)
+    trial: bool = False
+    plan: str = Field("标准版", min_length=1, max_length=50)
+    purpose: Literal["customer", "test", "demo"] = "customer"
+    sub_kind: Literal["trial", "paid", "gift"] | None = None
     phone: str = Field(pattern=PHONE)
     password: str = Field(min_length=8, max_length=100)
     owner: str = Field(min_length=1, max_length=40)
@@ -47,54 +56,101 @@ class NewCompany(BaseModel):
     seats: int = Field(ge=1, le=10000)
     expires: dt.date
     note: str = Field(default="", max_length=500)
+    existing: Literal["keep", "reset"] | None = None      # 手机号已有账号时必填：保留原密码，还是换成 password
+    reason: str = Field(default="", max_length=500)       # 重设已有账号的密码时必填
 
 
 @router.post("/companies")
-async def add(who: Staff, body: NewCompany):
-    _, company = await create_company(body.phone, body.password, body.owner, body.name, body.seats, body.expires, body.note,trial=body.trial,plan=body.plan)
+async def add(who: Annotated[StaffWho, require_staff("company.create")], body: NewCompany):
+    from .ops_governance import log_audit
+
+    reason = body.reason.strip()
+    if body.existing == "reset":
+        check_perm(who, "account.manage")
+        if not reason:
+            raise Stop(422, "重设已有账号的密码，请填写原因")
+
+    async def _on_created(c, aid: int, cid: int, purpose: str, sub_kind: str, trial: bool, used: bool):
+        note = body.note.strip()
+        if used and body.existing == "reset":
+            await log_audit(c, who.account, "account.password_reset", target_company=cid, target_account=aid, after_data={"temp": True}, reason=reason)
+        await c.execute(
+            """INSERT INTO company_ledger(company, actor, kind, delta_seats, new_expires, note)
+               VALUES ($1, $2, 'create', $3, $4, $5)""",
+            cid, who.account, body.seats, body.expires, note,
+        )
+        await log_audit(
+            c,
+            who.account,
+            "company.create",
+            target_company=cid,
+            target_account=aid,
+            after_data={
+                "name": body.name.strip(),
+                "owner": body.owner.strip(),
+                "seats": body.seats,
+                "expires": body.expires,
+                "plan": body.plan.strip(),
+                "purpose": purpose,
+                "sub_kind": sub_kind,
+                "trial": trial,
+            } | ({"existing": body.existing} if used else {}),
+            reason=note,
+        )
+
+    _, company = await create_company(
+        body.phone,
+        body.password,
+        body.owner,
+        body.name,
+        body.seats,
+        body.expires,
+        body.note,
+        trial=body.trial,
+        plan=body.plan,
+        purpose=body.purpose,
+        sub_kind=body.sub_kind,
+        existing=body.existing,
+        on_created=_on_created,
+    )
     return Reply({"id": company})
 
 
 class ResetIn(BaseModel):
     phone: str = Field(pattern=PHONE)
     password: str = Field(min_length=8, max_length=100)
+    reason: str = Field(min_length=1, max_length=500)
 
 
 @router.post("/password")
-async def reset(who: Staff, body: ResetIn):
+async def reset(who: Annotated[StaffWho, require_staff("account.manage")], body: ResetIn):
     """客户忘了密码，或者手机号被别人抢先注册过：核实是本人以后，我们替他设一个新的。"""
+    from .ops_governance import log_audit
+
+    reason = body.reason.strip()
+    if not reason:
+        raise Stop(422, "请填写操作原因")
     a = await platform().fetchrow("SELECT id, name, vendor FROM account WHERE phone = $1", body.phone)
-    if a is None or a["vendor"]:
-        raise Stop(404, "这个手机号还没有注册" if a is None else "我们自己人的账号不能在这里改")
+    if a is None:
+        raise Stop(404, "这个手机号还没有注册")
+    if a["vendor"] or await is_staff_or_vendor(platform(), a["id"]):
+        raise Stop(403, "我们自己人的账号不能在这里改")
     hashed = await make_password(body.password)
     async with platform().acquire() as c, c.transaction():
         await set_password(c, a["id"], hashed, temp=True)
+        await log_audit(
+            c,
+            who.account,
+            "account.password_reset",
+            target_account=a["id"],
+            after_data={"temp": True},
+            reason=reason,
+        )
     return Reply({"name": a["name"]})
 
 
-class CompanyEdit(BaseModel):
-    trial: bool | None = None
-    plan: str|None = Field(None,min_length=1,max_length=50)
-    seats: int = Field(ge=1, le=10000)
-    expires: dt.date
-    frozen: bool = False
-    note: str = Field(default="", max_length=500)
-
-
-@router.put("/companies/{ref}")
-async def edit(who: Staff, ref: int, body: CompanyEdit):
-    """只记在平台库，下一次点击就生效。"""
-    if body.plan is not None:
-        body.plan = body.plan.strip()
-        if not body.plan:
-            raise Stop(422, "请填写套餐")
-    if not await platform().fetchval("UPDATE company SET seats = $2, expires = $3, frozen = $4, note = $5,trial=coalesce($6,trial),plan=coalesce($7,plan) WHERE id = $1 RETURNING id", ref, body.seats, body.expires, body.frozen, body.note,body.trial,body.plan):
-        raise Stop(404, "找不到这家企业")
-    return Reply({"ok": True})
-
-
 @router.get("/companies/{ref}")
-async def usage(who: Staff, ref: int):
+async def usage(who: Annotated[StaffWho, require_staff("company.read")], ref: int):
     """只给数量，不看客户的业务内容。"""
     async with books((await home(ref))["db"]).acquire() as db, db.transaction():
         await db.execute("SELECT set_config('app.company', $1, true)", str(ref))
@@ -107,7 +163,7 @@ async def usage(who: Staff, ref: int):
 # ---------- 页面版本 ----------
 
 @router.get("/bundles")
-async def bundle_list(who: Staff):
+async def bundle_list(who: Annotated[StaffWho, require_staff("bundle.manage")]):
     """各版本的状态和失败次数，各平台各版本有多少个登录在用"""
     rows = await platform().fetch("""SELECT b.version, b.state, b.companies, b.note, b.min_native, b.api, b.signature <> '' AS signed, b.manifest, b.failures, b.created_at, a.name AS created_by, b.changed_at
         FROM bundle b LEFT JOIN account a ON a.id = b.created_by""")
@@ -121,13 +177,28 @@ async def bundle_list(who: Staff):
 
 
 @router.post("/bundles", openapi_extra={"requestBody": {"required": True, "content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}}}})
-async def upload_bundle(who: Staff, request: Request, note: Annotated[str, Query(max_length=500)] = ""):
+async def upload_bundle(who: Annotated[StaffWho, require_staff("bundle.manage")], request: Request, note: Annotated[str, Query(max_length=500)] = ""):
     """上传 make bundle 打的页面包，正文就是 zip。先存成草稿，谁也收不到"""
+    from .ops_governance import log_audit
+
     data = await take(request, bundles.MAX_BYTES, "页面包太大了，最多 30 MB")
     raw, sig, m = await bundles.accept(data)
-    if not await platform().fetchval("""INSERT INTO bundle(version, min_native, api, manifest, signature, zip, note, created_by, changed_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
-            ON CONFLICT (version) DO NOTHING RETURNING version""", m["version"], m["minNative"], m["api"], raw, sig, data, note.strip(), who.account):
-        raise Stop(409, f"版本 {m['version']} 已经上传过了，请把 apps/web/package.json 的版本号调高再打包")
+    note_clean = note.strip()
+    async with platform().acquire() as c, c.transaction():
+        ver = await c.fetchval(
+            """INSERT INTO bundle(version, min_native, api, manifest, signature, zip, note, created_by, changed_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
+               ON CONFLICT (version) DO NOTHING RETURNING version""",
+            m["version"], m["minNative"], m["api"], raw, sig, data, note_clean, who.account,
+        )
+        if not ver:
+            raise Stop(409, f"版本 {m['version']} 已经上传过了，请把 apps/web/package.json 的版本号调高再打包")
+        await log_audit(
+            c,
+            who.account,
+            "bundle.upload",
+            after_data={"version": ver, "min_native": m["minNative"], "api": m["api"], "state": "draft"},
+            reason=note_clean,
+        )
     return Reply({"version": m["version"]})
 
 
@@ -135,12 +206,18 @@ class BundleEdit(BaseModel):
     state: Literal["draft", "pilot", "live", "withdrawn"]
     companies: list[int] = Field(default=[], max_length=1000)
     note: str = Field(default="", max_length=500)
+    reason: str = Field(default="", max_length=500)
 
 
 @router.put("/bundles/{version}")
-async def edit_bundle(who: Staff, version: str, body: BundleEdit):
+async def edit_bundle(who: Annotated[StaffWho, require_staff("bundle.manage")], version: str, body: BundleEdit):
     """试点、全部发布、撤回、退回草稿，哪个状态都能改成别的。每台主机 10 秒内照着改。
     只有试点看企业编号；别的状态不看这一项、原来的名单留着：撤回要快，不能被填错的编号挡住"""
+    from .ops_governance import log_audit
+
+    reason = body.reason.strip()
+    if body.state == "live" and not reason:
+        raise Stop(422, "全部发布请填写操作原因")
     companies = None
     if body.state == "pilot":
         companies = sorted(set(body.companies))
@@ -150,10 +227,19 @@ async def edit_bundle(who: Staff, version: str, body: BundleEdit):
         if lost := [c for c in companies if c not in found]:
             raise Stop(422, f"没有编号是 {lost[0]} 的企业")
     async with platform().acquire() as c, c.transaction():
+        old = await c.fetchrow("SELECT state, companies, note FROM bundle WHERE version = $1 FOR UPDATE", version)
+        if old is None:
+            raise Stop(404, "找不到这个版本")
         kept = await c.fetchval("UPDATE bundle SET state = $2, companies = coalesce($3, companies), note = $4, changed_by = $5, changed_at = now() WHERE version = $1 RETURNING companies",
                                 version, body.state, companies, body.note.strip(), who.account)
-        if kept is None:
-            raise Stop(404, "找不到这个版本")
         await c.execute("INSERT INTO bundle_log(version, state, companies, account) VALUES ($1, $2, $3, $4)", version, body.state, kept, who.account)
+        await log_audit(
+            c,
+            who.account,
+            "bundle.state",
+            before_data={"version": version, "state": old["state"], "companies": list(old["companies"] or []), "note": old["note"]},
+            after_data={"version": version, "state": body.state, "companies": list(kept or []), "note": body.note.strip()},
+            reason=reason,
+        )
     bundles.expire()
     return Reply({"ok": True})

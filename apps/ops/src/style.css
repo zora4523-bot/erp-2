@@ -1,4 +1,4 @@
-/* 运营后台模块化样式：复用全站 CSS 变量 */
+/* 运营后台模块化样式 */
 
 .v-shell {
   min-height: 100vh;
@@ -116,8 +116,7 @@
   gap: 4px;
 }
 
-.v-foot-actions .btn,
-.v-foot-actions a.btn {
+.v-foot-actions .btn {
   width: 100%;
   justify-content: flex-start;
   font-size: 13px;
@@ -150,9 +149,22 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
   gap: 12px;
+  align-items: stretch;
+}
+
+.v-kpi-grid-5 {
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+}
+
+.v-kpi-grid > div {
+  display: flex;
 }
 
 .v-kpi-grid .stat {
+  flex: 1;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: var(--r);
@@ -210,6 +222,16 @@
 
 .v-table-wrap {
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.v-table-wrap table {
+  min-width: 760px;
+}
+
+.v-table-wrap th,
+.v-table-wrap td {
+  white-space: nowrap;
 }
 
 .v-config-list {
@@ -235,11 +257,18 @@
   flex: 1;
 }
 
+.v-config-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .v-config-key {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;
   color: var(--ink-3);
-  margin-left: 6px;
+  white-space: nowrap;
 }
 
 .v-config-val {
@@ -295,6 +324,22 @@
 
 .v-mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+
+.v-login-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.v-login-head h1 {
+  font-size: 19px;
+}
+
+.v-login-head small {
+  display: block;
+  color: var(--ink-3);
   font-size: 12px;
 }
 

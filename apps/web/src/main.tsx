@@ -9,11 +9,10 @@ import { businessPages, BusinessScreen } from './features/business-pages'
 import { boot, Shown, Updates } from './update'
 import { changeServer, inApp, restoreSession, noBars, serverEditable, useUpgrade } from './native'
 import { Session, type Me } from './session'
-import { More, Shell } from './shell'
+import { More, Shell, leave } from './shell'
 import './style.css'
 import { Empty, Loading, Overlays } from './ui'
 
-const Vendor = lazy(() => import('./vendor').then(({ VendorApp }) => ({ default: VendorApp })))
 const Balances = lazy(() => import('./pages/balances'))
 const Cash = lazy(() => import('./pages/cash').then((m) => ({ default: m.Cash })))
 const Funds = lazy(() => import('./pages/cash').then((m) => ({ default: m.Funds })))
@@ -55,7 +54,17 @@ function App() {
 function Screen({ me, path: pathname }: { me: Me | null; path: string }) {
   if (!me) return <Login />
   if (pathname === '/choose') return <Choose me={me} />
-  if (me.account.vendor && (!me.company || pathname.startsWith('/vendor'))) return <Routes><Route path="/vendor/*" element={<Vendor me={me} />} /><Route path="*" element={<Navigate to="/vendor" replace />} /></Routes>
+  if (me.account.vendor && !me.company) {
+    return (
+      <div className="login">
+        <div className="box">
+          <h1>请使用独立运营后台</h1>
+          <p>该账号为平台运营账号，未关联业务企业。请通过独立的运营后台地址登录管理。</p>
+          <button type="button" className="btn main block" onClick={leave}>退出登录</button>
+        </div>
+      </div>
+    )
+  }
   if (me.blocked) return <Blocked me={me} />
   if (!me.company) return <Choose me={me} />
   return (

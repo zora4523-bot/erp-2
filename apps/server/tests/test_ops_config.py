@@ -25,9 +25,15 @@ _box = tempfile.TemporaryDirectory(prefix="erp-ops-config-test-")
 DB = Database(Path(_box.name), free_port(), fast=True, books=("biz0",))
 DB.start()
 asyncio.run(DB.prepare())
-os.environ |= DB.env() | {"ERP_OPEN_SIGNUP": "1", "ERP_FILES_DIR": _box.name + "/files", "ERP_WEB_DIR": _box.name + "/web", "DB_POOL_MAX": "10"}
+os.environ |= DB.env() | {
+    "ERP_OPEN_SIGNUP": "1",
+    "ERP_FILES_DIR": _box.name + "/files",
+    "ERP_WEB_DIR": _box.name + "/web",
+    "DB_POOL_MAX": "10",
+    "ERP_OPS_KEY": "test-ops-master-key-at-least-32-bytes!!",
+}
 
-from erp import auth, config, db, ops_config  # noqa: E402
+from erp import auth, config, db, ops_auth, ops_config  # noqa: E402
 from erp.rules import Stop  # noqa: E402
 
 async def _migrate_platform():
@@ -68,6 +74,8 @@ async def _life(_app):
 
 test_app = FastAPI(lifespan=_life)
 test_app.include_router(auth.router)
+test_app.include_router(ops_auth.router)
+test_app.include_router(ops_config.public_router)
 test_app.include_router(ops_config.router)
 
 
@@ -102,6 +110,10 @@ async def _seed():
         vendor_id = await conn.fetchval(
             "INSERT INTO account(phone, name, password, vendor) VALUES ($1, $2, $3, true) RETURNING id",
             "13900000001", "平台管理员", pw,
+        )
+        await conn.execute(
+            "INSERT INTO staff(account, role, active, totp_nonce, totp_step) VALUES ($1, 'admin', true, 'ops-config-nonce', 0)",
+            vendor_id,
         )
         normal_id = await conn.fetchval(
             "INSERT INTO account(phone, name, password, vendor) VALUES ($1, $2, $3, false) RETURNING id",
@@ -164,7 +176,18 @@ VENDOR_ID, NORMAL_ID = asyncio.run(_seed())
 
 def _client(phone: str | None = None) -> httpx.Client:
     c = httpx.Client(base_url=BASE, headers={"X-ERP": "1"}, timeout=10)
-    if phone is not None:
+    if phone == "13900000001":
+        async def _reset_step():
+            conn = await asyncpg.connect(config.DB_OWNER_URLS["platform"])
+            try:
+                await conn.execute("UPDATE staff SET totp_step = 0 WHERE account = $1", VENDOR_ID)
+            finally:
+                await conn.close()
+        asyncio.run(_reset_step())
+        secret = ops_auth.totp_secret(config.ops_key_bytes(), VENDOR_ID, "ops-config-nonce")
+        r = c.post("/ops/login", json={"phone": phone, "password": "Passw0rd123", "code": ops_auth.totp_code(secret)})
+        assert r.status_code == 200, r.text
+    elif phone is not None:
         r = c.post("/login", json={"phone": phone, "password": "Passw0rd123"})
         assert r.status_code == 200, r.text
     return c
@@ -192,10 +215,11 @@ class OpsConfigTest(unittest.TestCase):
             self.assertEqual(anon.get("/vendor/config/app_name/history").status_code, 401)
             self.assertEqual(anon.get("/vendor/overview").status_code, 401)
 
-            self.assertEqual(user.get("/vendor/config").status_code, 403)
-            self.assertEqual(user.put("/vendor/config/app_name", json={"value": "X", "version": 1}).status_code, 403)
-            self.assertEqual(user.get("/vendor/config/app_name/history").status_code, 403)
-            self.assertEqual(user.get("/vendor/overview").status_code, 403)
+            # 客户会话凭证在运营接口上无效，一律返回 401
+            self.assertEqual(user.get("/vendor/config").status_code, 401)
+            self.assertEqual(user.put("/vendor/config/app_name", json={"value": "X", "version": 1}).status_code, 401)
+            self.assertEqual(user.get("/vendor/config/app_name/history").status_code, 401)
+            self.assertEqual(user.get("/vendor/overview").status_code, 401)
         finally:
             anon.close()
             user.close()
@@ -286,7 +310,8 @@ class OpsConfigTest(unittest.TestCase):
 
             # 两个请求并发修改同一版本：恰好一个 200，一个 409
             def _send(label: str) -> int:
-                c = _client("13900000001")
+                c = _client()
+                c.cookies.update(vendor.cookies)
                 try:
                     return c.put("/vendor/config/notice", json={"value": label, "version": v0, "reason": "并发测试"}).status_code
                 finally:
@@ -354,7 +379,8 @@ class OpsConfigTest(unittest.TestCase):
             self.assertEqual(data["expired_companies"], 1)     # 客户-已过期
             self.assertEqual(data["frozen_companies"], 1)      # 客户-已冻结
             self.assertEqual(data["opening_stuck"], 1)         # 客户-开通卡住（排除测试企业）
-            self.assertGreaterEqual(data["active_sessions"], 1)  # 当前登录会话存在，且已过滤过期 session
+            # 运营会话在 staff_session 表中，不计入客户活跃 session，且已过滤过期 session
+            self.assertEqual(data["active_sessions"], 0)
         finally:
             vendor.close()
 

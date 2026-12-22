@@ -8,9 +8,9 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
-from .db import Args, Reply, platform
+from .db import ZONE, Args, Reply, platform
+from .ops_auth import StaffWho, check_perm, is_staff_or_vendor, require_staff
 from .rules import Stop
-from .vendor import Staff
 
 router = APIRouter(prefix="/api/vendor")
 
@@ -102,7 +102,7 @@ async def log_audit(
 
 @router.get("/audit")
 async def audit_list(
-    who: Staff,
+    who: Annotated[StaffWho, require_staff("audit.read")],
     q: str = "",
     action: str = "",
     company: int | None = None,
@@ -144,7 +144,7 @@ async def audit_list(
 
 @router.get("/accounts")
 async def account_list(
-    who: Staff,
+    who: Annotated[StaffWho, require_staff("account.manage")],
     q: str = "",
     disabled: bool | None = None,
     page: Annotated[int, Query(ge=1)] = 1,
@@ -183,7 +183,7 @@ async def account_list(
 
 
 @router.get("/accounts/{ref}")
-async def account_detail(who: Staff, ref: int):
+async def account_detail(who: Annotated[StaffWho, require_staff("account.manage")], ref: int):
     plat = platform()
     acc = await plat.fetchrow(
         """SELECT id, phone, name, vendor, temp, disabled, disabled_reason, disabled_at, created_at
@@ -233,14 +233,16 @@ class AccountNameIn(BaseModel):
 
 
 @router.post("/accounts/{ref}/name")
-async def account_rename(who: Staff, ref: int, body: AccountNameIn):
+async def account_rename(who: Annotated[StaffWho, require_staff("account.manage")], ref: int, body: AccountNameIn):
     name = body.name.strip()
     if not name:
         raise Stop(422, "请填写姓名")
     async with platform().acquire() as c, c.transaction():
-        old = await c.fetchrow("SELECT id, name FROM account WHERE id = $1 FOR UPDATE", ref)
+        old = await c.fetchrow("SELECT id, name, vendor FROM account WHERE id = $1 FOR UPDATE", ref)
         if old is None:
             raise Stop(404, "找不到这个账号")
+        if old["vendor"] or await is_staff_or_vendor(c, ref):
+            raise Stop(403, "我们自己人的账号不能在这里改")
         await c.execute("UPDATE account SET name = $2 WHERE id = $1", ref, name)
         await log_audit(
             c,
@@ -260,7 +262,10 @@ class AccountDisableIn(BaseModel):
 
 
 @router.post("/accounts/{ref}/disable")
-async def account_disable(who: Staff, ref: int, body: AccountDisableIn):
+async def account_disable(who: Annotated[StaffWho, require_staff("account.disable")], ref: int, body: AccountDisableIn):
+    reason = body.reason.strip()
+    if not reason:
+        raise Stop(422, "请填写操作原因")
     async with platform().acquire() as c, c.transaction():
         acc = await c.fetchrow(
             "SELECT id, vendor, disabled, disabled_reason, disabled_at FROM account WHERE id = $1 FOR UPDATE",
@@ -268,9 +273,8 @@ async def account_disable(who: Staff, ref: int, body: AccountDisableIn):
         )
         if acc is None:
             raise Stop(404, "找不到这个账号")
-        if acc["vendor"] and body.disabled:
-            raise Stop(403, "我们自己人的账号不能封禁")
-        reason = body.reason.strip()
+        if acc["vendor"] or await is_staff_or_vendor(c, ref):
+            raise Stop(403, "我们自己人的账号不能在这里操作")
         if body.disabled:
             await c.execute(
                 "UPDATE account SET disabled = true, disabled_reason = $2, disabled_at = now() WHERE id = $1",
@@ -281,6 +285,7 @@ async def account_disable(who: Staff, ref: int, body: AccountDisableIn):
                 "WITH d AS (DELETE FROM session WHERE account = $1 RETURNING 1) SELECT count(*)::int FROM d",
                 ref,
             )
+            await c.execute("DELETE FROM staff_session WHERE account = $1", ref)
             devices_revoked = await c.fetchval(
                 "WITH d AS (UPDATE device SET revoked_at = now() WHERE account = $1 AND revoked_at IS NULL RETURNING 1) SELECT count(*)::int FROM d",
                 ref,
@@ -321,11 +326,16 @@ class ReasonIn(BaseModel):
 
 
 @router.post("/accounts/{ref}/revoke")
-async def account_revoke(who: Staff, ref: int, body: ReasonIn):
+async def account_revoke(who: Annotated[StaffWho, require_staff("account.manage")], ref: int, body: ReasonIn):
+    reason = body.reason.strip()
+    if not reason:
+        raise Stop(422, "请填写操作原因")
     async with platform().acquire() as c, c.transaction():
-        exists = await c.fetchval("SELECT id FROM account WHERE id = $1", ref)
-        if exists is None:
+        acc = await c.fetchrow("SELECT id, vendor FROM account WHERE id = $1", ref)
+        if acc is None:
             raise Stop(404, "找不到这个账号")
+        if acc["vendor"] or await is_staff_or_vendor(c, ref):
+            raise Stop(403, "我们自己人的账号不能在这里操作")
         sessions_deleted = await c.fetchval(
             "WITH d AS (DELETE FROM session WHERE account = $1 RETURNING 1) SELECT count(*)::int FROM d",
             ref,
@@ -340,17 +350,19 @@ async def account_revoke(who: Staff, ref: int, body: ReasonIn):
             "account.revoke",
             target_account=ref,
             after_data={"sessions_deleted": sessions_deleted, "devices_revoked": devices_revoked},
-            reason=body.reason,
+            reason=reason,
         )
     return Reply({"ok": True, "sessions_deleted": sessions_deleted, "devices_revoked": devices_revoked})
 
 
 @router.post("/accounts/{ref}/unlock")
-async def account_unlock(who: Staff, ref: int, body: ReasonIn):
+async def account_unlock(who: Annotated[StaffWho, require_staff("account.manage")], ref: int, body: ReasonIn):
     async with platform().acquire() as c, c.transaction():
-        acc = await c.fetchrow("SELECT id, phone FROM account WHERE id = $1", ref)
+        acc = await c.fetchrow("SELECT id, phone, vendor FROM account WHERE id = $1", ref)
         if acc is None:
             raise Stop(404, "找不到这个账号")
+        if acc["vendor"] or await is_staff_or_vendor(c, ref):
+            raise Stop(403, "我们自己人的账号不能在这里操作")
         dev_ids = await c.fetch("SELECT id FROM device WHERE account = $1", ref)
         keys = [f"p:{acc['phone']}", f"j:{ref}", f"change:{ref}"] + [f"d:{d['id']}" for d in dev_ids]
         cleared = await c.fetchval(
@@ -371,22 +383,41 @@ async def account_unlock(who: Staff, ref: int, body: ReasonIn):
 # ---------- 企业治理动作与变动台账 ----------
 
 class CompanyActionIn(BaseModel):
-    action: Literal["renew", "seats", "freeze", "unfreeze", "note", "purpose", "sub_kind"]
+    action: Literal["renew", "seats", "freeze", "unfreeze", "note", "purpose", "sub_kind", "plan"]
     version: int = Field(ge=1)
     expires: dt.date | None = None
     seats: int | None = Field(default=None, ge=1, le=10000)
     note: str | None = Field(default=None, max_length=500)
     purpose: Literal["customer", "test", "demo"] | None = None
     sub_kind: Literal["trial", "paid", "gift"] | None = None
+    plan: str | None = Field(default=None, max_length=64)
     amount: Decimal | None = Field(default=None, ge=0)
     ref_no: str = Field(default="", max_length=100)
     reason: str = Field(default="", max_length=500)
 
 
+ACTION_PERMS: dict[str, str] = {
+    "note": "company.note",
+    "renew": "company.billing",
+    "seats": "company.billing",
+    "plan": "company.billing",
+    "sub_kind": "company.billing",
+    "purpose": "company.billing",
+    "freeze": "company.freeze",
+    "unfreeze": "company.freeze",
+}
+
+
 @router.post("/companies/{ref}/action")
-async def company_action(who: Staff, ref: int, body: CompanyActionIn):
+async def company_action(who: Annotated[StaffWho, require_staff()], ref: int, body: CompanyActionIn):
+    check_perm(who, ACTION_PERMS[body.action])
+    reason = body.reason.strip()
+    if body.action in ("renew", "freeze", "unfreeze") and not reason:
+        raise Stop(422, "请填写操作原因")
     if body.action == "renew" and body.expires is None:
         raise Stop(422, "续期必须填写新的到期日期")
+    if body.action == "renew" and body.expires < dt.datetime.now(ZONE).date():
+        raise Stop(422, "新的到期日期不能早于今天，要立刻停用请用“暂停”")
     if body.action == "seats" and body.seats is None:
         raise Stop(422, "调整席位必须填写席位数")
     if body.action == "note" and body.note is None:
@@ -395,10 +426,15 @@ async def company_action(who: Staff, ref: int, body: CompanyActionIn):
         raise Stop(422, "请选择企业用途")
     if body.action == "sub_kind" and body.sub_kind is None:
         raise Stop(422, "请选择订阅类型")
+    plan_val = None
+    if body.action == "plan":
+        plan_val = (body.plan or "").strip()
+        if not plan_val:
+            raise Stop(422, "请填写套餐")
 
     async with platform().acquire() as c, c.transaction():
         old = await c.fetchrow(
-            "SELECT id, seats, expires, frozen, note, purpose, sub_kind, trial, version FROM company WHERE id = $1",
+            "SELECT id, seats, expires, frozen, note, purpose, sub_kind, trial, plan, version FROM company WHERE id = $1 FOR UPDATE",
             ref,
         )
         if old is None:
@@ -423,18 +459,20 @@ async def company_action(who: Staff, ref: int, body: CompanyActionIn):
         elif body.action == "purpose":
             sql = "UPDATE company SET purpose = $3, version = version + 1 WHERE id = $1 AND version = $2"
             args = (ref, body.version, body.purpose)
+        elif body.action == "plan":
+            sql = "UPDATE company SET plan = $3, version = version + 1 WHERE id = $1 AND version = $2"
+            args = (ref, body.version, plan_val)
         else:  # sub_kind
             sql = "UPDATE company SET sub_kind = $3, trial = ($3 = 'trial'), version = version + 1 WHERE id = $1 AND version = $2"
             args = (ref, body.version, body.sub_kind)
 
         new = await c.fetchrow(
-            sql + " RETURNING id, seats, expires, frozen, note, purpose, sub_kind, trial, version",
+            sql + " RETURNING id, seats, expires, frozen, note, purpose, sub_kind, trial, plan, version",
             *args,
         )
         if new is None:
             raise Stop(409, "企业信息已被其他人修改，请刷新后重试", code="version_conflict")
 
-        reason = body.reason.strip()
         ref_no = body.ref_no.strip()
         if body.action != "note":
             delta_seats = 0
@@ -449,6 +487,8 @@ async def company_action(who: Staff, ref: int, body: CompanyActionIn):
                 ledger_note = f"{old['purpose']} -> {new['purpose']}" + (f" ({reason})" if reason else "")
             elif body.action == "sub_kind":
                 ledger_note = f"{old['sub_kind']} -> {new['sub_kind']}" + (f" ({reason})" if reason else "")
+            elif body.action == "plan":
+                ledger_note = f"{old['plan']} -> {new['plan']}" + (f" ({reason})" if reason else "")
             await c.execute(
                 """INSERT INTO company_ledger(company, actor, kind, delta_seats, old_expires, new_expires, amount, ref_no, note)
                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)""",
@@ -479,7 +519,7 @@ async def company_action(who: Staff, ref: int, body: CompanyActionIn):
 
 @router.get("/companies/{ref}/ledger")
 async def company_ledger(
-    who: Staff,
+    who: Annotated[StaffWho, require_staff("company.read")],
     ref: int,
     page: Annotated[int, Query(ge=1)] = 1,
     size: Annotated[int, Query(ge=1, le=200)] = 30,

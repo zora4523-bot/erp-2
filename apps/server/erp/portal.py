@@ -75,8 +75,12 @@ async def decide(body: Decision, who: User):
     if not who.company:
         raise Stop(409, "请先选择企业")
     async with work(who.company, who.account, who.at) as w:
-        if body.approve and await platform().fetchval("SELECT vendor OR temp FROM account WHERE id=$1", who.account):
-            raise Stop(403, "厂商账号或临时密码不能授权电脑登录")
+        if body.approve:
+            acc = await platform().fetchrow("SELECT vendor, temp, disabled FROM account WHERE id=$1", who.account)
+            if acc is None or acc["disabled"]:
+                raise Stop(403, "这个账号已被停用，请联系管理员")
+            if acc["vendor"] or acc["temp"]:
+                raise Stop(403, "厂商账号或临时密码不能授权电脑登录")
         ok = await platform().fetchval(
             """UPDATE qr_login SET source=$1,company=$2,state=$3
             WHERE ticket=$4 AND code=$5 AND expires_at>now() AND state='waiting' RETURNING true""",
@@ -113,8 +117,8 @@ async def poll(body: Ticket, request: Request):
         if row and row["valid"] and row["state"] == "approved":
             account = await c.fetchval(
                 """SELECT s.account FROM session s JOIN account a ON a.id=s.account
-                WHERE s.token=$1 AND s.company=$2 AND s.expires_at>now() AND NOT a.vendor AND NOT a.temp
-                FOR SHARE OF s""",
+                WHERE s.token=$1 AND s.company=$2 AND s.expires_at>now() AND NOT a.vendor AND NOT a.temp AND NOT a.disabled
+                FOR SHARE OF s, a""",
                 row["source"],
                 row["company"],
             )

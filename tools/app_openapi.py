@@ -6,6 +6,7 @@ python tools/app_openapi.py --check  只核对文档里的和程序里的是否�
 每个接口都要在 NAMES 里有一句中文说明，新加的接口漏写了会报出来。
 """
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -13,7 +14,9 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "docs/static/openapi/app.json"
 sys.path.insert(0, str(ROOT / "apps/server"))
 
-from erp.main import app  # noqa: E402
+os.environ.setdefault("ERP_OPS_KEY", "openapi-dummy-key-at-least-32-bytes!!")
+from erp import config  # noqa: E402
+from erp.main import create_app  # noqa: E402
 
 NAMES = {
     "POST /api/cash-items/{ref}/remove": "从可选项目中删除账目类型，历史凭证保留",
@@ -147,10 +150,9 @@ NAMES = {
     "GET /api/vendor/companies": "厂商后台：企业列表",
     "POST /api/vendor/companies": "厂商后台：开通企业",
     "GET /api/vendor/companies/{ref}": "厂商后台：一家企业的情况",
-    "PUT /api/vendor/companies/{ref}": "厂商后台：续期、改账号数、暂停",
     "POST /api/vendor/password": "厂商后台：替客户重设密码",
     "GET /api/vendor/overview": "厂商后台：平台库运营概览指标",
-    "POST /api/vendor/companies/{ref}/action": "厂商后台：按版本校验执行企业续期、改席位、暂停、恢复、改备注或分类",
+    "POST /api/vendor/companies/{ref}/action": "厂商后台：按版本校验执行企业续期、改席位、暂停、恢复、改备注、改套餐或分类",
     "GET /api/vendor/companies/{ref}/ledger": "厂商后台：查看企业订阅与状态变更台账",
     "GET /api/vendor/accounts": "厂商后台：脱敏注册用户列表",
     "GET /api/vendor/accounts/{ref}": "厂商后台：查看账号关联企业、会话与快捷设备",
@@ -163,6 +165,9 @@ NAMES = {
     "PUT /api/vendor/config/{key}": "厂商后台：按版本校验更新软件配置并记录历史",
     "GET /api/vendor/config/{key}/history": "厂商后台：查看软件配置变更历史",
     "GET /api/public/info": "公开读取软件名称、客服、公告与帮助链接等白名单信息",
+    "POST /api/ops/login": "运营后台：手机号、密码和动态码登录",
+    "POST /api/ops/logout": "运营后台：退出登录并清除会话",
+    "GET /api/ops/me": "运营后台：当前操作员信息、角色和权限",
     "GET /api/reports/compare": "按商品和日期对比进销数量、退货、成交金额与毛利",
     "GET /api/reports/inventory": "核对商品收发明细、来源汇总和期初期末存货",
     "GET /api/reports/orders": "按商品、往来单位或明细查看订单履约与授权库存，标明无可查库存仓的范围",
@@ -248,14 +253,20 @@ GROUPS = [  # 按路径开头分组，先写的先匹配
     ("/api/invoices", "开票登记"),
     ("/api/product-kits", "商品"),
     ("/api/exchanges", "零售和积分"),
-    ("/api/vendor", "厂商后台"), ("/api/export", "Excel"), ("/api/products/import", "Excel"), ("/api/parties/import", "Excel"),
+    ("/api/ops", "厂商后台"), ("/api/vendor", "厂商后台"), ("/api/export", "Excel"), ("/api/products/import", "Excel"), ("/api/parties/import", "Excel"),
     ("/api/products/template", "Excel"), ("/api/parties/template", "Excel"), ("/api/products", "商品"), ("/api/categories", "商品"),
     ("/api/files", "商品"), ("/api/parties", "客户和供应商"), ("/api/warehouses", "仓库"), ("/api/docs", "货单"),
     ("/api/cash", "收付款和收支"), ("/api/funds", "收付款和收支"), ("/api/stock", "库存和报表"), ("/api/reports", "库存和报表"),
     ("/api/home", "库存和报表"), ("/api/settings", "设置和日志"), ("/api/logs", "设置和日志"), ("/api/health", "运行状态"), ("/api/app", "页面更新"), ("/api", "登录和员工"),
 ]
 
-spec = app.openapi()
+if not config.OPS_KEY:
+    config.OPS_KEY = "openapi-dummy-key-at-least-32-bytes!!"
+app_spec = create_app("app").openapi()
+ops_spec = create_app("ops").openapi()
+spec = app_spec
+spec["paths"] = {**app_spec["paths"], **ops_spec["paths"]}
+spec.setdefault("components", {}).setdefault("schemas", {}).update(ops_spec.get("components", {}).get("schemas", {}))
 spec["info"] |= {"version": "0.1.0", "description": "进销存程序的全部接口，由 tools/app_openapi.py 从程序里导出。路径都以 /api 开头。"
                  "网页靠登录后的 Cookie；手机 App 登录时带请求头 x-erp-app（ios、android 或 desktop），拿到凭证后放进 Authorization: Bearer。"
                  "页面都带 x-erp-version 说明自己是哪一版，答复里的 x-erp-bundle 是该换成的版本。"}

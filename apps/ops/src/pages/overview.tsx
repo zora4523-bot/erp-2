@@ -1,12 +1,24 @@
 import { AlertTriangle, RefreshCw } from 'lucide-react'
-import { useGet } from '../../api'
-import { Badge, Empty, Loading, Page, Stat } from '../../ui'
-import { vendorOverviewPath } from '../api'
-import type { VendorOverview, VendorSection } from '../types'
+import { useGet } from '../api'
+import { useOpsAuth } from '../auth'
+import type { OpsSection, VendorOverview } from '../types'
+import { Badge, Empty, Loading, Page, Stat } from '../ui'
+import { OPS_SECTION_PERMISSIONS, vendorOverviewPath } from '../vendorApi'
 
-export function OverviewPage({ onNavigate }: { onNavigate: (section: VendorSection) => void }) {
+export function OverviewPage({ onNavigate }: { onNavigate: (section: OpsSection) => void }) {
+  const { can } = useOpsAuth()
   const q = useGet<VendorOverview>(vendorOverviewPath())
   const d = q.data
+
+  const allQuickLinks: { section: OpsSection; label: string; main?: boolean }[] = [
+    { section: 'companies', label: '企业管理', main: true },
+    { section: 'sandbox', label: '测试与试用' },
+    { section: 'accounts', label: '用户管理' },
+    { section: 'bundles', label: '页面版本' },
+    { section: 'audit', label: '操作审计' },
+    { section: 'settings', label: '软件配置' },
+  ]
+  const quickLinks = allQuickLinks.filter((item) => can(OPS_SECTION_PERMISSIONS[item.section]))
 
   return (
     <Page
@@ -35,17 +47,21 @@ export function OverviewPage({ onNavigate }: { onNavigate: (section: VendorSecti
                 <AlertTriangle size={16} />
                 <span>发现 {d.opening_stuck} 家企业存在开通卡住（opening_stuck），请及时前往企业管理排查。</span>
               </span>
-              <button type="button" className="btn tiny danger" onClick={() => onNavigate('companies')}>
-                查看企业
-              </button>
+              {can('company.read') && (
+                <button type="button" className="btn tiny danger" onClick={() => onNavigate('companies')}>
+                  查看企业
+                </button>
+              )}
             </div>
           )}
           {d.expiring_7d > 0 && (
             <div className="v-banner-warn" role="status">
               <span>未来 7 天内有 {d.expiring_7d} 家企业即将到期，请注意及时跟进续期。</span>
-              <button type="button" className="btn tiny" onClick={() => onNavigate('companies')}>
-                前往企业管理
-              </button>
+              {can('company.read') && (
+                <button type="button" className="btn tiny" onClick={() => onNavigate('companies')}>
+                  前往企业管理
+                </button>
+              )}
             </div>
           )}
 
@@ -54,7 +70,7 @@ export function OverviewPage({ onNavigate }: { onNavigate: (section: VendorSecti
               正式客户与订阅状态
               <Badge tone="ok">客户视图</Badge>
             </h2>
-            <div className="v-kpi-grid">
+            <div className="v-kpi-grid v-kpi-grid-5">
               <Stat label="正式客户数" value={d.customer_companies} sub={`总企业 ${d.total_companies}`} />
               <Stat label="正常使用中" value={d.active_companies} tone="ok-text" />
               <div className={d.expiring_7d > 0 ? 'v-kpi-warn' : ''} style={{ borderRadius: 'var(--r)' }}>
@@ -70,7 +86,7 @@ export function OverviewPage({ onNavigate }: { onNavigate: (section: VendorSecti
               测试、演示与异常状态
               <Badge tone="warn">隔离与异常</Badge>
             </h2>
-            <div className="v-kpi-grid">
+            <div className="v-kpi-grid v-kpi-grid-5">
               <Stat label="测试企业" value={d.test_companies} sub="内部验证用途" />
               <Stat label="演示企业" value={d.demo_companies} sub="销售演示用途" />
               <Stat label="试用中企业" value={d.trial_companies} sub="trial 标记" />
@@ -90,7 +106,7 @@ export function OverviewPage({ onNavigate }: { onNavigate: (section: VendorSecti
               账号与在线会话
               <Badge>平台安全</Badge>
             </h2>
-            <div className="v-kpi-grid">
+            <div className="v-kpi-grid v-kpi-grid-5">
               <Stat label="总账号数" value={d.total_accounts} />
               <Stat label="运营管理员" value={d.vendor_accounts} sub="vendor 权限" />
               <Stat
@@ -102,26 +118,23 @@ export function OverviewPage({ onNavigate }: { onNavigate: (section: VendorSecti
             </div>
           </section>
 
-          <section className="card">
-            <h3 style={{ marginBottom: 10 }}>快捷入口</h3>
-            <div className="row">
-              <button type="button" className="btn main" onClick={() => onNavigate('companies')}>
-                企业管理
-              </button>
-              <button type="button" className="btn" onClick={() => onNavigate('sandbox')}>
-                测试与试用
-              </button>
-              <button type="button" className="btn" onClick={() => onNavigate('accounts')}>
-                用户管理
-              </button>
-              <button type="button" className="btn" onClick={() => onNavigate('audit')}>
-                操作审计
-              </button>
-              <button type="button" className="btn" onClick={() => onNavigate('settings')}>
-                系统设置
-              </button>
-            </div>
-          </section>
+          {quickLinks.length > 0 && (
+            <section className="card">
+              <h3 style={{ marginBottom: 10 }}>快捷入口</h3>
+              <div className="row">
+                {quickLinks.map((item) => (
+                  <button
+                    key={item.section}
+                    type="button"
+                    className={`btn ${item.main ? 'main' : ''}`}
+                    onClick={() => onNavigate(item.section)}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
         </>
       )}
     </Page>

@@ -102,8 +102,9 @@ class Portal(unittest.TestCase):
             self.assertFalse(any(x["id"] == ref for x in sales.get("/content", kind=kind)["rows"]))
 
     def test_trial_owner_only(self):
-        vendor = Shop()
-        rows("UPDATE account SET vendor=true WHERE id=$1", vendor.account, db_name="platform")
+        from .support import make_ops_staff
+        vendor = make_ops_staff(role="admin")
+        today = dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).date()
         phone = f"139{uuid.uuid4().int % 100000000:08d}"
         data = dict(
             phone=phone,
@@ -113,7 +114,7 @@ class Portal(unittest.TestCase):
             trial=True,
             plan="进销存试用",
             seats=3,
-            expires=str(dt.date.fromisoformat(vendor.today) + dt.timedelta(days=10)),
+            expires=str(today + dt.timedelta(days=10)),
         )
         for field in ("plan", "owner", "name"):
             with self.subTest(field=field), self.assertRaisesRegex(Fail, "请填写"):
@@ -133,9 +134,12 @@ class Portal(unittest.TestCase):
         with self.assertRaises(Fail):
             vendor.post("/vendor/companies", data)
         with self.assertRaises(Fail):
-            vendor.staff("admin").get("/service")
+            Shop().staff("admin").get("/service")
+        ver = v["version"]
         with self.assertRaisesRegex(Fail, "套餐"):
-            vendor.put(f"/vendor/companies/{v['id']}", dict(trial=False, plan="  ", seats=6, expires=data["expires"]))
+            vendor.post(f"/vendor/companies/{v['id']}/action", dict(action="plan", version=ver, plan="  "))
         self.assertEqual(trial.get("/service"), service)
-        vendor.put(f"/vendor/companies/{v['id']}", dict(trial=False, plan="标准版", seats=6, expires=data["expires"]))
+        ver = vendor.post(f"/vendor/companies/{v['id']}/action", dict(action="plan", version=ver, plan="标准版"))["version"]
+        ver = vendor.post(f"/vendor/companies/{v['id']}/action", dict(action="seats", version=ver, seats=6))["version"]
+        vendor.post(f"/vendor/companies/{v['id']}/action", dict(action="sub_kind", version=ver, sub_kind="paid"))
         self.assertEqual((trial.get("/service")["seats"], trial.get("/service")["trial"]), (6, False))
