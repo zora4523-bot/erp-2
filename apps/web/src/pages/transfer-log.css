@@ -1,0 +1,162 @@
+.transfer-sub-link {
+  font-size: 13px;
+}
+
+.transfer-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.transfer-swap {
+  border: 1px solid #cfd5dd;
+  background: var(--card);
+}
+
+.transfer-reset {
+  font-size: 13px;
+  padding: 4px 6px;
+  white-space: nowrap;
+}
+
+.transfer-hint {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line-2);
+  background: var(--warn-l);
+  color: var(--warn);
+  font-size: 13px;
+}
+
+.transfer-acct {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.transfer-dir {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  flex: none;
+}
+
+.transfer-dir.out {
+  background: var(--warn-l);
+  color: var(--warn);
+}
+
+.transfer-dir.in {
+  background: var(--ok-l);
+  color: var(--ok);
+}
+
+.transfer-void-amt {
+  text-decoration: line-through;
+}
+
+.transfer-route {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.transfer-arrow {
+  color: var(--ink-3);
+  flex: none;
+}
+
+.transfer-card-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.transfer-detail-moves {
+  border-top: 1px solid var(--line-2);
+  padding-top: 12px;
+}
+
+.transfer-detail-moves h3 {
+  margin-bottom: 6px;
+}
+
+.transfer-move-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line-2);
+}
+
+.transfer-move-row:last-child {
+  border-bottom: 0;
+}
+
+.transfer-move-main {
+  min-width: 0;
+}
+
+.transfer-move-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.transfer-move-nums {
+  text-align: right;
+  flex: none;
+}
+
+.transfer-audit-note {
+  margin-top: 10px;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+
+@media (max-width: 899px) {
+  .transfer-filters .range.own {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    width: 100%;
+  }
+
+  .transfer-filters .range.own .select {
+    grid-column: 1 / -1;
+  }
+
+  .transfer-filters .range.own .input {
+    width: 100%;
+    min-width: 0;
+    padding-inline: 6px;
+  }
+
+  .transfer-pair {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 36px minmax(0, 1fr);
+    width: 100%;
+  }
+
+  .transfer-pair .select {
+    width: 100%;
+  }
+
+  .transfer-pair .transfer-swap {
+    width: 36px;
+    height: 40px;
+  }
+}
+
+@media (max-width: 360px) {
+  .transfer-filters .range.own .input {
+    font-size: 14px;
+  }
+}

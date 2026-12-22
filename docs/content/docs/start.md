@@ -5,7 +5,9 @@ weight: 10
 type: docs
 ---
 
-ERP 2 是给中小企业用的在线进销存。一家企业买下后可以给员工开多个账号，电脑和手机用浏览器打开就能用。很多家企业共用一个程序，各家数据互相看不到。服务器程序在 `apps/server`，页面在 `apps/web`。整体结构见[技术架构](/docs/architecture/)。
+ERP 2 是给中小企业用的在线进销存。一家企业买下后可以给员工开多个账号，电脑和手机用浏览器打开就能用。很多家企业共用一个程序，各家数据互相看不到。服务器程序在 `apps/server`，页面在 `apps/web`，iOS 和安卓 App 的壳在 `apps/mobile`（见 [iOS App](/docs/ios/)、[安卓 App](/docs/android/)）。整体结构见[技术架构](/docs/architecture/)。
+
+安卓采用原生导航和设备操作，开单、库存、统计与后台使用同一套接口。先看[按功能验收的规划](/docs/android-business/)，再按[设备操作说明](/docs/printing/)配置扫码、分享和打印。只在临时企业测试新开账套和恢复。
 
 ## 先看一张单
 
@@ -30,7 +32,8 @@ make app
 | 13800000001、13800000002 | 销售员，只看自己的客户 |
 | 13800000003 | 仓管员 |
 | 13800000004 | 财务 |
-| 13900000000 | 厂商后台 |
+
+运营后台在 [http://127.0.0.1:8001](http://127.0.0.1:8001)，要单独建账号：开着 `make app`，在另一个终端运行 `make ops-user PHONE=13900000001 NAME=管理员 ROLE=admin`，设好密码后把打印的 `otpauth://` 地址加进身份验证器。角色还有 `support`、`finance`、`release`。
 
 `make app` 会在仓库的 `.lab/` 里启动一个自己的 PostgreSQL，第一次运行时建表并放入示例数据。停掉再开数据还在，想从头再来就删掉 `.lab/pgdata`。找不到 PostgreSQL 时用 `make app PG_BIN=/路径/bin` 指明位置。让同一个无线网里的手机也能打开，用 `make app HOST=0.0.0.0`。按 Ctrl+C 停止。
 
@@ -45,16 +48,23 @@ make app
 make -j6 test-app
 ```
 
-六组测试同时跑，每组自己起一个临时数据库，不碰 `.lab/` 里的数据。业务用例创建独立企业并核对库存、成本、往来和资金是否都等于流水合计。各组测什么见[测试](/verify/labs/)。
+服务端测试默认可用 `make -j6 test-app` 同时跑六组，CPU 核多时可以加大这个数字，每组自己起一个临时数据库，不碰 `.lab/` 里的数据。业务用例创建独立企业并核对库存、成本、往来和资金是否都等于流水合计。各组测什么见[测试](/verify/labs/)。
 
 ## 常用命令
 
 | 命令 | 结果 |
 |---|---|
-| `make app` | 在本机打开带示例数据的进销存 |
-| `make -j6 test-app` | 用临时数据库跑全部测试 |
+| `make app` | 在本机打开带示例数据的进销存和运营后台。端口被占用时用 `APP_PORT`、`OPS_PORT` 换，两个不能一样 |
+| `make ops-user` | 给本机运营后台建账号，要先开着 `make app` |
+| `make -j6 test-app` | 用临时数据库跑全部服务端测试 |
+| `make test-web` | 核对收银计价、挂单、权限和销售曲线 |
+| `make test-migrations` | 用合成脚本测试迁移检查工具 |
 | `make test-app-move` | 验证搬库、单企业恢复和附件 |
-| `make web` | 改了页面以后重新打包 |
+| `make web` | 改了客户页面以后重新打包 |
+| `make ops-web` | 改了运营后台页面以后重新打包 |
+| `make android` | 生成安卓调试包，[安装到手机或模拟器](/docs/android/) |
+| `make android-check`、`make android-device` | 安卓单元测试和静态检查、专用模拟器测试 |
+| `make bundle` | 把页面打成可以[远程下发](/docs/remote/)的包 |
 | `make api` | 改了接口以后，重新导出[接口说明](/api/app/) |
 | `make serve` | 在本机打开这个文档站 |
 | `make verify` | 跑测试、核对接口说明、生成文档站并检查链接 |

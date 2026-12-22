@@ -2,7 +2,8 @@ import type { UseQueryResult } from '@tanstack/react-query'
 import { ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Search as SearchIcon, X } from 'lucide-react'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type InputHTMLAttributes, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Link, useNavigate, useSearchParams } from 'react-router'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
+import { BACK, canGoBack, bars, goBack, nativeBars, useBack, useModal } from './native'
 import { ApiError, refresh, useGet, type Params, type Row } from './api'
 import { range } from './format'
 
@@ -24,15 +25,16 @@ export function useLater<T>(value: T, ms = 250) {
 /** 筛选条件放在网址里：返回上一页时条件还在，也能把网址发给同事。 */
 export function useFilters<T extends Record<string, string>>(defaults: T) {
   const [params, setParams] = useSearchParams()
+  const { pathname } = useLocation()
   const now = Object.fromEntries(Object.entries(defaults).map(([k, v]) => [k, params.get(k) ?? v])) as T
   const set = useCallback((change: Partial<Record<keyof T | 'page', string>>) => {
-    setParams((old) => {
-      const next = new URLSearchParams(old)
-      if (!('page' in change)) next.delete('page')
-      for (const [k, v] of Object.entries(change)) (v as string) === (defaults[k] ?? '') ? next.delete(k) : next.set(k, v as string)
-      return next
-    }, { replace: true })
-  }, [setParams]) // eslint-disable-line
+    // BrowserRouter 已更新网址时，上一帧的筛选器可能仍在屏幕上。连续修改时只合并到最新条件。
+    if (window.location.pathname !== pathname) return
+    const next = new URLSearchParams(window.location.search)
+    if (!('page' in change)) next.delete('page')
+    for (const [k, v] of Object.entries(change)) (v as string) === (defaults[k] ?? '') ? next.delete(k) : next.set(k, v as string)
+    setParams(next, { replace: true })
+  }, [pathname, setParams]) // eslint-disable-line
   return [now, set, Number(params.get('page') ?? 1)] as const
 }
 
@@ -71,9 +73,11 @@ export function useSame<T>() {
 // ---------- 提示和确认 ----------
 
 type Toast = { id: number; text: string; kind: 'ok' | 'bad' }
-type Ask = { title: string; body?: ReactNode; ok?: string; danger?: boolean; tell?: boolean; done: (yes: boolean) => void }
+type Ask = { title: string; body?: ReactNode; ok?: string; no?: string; other?: string; danger?: boolean; tell?: boolean; done: (yes: boolean | 'other') => void }      // no 是“取消”按钮的字；other 给了就多一个按钮，点它得到 'other'
 let toasts: Toast[] = []
 let asking: Ask | null = null
+// 模态窗外的元素会失去交互，旧版 WebView 也没有 Popover。提示跟随最后打开的窗口。
+const sheets: HTMLDialogElement[] = []
 const ears = new Set<() => void>()
 const tell = () => ears.forEach((f) => f())
 const listen = (f: () => void) => (ears.add(f), () => void ears.delete(f))
@@ -94,7 +98,7 @@ function hush() {
 
 /** 问一句再做。tell 是只告诉他一件事，没有取消 */
 export const ask = (a: Omit<Ask, 'done'>) =>
-  new Promise<boolean>((resolve) => {
+  new Promise<boolean | 'other'>((resolve) => {
     asking = { ...a, done: (yes) => ((asking = null), tell(), resolve(yes)) }
     tell()
   })
@@ -102,27 +106,18 @@ export const ask = (a: Omit<Ask, 'done'>) =>
 export function Overlays() {
   const list = useSyncExternalStore(listen, () => toasts)
   const a = useSyncExternalStore(listen, () => asking)
-  const box = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {      // 提示要盖在弹窗上面
-    const el = box.current as (HTMLDivElement & { showPopover?: () => void; hidePopover?: () => void }) | null
-    if (!el?.showPopover) return
-    el.setAttribute('popover', 'manual')
-    if (list.length) {
-      if (el.matches(':popover-open')) el.hidePopover!()
-      el.showPopover()
-    } else if (el.matches(':popover-open')) el.hidePopover!()
-  }, [list])
+  const host = useSyncExternalStore(listen, () => sheets[sheets.length - 1] ?? document.body)
   return (
     <>
       {a && (
         <Sheet title={a.title} onClose={() => a.done(false)} small
-          foot={<>{!a.tell && <button className="btn" onClick={() => a.done(false)}>取消</button>}<button className={`btn ${a.danger ? 'danger' : 'main'}`} data-auto onClick={() => a.done(true)}>{a.ok ?? '确定'}</button></>}>
+          foot={<>{a.other && <button className="btn" onClick={() => a.done('other')}>{a.other}</button>}{!a.tell && <button className="btn" onClick={() => a.done(false)}>{a.no ?? '取消'}</button>}<button className={`btn ${a.danger ? 'danger' : 'main'}`} data-auto onClick={() => a.done(true)}>{a.ok ?? '确定'}</button></>}>
           {a.body && <div className="ask">{a.body}</div>}
         </Sheet>
       )}
-      <div className="toasts" ref={box} role="status" aria-live="polite">
+      {createPortal(<div className="toasts" role="status" aria-live="polite">
         {list.map((t) => <div key={t.id} className={`toast ${t.kind}`}>{t.kind === 'ok' ? <CircleCheck size={18} /> : <CircleAlert size={18} />}<span>{t.text}</span></div>)}
-      </div>
+      </div>, host)}
     </>
   )
 }
@@ -130,13 +125,22 @@ export function Overlays() {
 /** 弹窗。电脑上居中，手机上从底部升起来。 */
 export function Sheet({ title, onClose, onLeave = onClose, children, foot, wide, small, tall }: { title: ReactNode; onClose: () => void; onLeave?: () => void; children?: ReactNode; foot?: ReactNode; wide?: boolean; small?: boolean; tall?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null)
+  useModal()
+  useBack(BACK.panel, () => (onLeave(), true))      // 面板开着时，返回就是关面板，和点空白处一样
   useEffect(() => {
     const el = ref.current!
     const from = document.activeElement as HTMLElement | null
     el.showModal()
+    sheets.push(el)
+    tell()
     const first = el.querySelector<HTMLElement>('[data-auto]') ?? (narrow.matches ? null : el.querySelector<HTMLElement>('.sheet-body :is(input, select, textarea):not([type=checkbox], [hidden], :disabled)'))
     ;(first ?? el).focus()
-    return () => (el.close(), from?.focus?.())
+    return () => {
+      sheets.splice(sheets.indexOf(el), 1)
+      el.close()
+      tell()
+      from?.focus?.()
+    }
   }, [])
   return createPortal(
     <dialog ref={ref} tabIndex={-1} className={`sheet ${wide ? 'wide' : ''} ${small ? 'small' : ''} ${tall ? 'tall' : ''}`} onCancel={(e) => (e.preventDefault(), e.stopPropagation(), onLeave())}
@@ -155,16 +159,25 @@ export const Loading = ({ full }: { full?: boolean }) => <div className={full ? 
 export const Badge = ({ tone, children }: { tone?: string; children: ReactNode }) => <span className={`badge ${tone ?? ''}`}>{children}</span>
 export const Empty = ({ text, children }: { text: string; children?: ReactNode }) => <div className="empty"><p>{text}</p>{children}</div>
 
-export function Page({ title, back, actions, children, sub, flush }: { title: ReactNode; back?: boolean | string; actions?: ReactNode; children: ReactNode; sub?: ReactNode; flush?: boolean }) {
-  const go = useNavigate()
+export function Page({ title, navTitle, back, actions, children, sub, flush }: { title: ReactNode; navTitle?: string; back?: boolean | string; actions?: ReactNode; children: ReactNode; sub?: ReactNode; flush?: boolean }) {
+  const go = useNavigate(), { pathname } = useLocation()
+  const named = typeof title === 'string'
+  useBack(BACK.page, () => {
+    if (!back) return false
+    if (typeof back === 'string') go(back)
+    else if (canGoBack()) go(-1)
+    else go('/')
+    return true
+  })
   useEffect(() => {
-    if (typeof title === 'string') document.title = title
-  }, [title])
+    if (named) document.title = title
+    bars({ nav: true, title: navTitle ?? (named ? title : ''), back: !!back })      // 手机 App 里标题和返回按钮显示在原生导航栏上
+  }, [title, navTitle, named, back, pathname])      // 换了页外壳会先清空标题，这里再报一次
   return (
     <div className={`page ${flush ? 'flush' : ''}`}>
       <header className="page-head">
-        {back && <button className="icon-btn" aria-label="返回" onClick={() => (typeof back === 'string' ? go(back) : history.length > 1 ? go(-1) : go('/'))}><ChevronLeft size={22} /></button>}
-        <div className="page-title"><h1>{title}</h1>{sub}</div>
+        {back && !nativeBars && <button className="icon-btn" aria-label="返回" onClick={() => goBack()}><ChevronLeft size={22} /></button>}
+        <div className="page-title">{!(nativeBars && named) && <h1>{title}</h1>}{sub}</div>
         {actions && <div className="actions">{actions}</div>}
       </header>
       {children}
@@ -216,7 +229,7 @@ export function Search({ value, onChange, placeholder, autoFocus }: { value: str
     if (value !== sent.current) setText((sent.current = value))
   }, [value])
   return (
-    <span className="search">
+    <span className="search" data-filter-pending={text !== value || undefined}>
       <SearchIcon size={16} />
       <input type="search" value={text} autoFocus={autoFocus} placeholder={placeholder} aria-label={placeholder} onChange={(e) => setText(e.target.value)} />
       {text && <button type="button" aria-label="清空" onClick={() => setText('')}><X size={15} /></button>}
@@ -247,6 +260,8 @@ export function Range({ since, until, today, onChange, all = true }: { since: st
 /** 按钮上挂一个小菜单 */
 export function Menu({ button, children, className = 'btn', label }: { button: ReactNode; children: (close: () => void) => ReactNode; className?: string; label?: string }) {
   const [open, setOpen] = useState(false)
+  useModal(open)
+  useBack(BACK.panel, () => open && (setOpen(false), true))
   const box = useRef<HTMLSpanElement>(null)
   useEffect(() => {
     if (!open) return
@@ -447,16 +462,16 @@ export function Stat({ label, value, sub, to, tone }: { label: string; value: Re
 }
 
 /** 弹窗里的表单：取消 + 保存。填了东西又误点到外面或按了 Esc，先问一句再关。 */
-export function FormSheet({ title, onClose, onSave, children, wide, save = '保存', more }: { title: string; onClose: () => void; onSave: () => Promise<unknown>; children: ReactNode; wide?: boolean; save?: string; more?: ReactNode }) {
+export function FormSheet({ title, onClose, onSave, onDraft, children, wide, save = '保存', more }: { title: string; onClose: () => void; onSave: () => Promise<unknown>; onDraft?: () => Promise<unknown>; children: ReactNode; wide?: boolean; save?: string; more?: ReactNode }) {
   const dirty = useRef(false)
-  const [run, busy] = useSubmit(async () => {
-    await onSave()
+  const [run, busy] = useSubmit(async (draft=false) => {
+    if (await (draft && onDraft ? onDraft() : onSave()) === false) return
     await refresh()
     onClose()
   })
   const leave = async () => (!dirty.current || (await ask({ title: '不保存就关掉吗？', body: '刚才填的内容会丢掉。', ok: '关掉', danger: true }))) && onClose()
   return (
-    <Sheet title={title} wide={wide} onClose={onClose} onLeave={leave} foot={<>{more}<span className="push" /><button className="btn" onClick={onClose}>取消</button><button className="btn main" disabled={busy} onClick={() => run()}>{busy ? '保存中…' : save}</button></>}>
+    <Sheet title={title} wide={wide} onClose={onClose} onLeave={leave} foot={<>{more}{onDraft && <button className="btn" disabled={busy} onClick={() => run(true)}>存草稿</button>}<span className="push" /><button className="btn" onClick={onClose}>取消</button><button className="btn main" disabled={busy} onClick={() => run()}>{busy ? '保存中…' : save}</button></>}>
       <form className="grid" onInput={() => (dirty.current = true)} onSubmit={(e) => (e.preventDefault(), e.stopPropagation(), run())}>{children}<button hidden /></form>
     </Sheet>
   )

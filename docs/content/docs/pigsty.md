@@ -30,8 +30,22 @@ type: docs
 
 1. 在每个库上以所有者授予运行角色连接权限，例如 `GRANT CONNECT ON DATABASE biz0 TO erp_app;`。对 `platform` 和新增库分别执行。表权限由迁移脚本逐张授予。
 2. 激活虚拟环境并进入 `apps/server`，在独立运维环境设置 `DB_OWNER_URLS` 后执行 `python -m erp migrate`。新库 `bizN` 的序列从 `N × 10¹² + 1001` 起步。确认运行角色能经连接池登录，跨企业访问失败。
-3. 使用运行环境执行 `python -m erp vendor 手机号 姓名` 创建厂商账号。打开 `ERP_HTTPS`、关闭 `ERP_OPEN_SIGNUP`，不运行示例数据命令。按[配置表](/docs/architecture/#配置)设置附件桶。用 systemd 管理 `uvicorn erp.main:app --workers 4 --proxy-headers`，由受信代理终止 HTTPS。
-4. 开新组时只在新库就绪后执行[单企业迁移](/decisions/tenant/#搬家和找回)。验证已登录用户的下一次读写、重复开单、两边的路由和其他企业的连续性。
+3. 在独立运维环境设置 `DB_OWNER_URLS` 和 `ERP_OPS_KEY`（至少 32 字节），管理运营后台账号：
+   - `python -m erp vendor <手机号> <姓名> <角色>`：创建或更新运营账号（角色为 `admin`、`support`、`finance`、`release`）。每次都会重设密码、解除封禁，并退出该账号的全部登录。首次创建时只打印一次 `otpauth://` 动态码绑定地址，重复执行会保留原有 `totp_nonce`。
+   - `python -m erp vendor-disable <手机号> [原因]`：停用该运营账号并清理其全部 `staff_session` 会话。只停后台权限，客户主站仍能登录；员工离职请由管理员在后台停用整个账号。
+   - `python -m erp vendor-reset-totp <手机号> [原因]`：更换 `totp_nonce`、归零 `totp_step`、清理全部会话，并打印一次新的 `otpauth://` 绑定地址。
+4. 打开 `ERP_HTTPS`、关闭 `ERP_OPEN_SIGNUP`，不运行示例数据命令。按[配置表](/docs/architecture/#配置)设置附件桶。用 systemd 分别管理两个独立进程，由受信代理终止 HTTPS：
+   - 客户主站：`ERP_ROLE=app uvicorn erp.main:app --host 127.0.0.1 --port 8000 --workers 4 --proxy-headers`
+   - 运营后台：`ERP_ROLE=ops ERP_OPS_KEY=... ERP_OPS_WEB_DIR=/路径/apps/ops/dist uvicorn erp.main:app --host 127.0.0.1 --port 8001 --workers 2 --proxy-headers`
+5. 开新组时只在新库就绪后执行[单企业迁移](/decisions/tenant/#搬家和找回)。验证已登录用户的下一次读写、重复开单、两边的路由和其他企业的连续性。
+
+### 运营后台反向代理
+
+- 为运营后台分配独立域名（如 `ops.example.com`），同源托管 `apps/ops/dist` 并反代 `/api/ops/*` 和 `/api/vendor/*` 到 `ERP_ROLE=ops` 进程。
+- `--proxy-headers` 默认只信任本机的代理。代理在另一台机器上时，两个进程都要把 `--host` 换成应用机的内网地址、用防火墙只放行代理，并加 `--forwarded-allow-ips=<代理的 IP>`，否则登录审计和按 IP 锁定拿到的都是代理的地址。代理要用真实来源覆盖 `X-Forwarded-For`，不要原样转发客户端自带的值。
+- 不配置 CORS（运营后台不接受跨域请求），不加载任何远程页面包。
+- 必须启用 HTTPS：开启 `ERP_HTTPS=1` 后，会话 Cookie 使用 `__Host-erp_ops`（强制 `Secure`、`HttpOnly`、`Path=/`、无 `Domain`）。
+- 建议在反向代理或防火墙层限制仅可通过 VPN 或公司出口 IP 白名单访问。
 
 ## 运维与恢复
 

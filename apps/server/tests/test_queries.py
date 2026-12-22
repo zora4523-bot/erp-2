@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from fastapi.routing import APIRoute
 
 from .support import Shop
-from erp import auth, catalog, docs, money, reports, sheets  # 要排在 support 后面：它先把测试用的设置准备好
+from erp import auth, catalog, docs, money, profit_export, reports, sheets  # 要排在 support 后面：它先把测试用的设置准备好
 
 
 class Queries(unittest.TestCase):
@@ -35,9 +35,10 @@ class Queries(unittest.TestCase):
         s.doc("sale", [(goods[0], 1, 2)], who=cls.sales, party=own)
         cls.refs = {"/docs/{ref}": sale, "/docs/{ref}/turn": order, "/products/{ref}": goods[0], "/parties/{ref}": buyer, "/parties/{ref}/statement": buyer, "/export/statement/{ref}": buyer, "/cash/{ref}": s.get("/cash")["rows"][0]["id"]}
         cls.values = {
-            "q": ["水", "sy", "%_'\\"], "code": ["690000001", "790000001"], "ids": [f"{goods[0]},{goods[1]}", "x"], "category": [group], "warehouse": [s.wh, van], "party": [buyer, seller], "salesman": [s.account], "account": [s.account], "product": [goods[0]],
+            "source": ["sale", "retail", "opening"], "product_q": ["水", "sy"],
+            "locations":[str(van)], "family":["一组"], "from_warehouse":[s.wh], "within":["party"],"bucket":[str(buyer)], "employee":[s.account],"store":[1],"brand": ["京"], "location": ["D"], "attribute": ["白"], "batch":["B"],"serial":["A"],"reason": ["loss"], "to_warehouse": [van], "q": ["水", "sy", "%_'\\"], "code": ["690000001", "790000001"], "ids": [f"{goods[0]},{goods[1]}", "x"], "category": [group], "warehouse": [s.wh, van], "warehouses":[f"{s.wh},{van}"], "party": [buyer, seller], "salesman": [s.account], "account": [s.account], "product": [goods[0]],
             "fund": [s.funds["现金"]], "item": [items[0]["id"]], "since": ["2020-01-01"], "until": [s.today], "page": [2], "size": [5], "to": ["sale"], "status": ["draft", "done", "void"], "pay": ["open"], "progress": ["open"],
-            "group": ["product", "category", "party", "salesman", "day", "month"], "sort": ["amount", "qty", "profit"], "state": ["low", "have"], "kind": ["sale", "purchase"],
+            "group": ["product", "category", "party", "salesman", "day", "month","employee","attribute","business","doc","warehouse","brand"], "sort": ["amount", "qty", "profit","secondary"], "state": ["low", "have"], "kind": ["sale", "purchase"],
         }
 
     def options(self, path, p):
@@ -50,7 +51,7 @@ class Queries(unittest.TestCase):
 
     def test_every_filter(self):
         jobs = []
-        for r in [r for part in (auth, catalog, docs, money, reports, sheets) for r in part.router.routes]:
+        for r in [r for part in (auth, catalog, docs, money, reports, sheets, profit_export) for r in part.router.routes]:
             path = r.path.removeprefix("/api")
             if not isinstance(r, APIRoute) or "GET" not in r.methods or path.startswith("/files"):
                 continue

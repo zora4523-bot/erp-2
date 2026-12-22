@@ -1,0 +1,313 @@
+.restock-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.restock-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1.2fr);
+  gap: 12px;
+  padding: 12px 14px;
+  background: #fafbfc;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.restock-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: var(--r);
+  background: var(--main-l);
+  color: var(--main-d);
+  font-size: 13px;
+}
+
+.restock-notice.warn {
+  background: var(--warn-l);
+  color: var(--warn);
+}
+
+.restock-notice.bad {
+  background: var(--bad-l);
+  color: var(--bad);
+}
+
+.restock-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.restock-seg {
+  display: inline-flex;
+  border: 1px solid #cfd5dd;
+  border-radius: var(--r);
+  background: var(--card);
+  padding: 2px;
+  gap: 2px;
+}
+
+.restock-seg button {
+  padding: 5px 12px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.restock-seg button.on {
+  background: var(--main-l);
+  color: var(--main-d);
+  font-weight: 600;
+}
+
+.restock-panel {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  overflow: hidden;
+}
+
+.restock-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line-2);
+}
+
+.restock-filters .search {
+  width: 240px;
+}
+
+.restock-batch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  background: #fafbfc;
+  border-bottom: 1px solid var(--line-2);
+  font-size: 13px;
+}
+
+.restock-table th,
+.restock-table td {
+  padding: 8px 10px;
+}
+
+.restock-table tr.picked td {
+  background: #f5f9ff;
+}
+
+.restock-table tr.invalid td {
+  background: var(--bad-l);
+}
+
+.restock-check {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--main);
+  margin: 0;
+  cursor: pointer;
+}
+
+.restock-num-cell {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.restock-num-cell .input {
+  width: 96px;
+  min-height: 32px;
+  padding: 4px 8px;
+}
+
+.restock-price-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.restock-price-cell .input {
+  width: 96px;
+  min-height: 32px;
+  padding: 4px 8px;
+}
+
+.restock-source {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  line-height: 1.25;
+}
+
+.restock-source.warn {
+  color: var(--warn);
+}
+
+.restock-source.bad {
+  color: var(--bad);
+}
+
+.restock-reset {
+  font-size: 12px;
+  color: var(--main);
+}
+
+.restock-reset:hover {
+  text-decoration: underline;
+}
+
+.restock-card {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line-2);
+}
+
+.restock-card:last-child {
+  border-bottom: 0;
+}
+
+.restock-card.picked {
+  background: #f5f9ff;
+}
+
+.restock-card.invalid {
+  background: var(--bad-l);
+}
+
+.restock-card-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.restock-card-top input[type='checkbox'] {
+  margin-top: 3px;
+  flex: none;
+}
+
+.restock-card-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.restock-card-edit {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.restock-card-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.restock-card-field > span {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.restock-card-field .stepper {
+  width: 100%;
+}
+
+.restock-card-field .stepper .input {
+  flex: 1;
+  width: 0;
+  min-width: 44px;
+}
+
+.restock-foot {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.restock-foot-sum {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+  color: var(--ink-2);
+  min-width: 0;
+}
+
+.restock-foot-sum b {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.restock-foot-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 899px) {
+  .restock-head {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 10px 12px;
+    gap: 10px;
+  }
+
+  .restock-filters .search {
+    width: auto;
+    flex: 1 1 100%;
+  }
+
+  .restock-filters .select {
+    flex: 1 1 40%;
+  }
+
+  .restock-card-edit {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .restock-foot {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .restock-foot-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .restock-foot-actions .btn {
+    width: 100%;
+    padding: 8px 10px;
+    white-space: normal;
+    line-height: 1.3;
+    min-height: 42px;
+    font-size: 13.5px;
+  }
+
+  .restock-foot-actions .restock-cancel {
+    display: none;
+  }
+}
