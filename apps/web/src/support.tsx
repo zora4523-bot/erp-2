@@ -58,7 +58,7 @@ export function useAgreement() {
         // 网慢又自动填好了密码，或者刚才没读成：等到有答复再说，不能没问就把手机号发出去
         const r = await refetch()
         if (isInfo(r.data)) now = agreement(readInfo(r.data))
-        // 502 往上不是服务器自己说的：网关没连上它，或者鸿蒙外壳收到的是网页、残缺的答复
+        // 大于 500 的不是服务器自己说的：网关没连上它，或者鸿蒙外壳收到的是网页、残缺的答复
         else if (!r.error?.status || r.error.status > 500) return '暂时连不上服务器，请检查网络后再试'
       }
       if (!now || now === done) return ''

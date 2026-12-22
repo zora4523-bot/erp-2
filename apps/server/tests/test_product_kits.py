@@ -669,6 +669,35 @@ class ProductKits(unittest.TestCase):
                 await b.close()
         asyncio.run(go())
 
+    def test_barcode_lock_upgrade_gives_way(self):
+        """搬家、恢复和注销先删单位再删商品，和改商品的先后相反。升级等的时候不占着一张表，两边都不会被退回，别人照常存商品。"""
+        s = self.setup_goods()
+        new = (Path(erp.__file__).parent / "migrations/biz/0046_kit_barcode_lock.sql").read_text()
+
+        async def upgrade(conn, sql=new):
+            async with conn.transaction():
+                await conn.execute(sql)
+
+        async def go():
+            a, b, c = [await asyncpg.connect(DB.url("postgres", "biz0")) for _ in range(3)]
+            try:
+                clearing = a.transaction()
+                await clearing.start()
+                await a.execute("DELETE FROM product_unit WHERE company = $1", s.id)
+                with self.assertRaisesRegex(asyncpg.RaiseError, "再执行一次"):
+                    await asyncio.wait_for(upgrade(b, new.replace("1..200", "1..2")), 5)
+                task = asyncio.create_task(upgrade(b))
+                await asyncio.sleep(0.2)
+                for conn in (c, a):
+                    await asyncio.wait_for(conn.execute("DELETE FROM product WHERE company = $1 AND false", s.id), 3)
+                self.assertFalse(task.done(), "单位还没删完，不能换")
+                await clearing.rollback()
+                await asyncio.wait_for(task, 5)
+            finally:
+                for conn in (a, b, c):
+                    await conn.close()
+        asyncio.run(go())
+
 
 if __name__ == "__main__":
     unittest.main()

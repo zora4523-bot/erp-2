@@ -2,8 +2,21 @@
 -- 5000 行、每行三个条码的导入报错，有两万种商品的企业搬不走也恢复不了。
 -- 改成每家企业一把：存商品的共用，互不等待；存套餐的独占，等手上的商品存完再核对
 
--- 先等正在写的存完再换：新旧两版的锁互相看不见，交替那一刻会放进重复的条码
-LOCK TABLE product, product_unit, product_kit IN SHARE MODE;
+-- 先等正在写的存完再换：新旧两版的锁互相看不见，交替那一刻会放进重复的条码。
+-- 三张表一下拿不齐就全放开再试：搬家、恢复和注销先删单位再删商品，占着一张等另一张会互相等死，也会一直挡着别人存商品
+DO $$
+BEGIN
+  SET LOCAL lock_timeout = '300ms';
+  FOR i IN 1..200 LOOP
+    BEGIN
+      LOCK TABLE product, product_unit, product_kit IN SHARE MODE;
+      RETURN;
+    EXCEPTION WHEN lock_not_available THEN
+      PERFORM pg_sleep(0.1);
+    END;
+  END LOOP;
+  RAISE EXCEPTION '一分多钟都有人在写商品，这一步没有升级，原来的照常能用。等导入、搬家或恢复做完，再执行一次';
+END $$;
 
 CREATE OR REPLACE FUNCTION check_product_kit_barcode() RETURNS trigger
 LANGUAGE plpgsql AS $$
