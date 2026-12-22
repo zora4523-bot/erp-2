@@ -1,0 +1,351 @@
+/* 运营后台模块化样式：复用全站 CSS 变量 */
+
+.v-shell {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: 224px minmax(0, 1fr);
+  background: var(--bg);
+}
+
+.v-side {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--card);
+  border-right: 1px solid var(--line);
+  padding: 16px 12px;
+  gap: 12px;
+}
+
+.v-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 8px 10px;
+  border-bottom: 1px solid var(--line-2);
+}
+
+.v-brand-mark {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: var(--main);
+  color: #fff;
+  font-weight: 700;
+  font-size: 14px;
+  flex: none;
+}
+
+.v-brand strong {
+  display: block;
+  font-size: 15px;
+  line-height: 1.25;
+}
+
+.v-brand small {
+  display: block;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.v-nav {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+}
+
+.v-nav button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 8px;
+  color: var(--ink-2);
+  font-weight: 500;
+  transition: background 0.12s, color 0.12s;
+}
+
+.v-nav button:hover {
+  background: var(--line-2);
+  color: var(--ink);
+}
+
+.v-nav button.active {
+  background: var(--main-l);
+  color: var(--main-d);
+  font-weight: 600;
+}
+
+.v-nav button.active svg {
+  color: var(--main);
+}
+
+.v-foot {
+  border-top: 1px solid var(--line-2);
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.v-user {
+  padding: 4px 8px;
+}
+
+.v-user b {
+  display: block;
+  font-size: 13px;
+}
+
+.v-user small {
+  display: block;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.v-foot-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.v-foot-actions .btn,
+.v-foot-actions a.btn {
+  width: 100%;
+  justify-content: flex-start;
+  font-size: 13px;
+  min-height: 34px;
+}
+
+.v-main {
+  min-width: 0;
+}
+
+.v-mobile-bar {
+  display: none;
+}
+
+.v-kpi-group {
+  margin-bottom: 18px;
+}
+
+.v-kpi-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+  margin-bottom: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.v-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 12px;
+}
+
+.v-kpi-grid .stat {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  padding: 14px 16px;
+}
+
+.v-kpi-alert {
+  border-color: #f3c4c4 !important;
+  background: #fff9f9 !important;
+}
+
+.v-kpi-warn {
+  border-color: #f2d9b0 !important;
+  background: #fffcf5 !important;
+}
+
+.v-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.v-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.v-action-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.v-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+  margin: 16px 0 8px;
+}
+
+.v-detail-note {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink-2);
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+
+.v-table-wrap {
+  overflow-x: auto;
+}
+
+.v-config-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.v-config-card {
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--card);
+  padding: 14px 16px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.v-config-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.v-config-key {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: var(--ink-3);
+  margin-left: 6px;
+}
+
+.v-config-val {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--bg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  word-break: break-all;
+}
+
+.v-config-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.v-banner-warn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border-radius: var(--r);
+  background: var(--warn-l);
+  color: var(--warn);
+  font-size: 13px;
+}
+
+.v-banner-bad {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border-radius: var(--r);
+  background: var(--bad-l);
+  color: var(--bad);
+  font-size: 13px;
+}
+
+.v-sub {
+  display: block;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.v-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+
+@media (max-width: 899px) {
+  .v-shell {
+    grid-template-columns: 1fr;
+  }
+
+  .v-side {
+    display: none;
+  }
+
+  .v-mobile-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    background: var(--card);
+    border-bottom: 1px solid var(--line);
+    position: sticky;
+    top: 0;
+    z-index: 10;
+  }
+
+  .v-mobile-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .v-mobile-nav {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+
+  .v-mobile-nav button {
+    flex: none;
+    padding: 5px 10px;
+    border-radius: 999px;
+    font-size: 13px;
+    background: var(--bg);
+    color: var(--ink-2);
+    white-space: nowrap;
+  }
+
+  .v-mobile-nav button.active {
+    background: var(--main-l);
+    color: var(--main-d);
+    font-weight: 600;
+  }
+}
