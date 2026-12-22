@@ -12,7 +12,7 @@ flowchart LR
   W[共用页面 · apps/web] --> B[浏览器]
   W --> I[iOS App · Swift 外壳]
   W --> A[安卓 App · Java 外壳]
-  W --> D[Windows · 以后用 Electron]
+  W --> D[Windows · Electron 主进程]
   V[厂商后台 · 页面版本] -->|远程下发页面| I
   V -->|远程下发页面| A
   V -->|换服务器上的页面| B
@@ -37,7 +37,7 @@ flowchart LR
 | [远程下发页面](/docs/remote/) | 完成 | 完成 | 完成 |
 | 真机、试点、上架 | 已能上线 | 未开始 | 未开始 |
 
-Windows 客户端在单独的工作树里做设备联调。这里列出的移动端结果不含 Windows 设备验收。
+Windows 客户端的功能、限制和实测结果单独写在 [Windows 客户端](/docs/windows/)。它的页面随安装包更新，不走远程下发。
 
 ## 两边还差什么
 
@@ -62,7 +62,7 @@ Windows 客户端在单独的工作树里做设备联调。这里列出的移动
 3. **iOS 推送提醒**：服务器加推送任务，iOS 申请通知权限、登记设备。
 4. **真机和试点**：两端各在几台真机上把登录、开单、扫码、打印、导出、提醒走一遍，iOS 用 TestFlight、安卓用内部测试轨道发给试点客户。
 5. **上架**：包名、签名、隐私政策、备案号，见 [iOS App](/docs/ios/#上架前要做完的) 和[安卓 App](/docs/android/)。
-6. **Windows**：Electron 外壳，导出和打印接 Windows。
+6. **Windows**：代码已写完，接着验扫码枪、打印机和低配电脑，买代码签名证书，再试点，见[还要实机验的](/docs/windows/#还要实机验的)。
 
 ## 什么要发版，什么能远程下发
 

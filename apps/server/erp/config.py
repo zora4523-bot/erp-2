@@ -26,6 +26,7 @@ SESSION_DAYS = int(os.environ.get("ERP_SESSION_DAYS", "30"))
 # 手机和电脑 App 里的页面从这些地址发请求：iOS 是 capacitor://localhost，安卓是 https://localhost。它们只用凭证登录，不带 Cookie
 APP_ORIGINS = [x.strip() for x in os.environ.get("ERP_APP_ORIGINS", "capacitor://localhost,https://localhost").split(",") if x.strip()]
 MIN_APP_VERSION = os.environ.get("ERP_MIN_APP_VERSION", "")      # App 低于这个版本就请用户升级，空着不检查
+MIN_WIN_VERSION = os.environ.get("ERP_MIN_WIN_VERSION", "")      # Windows 客户端单独的下限，写成 1.2.3，空着就是 1.0.0
 # iPhone 记住密码要用：哪些 App 可以给这个域名存密码，写成“团队编号.包名”，逗号隔开。空着就不提供
 APPLE_APP_IDS = [x.strip() for x in os.environ.get("ERP_APPLE_APP_IDS", "").split(",") if x.strip()]
 FILES_DIR = Path(os.environ.get("ERP_FILES_DIR", ROOT / ".lab/files"))

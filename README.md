@@ -45,7 +45,9 @@ make ops-user PHONE=13900000001 NAME=管理员 ROLE=admin
 | `make ops-web` | 改了运营后台页面，重新打包 |
 | `make android` | 用 JDK 21 和 Android SDK 构建安卓调试 APK，见[详细步骤](docs/content/docs/android.md) |
 | `make android-check`、`make android-device` | 分别跑安卓单元测试和 lint、专用模拟器上的设备测试 |
-| `make win-check` | 构建 [Windows 技术验证版](docs/content/docs/windows.md)并运行样单测试，安装和设备验证另在 Windows 上执行 |
+| `make win-check` | 构建 [Windows 客户端](docs/content/docs/windows.md)并跑单元测试 |
+| `make win-device` | 真的打开 Windows 客户端走一遍，Mac 上也能跑 |
+| `make win-package`、`make win-release` | 在 Windows x64 上生成签名的测试包、正式包 |
 | `make api` | 改了接口，重新导出接口说明 |
 | `make serve` | 在本机打开开发手册，[http://127.0.0.1:1313/](http://127.0.0.1:1313/) |
 | `make verify` | 提交前：跑测试、核对接口说明、生成文档站并检查链接 |

@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { post, refresh, useGet, type Row } from '../api'
 import { big, money, packed, price, qty, time } from '../format'
 import { KINDS, REASONS, STATUS } from '../kinds'
-import { inApp } from '../native'
+import { inApp, useKey } from '../native'
 import { useMe } from '../session'
 import { ask, Badge, Empty, Loading, Menu, Page, toast, useNarrow, useSubmit } from '../ui'
 import { Attachments } from './trade-options'
@@ -19,6 +19,7 @@ export function DocView() {
     await refresh()
     toast(done)
   })
+  useKey('Ctrl+P', () => d && d.type !== 'debt' && go(`/print/doc/${id}`))
   if (error) return <Empty text={error.message} />
   if (!d) return <Loading />
   const k = KINDS[d.type], priced = !d.masked && (!!k.priced || d.type === 'stock_out' || d.type === 'debt') && d.total !== undefined, prices = priced && !!k.priced, order = d.type.endsWith('_order')

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { input, type Pda, type Peer } from './android'
+import { prefs } from './desktop'
 import { scope } from './native'
 import { useMe } from './session'
 import { toast } from './ui'
@@ -23,7 +24,7 @@ export type PrinterPlan = {
 
 export function readOption<T>(key: string, defaults: T): T {
   try {
-    return { ...defaults, ...JSON.parse(localStorage.getItem(key) || '{}') }
+    return { ...defaults, ...JSON.parse(prefs.getItem(key) || '{}') }
   } catch {
     return defaults
   }
@@ -32,7 +33,7 @@ export function planFor(prefix: string, type: string) {
   const labels = type === 'label'
   return readOption<PrinterPlan>(prefix + type, {
     mode: labels ? (input ? 'bluetooth' : 'cloud') : 'system',
-    paper: localStorage.getItem('paper') ?? 'a4',
+    paper: prefs.getItem('paper') ?? 'a4',
     font: 1,
     title: '',
     template: 'standard',

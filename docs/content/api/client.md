@@ -36,13 +36,31 @@ type: docs
 
 App 里的页面不在服务器的地址上：iOS 是 `capacitor://localhost`，安卓是 `https://localhost`。服务器按 `ERP_APP_ORIGINS` 放行这些来源，不返回允许带凭据跨域的响应头。App 自己不带 Cookie，用登录凭证访问接口。
 
-- 每个请求带 `X-ERP-App: ios`（或 `android`、`desktop`），登录时据此把 `token` 放在回复里。收好它，之后每个请求带 `Authorization: Bearer <token>`。退出登录时丢掉它。
+- 每个请求带 `X-ERP-App: ios`（或 `android`），登录时据此把 `token` 放在回复里。收好它，之后每个请求带 `Authorization: Bearer <token>`。退出登录时丢掉它。
 - 每个请求带 `X-ERP-Native: <外壳级别>`，见[远程下发](/docs/remote/)。
 - 低于 `ERP_MIN_APP_VERSION` 时回复 426 和 `code: upgrade`，`need` 是至少要升到的版本。App 先看有没有能远程下发的新页面，没有才整页提示去应用商店升级。
 - 导出的文件、商品图片也用同样的请求头去取，不能直接把接口地址交给图片标签或浏览器下载。
 - 面容 ID 登录：登录后 `POST /api/devices`，内容 `{"name": "iPhone"}`，回复 `{"id", "secret"}`。`secret` 只给这一次，App 存进钥匙串。下次刷脸取出来，`POST /api/login/device`，内容 `{"id", "secret"}`，回复和密码登录一样。钥匙作废或不对时回复 401，App 要删掉本机记录、改用密码登录；连错几次和密码一样回复 429。关掉用 `DELETE /api/devices/{id}`，只能关自己的。改密码、被重设密码时，这个账号的设备钥匙全部作废。
 
 这些都由 `apps/web/src/native.ts` 和 `api.ts` 处理好了，页面不用管自己在哪一端。
+
+## Windows 客户端
+
+Windows 客户端用同一批业务接口，只是约定更严。请求由主进程发出，页面拿不到凭证。
+
+1. 开机先调 `GET /api/desktop/capabilities`，不用登录，回复 `{"contract": 1, "minimum": "1.0.0", "features": […]}`。`contract` 不认识或自己低于 `minimum` 就停在升级页。
+2. 每个请求带 `X-ERP-App: windows` 和 `X-ERP-Version: X.Y.Z`。低于 `ERP_MIN_WIN_VERSION`、没带或写法不对，回复 426 和 `code: upgrade`。退出登录不受这个限制。
+3. 登录、换企业、加入企业的回复里有 `session_epoch` 和 `session_company`。之后每个请求带 `X-ERP-Epoch`，进了企业还要带 `X-ERP-Context` 和 `X-ERP-Book`。对不上回复 409 和 `code: scope_changed`，丢弃旧内容，重新取 `/api/me`。
+4. `POST /api/choose`、`POST /api/join` 带 `expected_company`，写明自己以为现在在哪家。另一次切换抢先时回复 409，不会切错。
+5. 登录是哪种客户端开的，就只能给哪种客户端用。混用回复 403 和 `code: channel`。
+
+`POST /api/desktop/lookup`，内容 `{"kind": "doc", "key": "…"}`，查没收到回复的那次提交有没有存上，`kind` 还可以是 `cash`、`voucher`、`invoice`。只查本人提交的，不改数据。
+
+| `state` | 意思 |
+|---|---|
+| `found` | 存上了，附带 `id`、`no`、`status` |
+| `not_found` | 本人能查的范围里没有。请求可能还在路上，不能当成一定没存上 |
+| `forbidden` | 有这一笔，但现在的权限看不了 |
 
 ## 页面版本
 
@@ -171,9 +189,9 @@ Content-Type: application/json
 |---|---|---|
 | 401 | 没登录、登录过期，或手机号密码不对 | |
 | 402 | 企业到期，或账号数用完 | `expired`、`seats` |
-| 403 | 没有权限、员工已停用、企业已暂停，或请求来源不对 | `disabled`、`frozen` |
+| 403 | 没有权限、员工已停用、企业已暂停，或请求来源不对 | `disabled`、`frozen`、`channel` |
 | 404 | 不存在。别家企业的东西也一律回复不存在 | |
-| 409 | 和现有数据冲突：库存不够、低于最低售价、已经结账、同一编号内容不同、资料被别人改过、还没选企业 | `short`、`low`、`repeated`、`changed`、`choose`、`book_changed`、`context_changed` |
+| 409 | 和现有数据冲突：库存不够、低于最低售价、已经结账、同一编号内容不同、资料被别人改过、还没选企业 | `short`、`low`、`repeated`、`changed`、`choose`、`book_changed`、`context_changed`、`scope_changed` |
 | 422 | 填得不对，`field` 指出是哪一项 | |
 | 426 | 页面版本太旧，`need` 是至少要升到的版本；或者正在用的页面版本已撤回 | `upgrade`、`reload` |
 | 429 | 密码输错太多次，10 分钟后再试 | |

@@ -1,6 +1,7 @@
 import { FingerprintPattern, ScanFace } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { ApiError, client, post, useGet } from '../api'
+import { desktop } from '../desktop'
 import { left, offerFace } from '../face'
 import { face, faceName, noBars, platform, rememberPassword, server, serverEditable, setServer, type FaceKind } from '../native'
 import type { Me } from '../session'
@@ -8,6 +9,7 @@ import { changeCompany, leave } from '../shell'
 import { Notice, Support, useInfo } from '../support'
 import { Field, Text, useSubmit } from '../ui'
 
+const Returned = lazy(() => import('../desktop-ui').then((m) => ({ default: m.Returned })))
 const ComputerLogin = lazy(() => import('./computer-login'))
 /**
  * 登录后整页重新打开，不在登录页里跳：服务器上有新页面时，网页直接拿到新的（服务器按这家企业给），
@@ -83,13 +85,14 @@ export function Login() {
   return (
     <div className="login">
       <form onSubmit={go}>
+        {desktop && <Suspense><Returned /></Suspense>}
         <Notice />
         <div className="logo"><img src="/icon.svg" alt="" /><div><h1>{app}</h1><span className="mute">{join ? '注册后可以免费试用' : '进货、销售、库存、收付款'}</span></div></div>
         {join && <><Field label="企业名称"><Text value={f.company} onChange={set('company')} placeholder="例如：王记批发部" autoFocus required /></Field><Field label="你的名字"><Text value={f.name} onChange={set('name')} autoComplete="name" required /></Field></>}
         {serverEditable && <Field label="服务器地址" hint={platform === 'ios' ? '请输入 HTTPS 地址，模拟器调试可用 http://127.0.0.1:8000' : platform === 'android' ? '本机调试用 http://127.0.0.1:8000' : '测试用，例如 http://192.168.1.5:8000'}><Text value={address} onChange={(v) => (setAddress(v), setWrong(''))} onBlur={check} disabled={busy} inputMode="url" autoCapitalize="none" autoCorrect="off" required /></Field>}
         <Field label="手机号"><Text value={f.phone} onChange={(v) => set('phone')(v.replace(/\D/g, '').slice(0, 11))} inputMode="numeric" name="username" autoComplete={join || remember ? 'username' : 'off'} autoFocus={!join && platform !== 'ios' && platform !== 'android'} required /></Field>
-        <Field label="密码" hint={join ? '至少 8 位' : undefined}><Text type="password" value={f.password} onChange={set('password')} name="password" autoComplete={join ? 'new-password' : remember ? 'current-password' : 'off'} required /></Field>
-        {!join && <label className="row soft"><input type="checkbox" checked={remember} onChange={(e) => {
+        <Field label="密码" hint={join ? '至少 8 位' : undefined}><Text type="password" value={f.password} onChange={set('password')} name="password" autoComplete={desktop ? 'off' : join ? 'new-password' : remember ? 'current-password' : 'off'} required /></Field>
+        {!join && !desktop && <label className="row soft"><input type="checkbox" checked={remember} onChange={(e) => {
           setRemember(e.target.checked)
           localStorage.setItem('login:autofill', e.target.checked ? 'on' : 'off')
         }} />使用系统密码管理器记住密码</label>}
@@ -97,7 +100,7 @@ export function Login() {
         <button className="btn main big" disabled={busy}>{busy ? '请稍等…' : join ? '注册并进入' : '登录'}</button>
         {!join && platform === 'web' && <button type="button" className="btn" disabled={busy} onClick={() => setQr(true)}>手机扫码登录</button>}
         {kind && device && <button type="button" className="btn big" disabled={busy} onClick={() => byFace(kind)}>{kind === 'face' ? <ScanFace size={20} /> : <FingerprintPattern size={20} />}用{faceName(kind)} 登录</button>}
-        {open.data?.signup && <p className="swap">{join ? '已经有账号？' : '还没有账号？'}<button type="button" className="link" onClick={() => (setJoin(!join), setWrong(''))}>{join ? '去登录' : '注册试用'}</button></p>}
+        {open.data?.signup && !desktop && <p className="swap">{join ? '已经有账号？' : '还没有账号？'}<button type="button" className="link" onClick={() => (setJoin(!join), setWrong(''))}>{join ? '去登录' : '注册试用'}</button></p>}
         <Support />
       </form>
     </div>

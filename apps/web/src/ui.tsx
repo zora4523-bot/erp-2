@@ -3,9 +3,10 @@ import { ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Searc
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type InputHTMLAttributes, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
-import { BACK, canGoBack, bars, goBack, nativeBars, useBack, useModal } from './native'
+import { BACK, canGoBack, bars, goBack, nativeBars, useBack, useLeave, useModal } from './native'
 import { ApiError, refresh, useGet, type Params, type Row } from './api'
 import { range } from './format'
+import { badCode, codeText } from './scan-text'
 
 // ---------- 小工具 ----------
 
@@ -83,6 +84,7 @@ const tell = () => ears.forEach((f) => f())
 const listen = (f: () => void) => (ears.add(f), () => void ears.delete(f))
 
 export function toast(text: string, kind: Toast['kind'] = 'ok') {
+  if (!text) return      // 用户自己选了“留下”之类的，不算出错
   const t = { id: Math.random(), text, kind }
   toasts = [...toasts.filter((x) => x.text !== text), t].slice(-3)
   tell()
@@ -382,7 +384,8 @@ function ComboDesk({ text, load, show, onPick, placeholder, onClear, onNew, onEn
       setAt((i) => Math.max(0, Math.min(rows.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1))))
     } else if (e.key === 'Enter') {
       e.preventDefault()
-      const typed = q.trim()
+      const typed = onEnter ? codeText(q) : q.trim()
+      if (onEnter && /^[!-~]+$/.test(typed) && badCode(typed)) return close(), toast('这条编码太长，没有查。请重扫，或者手工输入', 'bad')
       if (onEnter && /^\d{8,}$/.test(typed)) return close(), void onEnter(typed)      // 扫码枪：马上清空，紧接着扫下一个也不会混在一起
       if (onEnter && /^(?=.*\d)[\w-]{6,}$/.test(typed) && (await onEnter(typed))) return close()
       if (q !== term || isFetching) setRush(!!typed)
@@ -394,7 +397,7 @@ function ComboDesk({ text, load, show, onPick, placeholder, onClear, onNew, onEn
   }
   return (
     <span className="combo">
-      <input ref={input} className="input" role="combobox" aria-expanded={open} aria-controls={id} aria-label={placeholder} autoComplete="off" disabled={disabled} autoFocus={autoFocus} placeholder={text || placeholder} value={open ? q : text}
+      <input ref={input} className="input" role="combobox" data-code={onEnter ? '' : undefined} aria-expanded={open} aria-controls={id} aria-label={placeholder} autoComplete="off" disabled={disabled} autoFocus={autoFocus} placeholder={text || placeholder} value={open ? q : text}
         onFocus={() => !keep && setOpen(true)} onClick={() => setOpen(true)} onBlur={() => setTimeout(() => document.activeElement !== input.current && !list.current?.contains(document.activeElement) && close(), 120)}
         onChange={(e) => (setQ(e.target.value), setOpen(true))} onKeyDown={key} />
       {text && onClear && !open ? <button type="button" className="combo-x" aria-label="清空" onClick={onClear}><X size={15} /></button> : <ChevronDown size={16} className="combo-v" />}
@@ -469,7 +472,9 @@ export function FormSheet({ title, onClose, onSave, onDraft, children, wide, sav
     await refresh()
     onClose()
   })
-  const leave = async () => (!dirty.current || (await ask({ title: '不保存就关掉吗？', body: '刚才填的内容会丢掉。', ok: '关掉', danger: true }))) && onClose()
+  const sure = async () => !dirty.current || (await ask({ title: '不保存就关掉吗？', body: '刚才填的内容会丢掉。', ok: '关掉', danger: true })) === true
+  const leave = async () => (await sure()) && onClose()
+  useLeave(sure)
   return (
     <Sheet title={title} wide={wide} onClose={onClose} onLeave={leave} foot={<>{more}{onDraft && <button className="btn" disabled={busy} onClick={() => run(true)}>存草稿</button>}<span className="push" /><button className="btn" onClick={onClose}>取消</button><button className="btn main" disabled={busy} onClick={() => run()}>{busy ? '保存中…' : save}</button></>}>
       <form className="grid" onInput={() => (dirty.current = true)} onSubmit={(e) => (e.preventDefault(), e.stopPropagation(), run())}>{children}<button hidden /></form>

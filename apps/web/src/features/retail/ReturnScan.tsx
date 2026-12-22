@@ -2,6 +2,7 @@ import { Barcode, Check, CircleAlert, X } from 'lucide-react'
 import { Scan } from '../../mobile'
 import { useState, type RefObject } from 'react'
 import { big, plain, price, qty } from '../../format'
+import { codeText } from '../../scan-text'
 import { Badge } from '../../ui'
 import { formatAmbiguityTitle, type AmbiguousScan, type ScanCandidate } from './return-scan'
 
@@ -38,8 +39,8 @@ export function ReturnScan({
   const submitCurrent = () => {
     if (disabled) return
     const el = inputRef.current
-    const raw = el ? el.value : text
-    if (!raw.trim()) return
+    const raw = codeText(el ? el.value : text)
+    if (!raw) return
     if (el) el.value = ''
     setText('')
     onScan(raw)
@@ -60,6 +61,7 @@ export function ReturnScan({
             enterKeyHint="done"
             placeholder={small ? '扫条码或输商品编号回车' : '扫基本单位商品条码或输入原商品编号，回车录入'}
             aria-label="扫码录入退货商品"
+            data-code=""
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.keyCode === 229) return

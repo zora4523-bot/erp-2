@@ -45,7 +45,7 @@ flowchart TB
 | 页面里的工具 | React Router、TanStack Query、big.js、Lucide | 8.5.5、5.108.9、7.0.1、1.94.0 | 路由、接口缓存与重试、金额计算、图标。样式是手写 CSS |
 | 导出和条码 | html-to-image、JsBarcode、qrcode.react | 2.0.1、3.12.3、4.2.0 | 按需加载票据图片、标签条码和登录二维码 |
 | 手机 App | Capacitor | 9.2 | 把同一套页面装进 iOS（16 及以上）和安卓（8 及以上）App，两端共用页面和原生导航协议，扫码、打印、文件这些设备能力各自接入，见 [iOS App](/docs/ios/)、[安卓 App](/docs/android/) |
-| Windows 客户端 | Electron | 45 | 把同一套页面装进 Windows 程序，能直接打到指定的打印机 |
+| Windows 客户端 | Electron | 45.8.2 | 把同一套页面装进 Windows 程序，登录、请求、文件和打印由主进程代管，能直接打到指定的打印机，见 [Windows 客户端](/docs/windows/) |
 | 文档 | Hugo、OINK 主题 | 0.172.4、1.9.1 | 就是本站 |
 
 服务器依赖固定在 `apps/server/requirements.txt`，页面依赖固定在 `apps/web/package-lock.json`。页面已经打包成静态文件，由同一个程序发出。
@@ -137,6 +137,7 @@ flowchart TB
 | `ERP_API_DOCS` | 打开后可在 `/api/docs-ui` 看接口 | 关 |
 | `ERP_APP_ORIGINS` | 允许哪些 App 页面跨域调接口，逗号隔开 | `capacitor://localhost,https://localhost` |
 | `ERP_MIN_APP_VERSION` | App 低于这个版本就请用户升级 | 空，不检查 |
+| `ERP_MIN_WIN_VERSION` | Windows 客户端单独的最低版本，写成 `1.2.0`，更旧的停在升级页 | 空，等于 `1.0.0` |
 
 ## 部署和扩容
 

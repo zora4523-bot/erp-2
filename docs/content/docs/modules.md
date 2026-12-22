@@ -119,17 +119,17 @@ Capacitor 9 的工程，只是个壳：把 `apps/web` 打包好的页面装进�
 | `ui.tsx` | 表单弹窗、确认框、日期范围、分页等通用部件 |
 | `pages/` | 概览、企业、变更台账、用户、页面版本、操作审计、软件配置和登录 |
 
-## Windows 技术验证版 `apps/desktop`
+## Windows 客户端 `apps/desktop`
 
-这是[第一阶段的设备实验](/docs/windows/)。只有合成商品和样张，程序不连接业务接口。
+Electron 主进程，用 TypeScript 写。界面还是 `apps/web`，打包时一起放进安装包。各文件负责什么、怎么测试和打包，见 [Windows 客户端](/docs/windows/#代码怎么分)。
 
-| 文件 | 负责什么 |
+| 位置 | 负责什么 |
 |---|---|
-| `src/main.ts`、`src/preload.ts` | 单实例、随包资源、只读预览、受限的预览与系统打印接口 |
-| `src/ui.tsx`、`src/domain.ts` | 键盘输入、重码选择、样单行、以分为单位的合计和打印回调状态 |
-| `src/paper.ts` | 四类纸型、对账单、隐藏价格和内容高度换算 |
-| `src/proof.ts`、`tests/` | 已安装程序中的设备检查、自动测试和独立浏览器对照 |
-| `scripts/`、`packaging/` | 构建、测试 MSIX、验签、设备取样与原始结果复算 |
+| `src/` | 主进程：登录和请求、先登记再写入、草稿、打印、文件、提醒、窗口 |
+| `src/operations.json` | 页面能调的接口清单，由 `npm run operations` 从接口说明生成 |
+| `scripts/`、`packaging/` | 构建、打签名的 MSIX、`.appinstaller` 模板 |
+| `tests/*.test.mjs` | 主进程各块的单元测试 |
+| `tests/e2e/` | 真的开窗口走一遍，另有真实打印队列和性能测试 |
 
 ## 测试 `apps/server/tests`
 

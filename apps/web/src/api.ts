@@ -1,5 +1,6 @@
 import { QueryClient, useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { device } from './android'
+import { callDesktop, desktop, exportDesktop } from './desktop'
 import { iosVault } from './ios'
 import { credential, inApp, save, server, serverError } from './native'
 import * as update from './update'
@@ -56,15 +57,7 @@ export const REMINDERS = ['device-reminders'] as const
  * “没登录”“App 太旧”“有新页面”也在这里统一处理。网络不通时抛出 fetch 自己的错误，由调用的地方决定要不要重试。
  */
 async function send(method: string, path: string, body?: BodyInit, json = false, signal?: AbortSignal): Promise<Response> {
-  if (inApp && !server()) throw new ApiError(401, '请先填服务器地址')          // App 还没填地址，先去登录页
-  if (inApp && !credential.get() && !OPEN.has(path.split('?')[0])) throw new ApiError(401, '请先登录')      // 没凭证不用问服务器，服务器连不上时也能直接进登录页
-  if (serverError()) throw new ApiError(400, serverError())
-  const address = server(), session = credential.get()
-  const r = await fetch(address + '/api' + path, {
-    method, credentials, headers: headers(json, path !== '/logout'), body, signal, redirect: inApp ? 'error' : 'follow',
-    keepalive: !!(device || iosVault) && path === '/logout',
-  })
-  if (inApp && (address !== server() || session !== credential.get())) throw new ApiError(401, '登录状态已改变')
+  const r = desktop ? await relay(method, path, body) : await direct(method, path, body, json, signal)
   update.seen(r)
   if (r.status === 426) {      // 这一版被撤回了，或者太旧了：能换新页面就换，换不了再请他升级
     const b = await r.clone().json().catch(() => ({}))
@@ -74,8 +67,36 @@ async function send(method: string, path: string, body?: BodyInit, json = false,
   return r
 }
 
-/** 手机先发出注销请求，随即清除设备凭证。服务器无响应也能退回登录页。 */
+/** Windows 客户端：交给主进程去发。没到服务器的（status 0）在这里报错；只有查询断了网才抛出普通错误，让外面重试 */
+async function relay(method: string, path: string, body?: BodyInit): Promise<Response> {
+  const r = await callDesktop(method, path, body)
+  if (!r.status) {
+    if (method === 'GET' && r.body.code === 'network') throw new Error(r.body.error)
+    throw new ApiError(0, r.body.error, r.body)
+  }
+  if ('bytes' in r && r.bytes) return new Response(r.bytes, { status: r.status, headers: { 'content-type': r.type! } })
+  return new Response(JSON.stringify(r.body), { status: r.status, headers: { 'content-type': 'application/json' } })
+}
+
+async function direct(method: string, path: string, body?: BodyInit, json = false, signal?: AbortSignal): Promise<Response> {
+  if (inApp && !server()) throw new ApiError(401, '请先填服务器地址')          // App 还没填地址，先去登录页
+  if (inApp && !credential.get() && !OPEN.has(path.split('?')[0])) throw new ApiError(401, '请先登录')      // 没凭证不用问服务器，服务器连不上时也能直接进登录页
+  if (serverError()) throw new ApiError(400, serverError())
+  const address = server(), session = credential.get()
+  const r = await fetch(address + '/api' + path, {
+    method, credentials, headers: headers(json, path !== '/logout'), body, signal, redirect: inApp ? 'error' : 'follow',
+    keepalive: !!(device || iosVault) && path === '/logout',
+  })
+  if (inApp && (address !== server() || session !== credential.get())) throw new ApiError(401, '登录状态已改变')
+  return r
+}
+
+/**
+ * 手机先发出注销请求，随即清除设备凭证。服务器无响应也能退回登录页。
+ * Windows 客户端由主进程先问没保存的内容，再注销、换窗口；用户选了留下时 code 是 stay。
+ */
 export async function logout() {
+  if (desktop) return void (await api('POST', '/logout'))
   const revoking = send('POST', '/logout')
   if (device || iosVault) {
     // 本机先退出，给跨域请求留一次往返。不让离线或弱网拖住返回登录页。
@@ -151,7 +172,7 @@ export function isRetryableResponse(status: number, data: unknown): boolean {
  */
 export async function api<T = any>(method: string, path: string, body?: unknown, options?: ApiOptions): Promise<T> {
   const raw = body instanceof Blob
-  const safe = canRetryRequest(method, body, options)
+  const safe = desktop ? method === 'GET' : canRetryRequest(method, body, options)
   const address = server(), session = credential.get()
   for (let turn = 0; ; turn++) {
     if (inApp && (address !== server() || session !== credential.get())) throw new ApiError(401, '登录状态已改变')
@@ -160,14 +181,14 @@ export async function api<T = any>(method: string, path: string, body?: unknown,
       r = await send(method, path, body === undefined ? undefined : raw ? (body as Blob) : JSON.stringify(body), body !== undefined && !raw)
     } catch (e) {
       if (e instanceof ApiError) throw e
-      if (safe && turn < 3) {
+      if (safe && turn < (desktop ? 2 : 3)) {
         await wait(500 * 2 ** turn)
         continue
       }
       throw new ApiError(0, '网络不通，请检查网络后再试')
     }
     const data = r.headers.get('content-type')?.includes('json') ? await r.json() : {}
-    if (safe && turn < 7 && isRetryableResponse(r.status, data)) {
+    if (safe && turn < (desktop ? 2 : 7) && isRetryableResponse(r.status, data)) {
       await wait(Math.min(300 * 2 ** turn, 8000))
       continue
     }
@@ -255,6 +276,11 @@ export async function download(path: string, params?: Params) {
   const scope = dialogs.item(dialogs.length - 1) ?? document
   if (Array.from(scope.querySelectorAll('[data-filter-pending="true"]')).some(el => el.getClientRects().length)) {
     throw new ApiError(400, '筛选条件正在更新，请稍后再导出')
+  }
+  if (desktop) {
+    const r = await exportDesktop(path + query(params))
+    if (r.status !== 200) throw new ApiError(r.status, r.body.error ?? '导出失败', r.body)
+    return
   }
   const r = await file(path + query(params), '导出失败')
   const name = decodeURIComponent(r.headers.get('content-disposition')?.split("UTF-8''")[1] ?? '导出.xlsx')

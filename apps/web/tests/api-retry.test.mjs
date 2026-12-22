@@ -4,6 +4,7 @@ import test from 'node:test'
 
 const STUBS = {
   './android': `export const device = null`,
+  './desktop': `export const desktop = null, callDesktop = null, exportDesktop = null`,
   './ios': `export const iosVault = null`,
   './native': `
     export const credential = { get: () => null, async set() {} }

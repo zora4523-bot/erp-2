@@ -6,7 +6,8 @@ import { useBarcode } from '../peripherals'
 import { FieldPage, useFields, usePeople } from '../directory'
 import { addressOf, Attachments, Delivery, Expenses, type Expense } from './trade-options'
 import { Scan } from '../mobile'
-import { BACK, inApp, scope, useBack } from '../native'
+import { mirrorDraft } from '../desktop'
+import { BACK, inApp, mobile, scope, useBack, useKey, useLeave } from '../native'
 import { amount, big, half, money, packed, plain, price as showPrice, qty as showQty } from '../format'
 import { KINDS, REASONS } from '../kinds'
 import { useMe } from '../session'
@@ -123,7 +124,7 @@ function Open() {
     const product = item.data
     const storage = Number(search.get('warehouse'))
     if (!mine.some((w:Row) => w.id === storage)) return <Empty text="该仓库已停用或没有操作权限" />
-    if (product.batched && product.serialized && (inApp || phone)) return <Empty text="同时管理批次和串码的商品请转电脑盘点" />
+    if (product.batched && product.serialized && (mobile || phone)) return <Empty text="同时管理批次和串码的商品请转电脑盘点" />
     start.head.warehouse = storage
     start.lines = [{ uid:uid(),product:product.id,name:product.name,spec:product.spec,unit:product.unit,qty:'',price:'0',rate:'100',gift:false,note:'' }]
   } else if (!party) {
@@ -202,15 +203,17 @@ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; 
     if (!store) return
     const persist = () => {
       if (done.current) return
-      if (lines.length || scans.length) localStorage.setItem(store, JSON.stringify({ key, head, lines, scans }))
+      const content = lines.length || scans.length ? JSON.stringify({ key, head, lines, scans }) : null
+      if (content) localStorage.setItem(store, content)
       else localStorage.removeItem(store)
+      void mirrorDraft(type, store, content, (text) => toast(text, 'bad'))
     }
     const t = setTimeout(persist, 300)
     // 切到相机或退到后台时，最后一次修改可能还在等防抖计时器。
     const hide = () => { if (document.hidden) { clearTimeout(t); persist() } }
     if (inApp) document.addEventListener('visibilitychange', hide)
     return () => { clearTimeout(t); document.removeEventListener('visibilitychange', hide) }
-  }, [store, key, head, lines, scans])
+  }, [store, type, key, head, lines, scans])
 
   const factor = (l: Line) => sizeOf(info[l.product], l.unit, rootOf(from, l))
   const sums = lines.map((l) => {
@@ -248,7 +251,7 @@ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; 
   /** 改数量。盘点要记下什么时候数的、那时账上多少：数完以后又卖掉的，不会算成盘亏 */
   const tally = (l: Line, qty: string, stock = info[l.product]?.batched ? l.book : info[l.product]?.stock) => edit(l.uid, { qty, ...(count ? { at: Date.now(), book: stock } : {}) })
   const add = (p: Row, o: { unit?: string; move?: boolean; qty?:string; separate?:boolean } = {}) => {
-    if (count && (small || inApp) && p.batched && p.serialized) return toast('同时管理批次和串码的商品请转电脑盘点', 'bad')
+    if (count && (small || mobile) && p.batched && p.serialized) return toast('同时管理批次和串码的商品请转电脑盘点', 'bad')
     const large = sale ? settings.sale_large : settings.purchase_large
     const preset = k.party && ((sale ? p.sale_unit : p.buy_unit) || (large && p.units?.at(-1)?.name))
     const unit = count && p.serialized ? p.unit : o.unit || preset || p.unit, one = (r?: Root) => sizeOf(p, unit, r), linked = from?.lines.filter((r) => r.product === p.id) ?? []
@@ -278,7 +281,7 @@ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; 
       if (current.some(l => l.product === p.id && (count || l.unit === unit))) {
         throw new Error(`“${p.name}”已经在当前单据中，请先移除重复项。本次没有导入任何行。`)
       }
-      if (count && (small || inApp) && p.batched && p.serialized) throw new Error('同时管理批次和串码的商品请转电脑盘点')
+      if (count && (small || mobile) && p.batched && p.serialized) throw new Error('同时管理批次和串码的商品请转电脑盘点')
       const custom = priced && price !== undefined
       const quote = custom ? { price, rate: '100' } : linePriceOf(p, unit)
       return {
@@ -322,7 +325,7 @@ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; 
     if (!p) return true
     if (count && !fast && !await ask({ title:'加入盘点？',body:p.name+' '+p.spec+' · '+code,ok:'确认加入' })) return true
     const unit = p.units.find((u:Row) => u.barcode === code)
-    if (count && fast && !((small || inApp) && p.batched && p.serialized)) {
+    if (count && fast && !((small || mobile) && p.batched && p.serialized)) {
       record(code,p.name+' · '+(unit?.name ?? p.unit))
       const line = live.current.find((l) => l.product === p.id)
       const qty = big(unit?.factor ?? 1).div(line ? sizeOf(p,line.unit) : 1).round(Math.max(6, qtyDigits)).toFixed()
@@ -354,7 +357,7 @@ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; 
       if (r.rows.length < 500) break
     }
     const have = new Set(lines.map((l) => l.product)), fresh = rows.filter((p) => !have.has(p.id))
-    if ((small || inApp) && fresh.some((p) => p.batched && p.serialized)) throw new Error('有商品同时管理批次和串码，请转电脑盘点')
+    if ((small || mobile) && fresh.some((p) => p.batched && p.serialized)) throw new Error('有商品同时管理批次和串码，请转电脑盘点')
     setSeen((s) => ({ ...s, ...Object.fromEntries(fresh.map((p) => [p.id, p])) }))
     setLines((all) => [...all, ...fresh.map((p) => ({ uid: uid(), product: p.id, name: p.name, spec: p.spec, unit: p.unit, qty: '', price: '0', rate: '100', gift: false, note: '' }))])
     toast(fresh.length ? `列出了 ${fresh.length} 种有库存的商品，填上实际数量` : '有库存的商品都已经在单上了')
@@ -389,7 +392,7 @@ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; 
     if (miss) return jump(miss.uid, 'qty'), toast(`第 ${lines.indexOf(miss) + 1} 行“${miss.name}”没填数量`, 'bad')
     if (rows.length > 500) throw new Error('每张单最多 500 行，请分批开单')
     if (conversion && (!rows.some((l) => l.output) || !rows.some((l) => !l.output))) throw new Error('请分别选择原商品与新商品')
-    if ((small || inApp) && count && rows.some((l) => info[l.product]?.serialized && info[l.product]?.batched)) throw new Error('批次和串码并用时请转电脑盘点')
+    if ((small || mobile) && count && rows.some((l) => info[l.product]?.serialized && info[l.product]?.batched)) throw new Error('批次和串码并用时请转电脑盘点')
     if (redeem.gt(0) && (redeem.gt(big(who?.wallet)) || redeem.gt(total))) throw new Error('抵扣金额超过可用储值或本单金额')
     if (total.lt(0)) throw new Error('优惠不能比货款还多')
     if (canPay && back && paid.gt(due.minus(covered))) throw new ApiError(422, '退货须先抵原单欠款，本次最多退 ' + money(due.minus(covered).toString()))
@@ -432,21 +435,33 @@ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; 
 
   const busy = saving || uploading
   // 新开的单写了一半就要离开（点返回或右滑）：先问一句，存成草稿、不要了，还是继续写。手机上那份自动保存只管意外退出
+  const clean = () => done.current || (id ? head === start.head && lines === start.lines : !lines.length && !scans.length && head === start.head)
+  const leaving = async () => {
+    const pick = await ask({ title: '这张单还没保存', body: lines.length ? '存成草稿以后，在电脑上也能接着改。' : '还没添加商品，离开将丢失未保存的内容。', ok: lines.length ? '存成草稿' : '不要了', no: '继续写', other: lines.length ? '不要了' : undefined })
+    if (pick === true && lines.length) {
+      await save(false)
+      return done.current ? 'saved' : 'stay'
+    }
+    if (!pick) return 'stay'
+    done.current = true
+    if (store) {
+      localStorage.removeItem(store)
+      void mirrorDraft(type, store, null, () => {})
+    }
+    return 'dropped'
+  }
   const away = useBack(BACK.guard, () => {
     if (busy) return true
-    if (done.current || (id && head === start.head && lines === start.lines)) return false
-    if (!id && !lines.length && head === start.head) return false
-    void (async () => {
-      const pick = await ask({ title: '这张单还没保存', body: lines.length ? '存成草稿以后，在电脑上也能接着改。' : '还没添加商品，离开将丢失未保存的内容。', ok: lines.length ? '存成草稿' : '不要了', no: '继续写', other: lines.length ? '不要了' : undefined })
-      if (pick === true && lines.length) save(false)
-      else if (pick === 'other' || pick === true) {
-        done.current = true
-        if (store) localStorage.removeItem(store)
-        away()
-      }
-    })()
+    if (clean()) return false
+    void leaving().then((r) => r === 'dropped' && away())
     return true
   })
+  useLeave(async () => {
+    if (busy) return toast('正在保存，请稍等', 'bad'), false
+    return clean() || (await leaving()) !== 'stay'
+  })
+  useKey('Ctrl+S', () => busy || !!scanning || void save(false))
+  useKey('F2', () => find.current?.focus())
   const again = () => (setHead({ ...start.head, date: null, party: null, party_name: '', walkin:false, invoice:'',delivery:'',attachments:[],expenses:[],redeem:'',deposit:'',salesman:null,prepared_by:null,price_level:'', discount: '', fee: '', paid: '', full: false, note: '', address: '' }), setLines([]), setScans([]), setKey(newKey()), setRestored(false))
   const choose = (p: Row) => (set({ party: p.id, party_name: p.name, level: p.level, walkin:!!p.walkin, full:!!k.owe && !!(p.walkin || (sale ? settings.sale_fill : settings.purchase_fill)), address:addressOf(p),redeem:'',price_level:'' }), [0, 60].forEach((ms) => setTimeout(() => !live.current.length && find.current?.focus(), ms)))
 

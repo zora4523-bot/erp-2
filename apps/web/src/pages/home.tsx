@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { useGet, type Row } from '../api'
 import { big, money, qty, short } from '../format'
+import { prefs } from '../desktop'
 import { scope } from '../native'
 import { useCreateItems, useNav } from '../shell'
 import { useMe } from '../session'
@@ -12,7 +13,7 @@ type Layout = { simple: boolean; todo: boolean; stats: boolean; links: string[] 
 const defaults: Layout = { simple: false, todo: true, stats: true, links: ['/docs/sale/new','/docs/purchase/new','/stock','/cash'] }
 function read(key: string) {
   try {
-    const value = JSON.parse(localStorage.getItem(key) ?? 'null')
+    const value = JSON.parse(prefs.getItem(key) ?? 'null')
     if (Array.isArray(value?.links)) return value as Layout
   } catch { /* 使用默认布局 */ }
   return defaults
@@ -61,7 +62,7 @@ export function Home() {
       {draft && <Sheet title="自定义首页" onClose={() => setDraft(undefined)} foot={<>
         <button className="link" onClick={() => setDraft(defaults)}>重置</button><span className="push" />
         <button className="btn main" onClick={() => {
-          try { localStorage.setItem(key, JSON.stringify(draft)) } catch { toast('设备存储不足，下次将恢复默认布局', 'bad') }
+          try { prefs.setItem(key, JSON.stringify(draft)) } catch { toast('设备存储不足，下次将恢复默认布局', 'bad') }
           setLayout(draft)
           setDraft(undefined)
         }}>保存布局</button></>}>

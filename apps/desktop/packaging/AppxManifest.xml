@@ -1,24 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 花括号里的由 scripts/package.mjs 填。Name 和 Publisher 定了就不能改，改了就成了另一个程序，覆盖不了旧版 -->
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
- xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
- xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
- IgnorableNamespaces="uap rescap">
- <Identity Name="ERP2.Windows.Stage1" ProcessorArchitecture="x64"
-  Publisher="CN=ERP2 Windows Stage1 Lab" Version="1.0.6.0"/>
- <Properties>
-   <DisplayName>ERP 2 技术验证</DisplayName>
-   <PublisherDisplayName>ERP 2 测试</PublisherDisplayName>
-   <Logo>Assets\Store.png</Logo>
- </Properties>
- <Dependencies>
-   <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.26200.0" MaxVersionTested="10.0.26300.0"/>
- </Dependencies>
- <Resources><Resource Language="zh-cn"/><Resource Language="en-us"/></Resources>
- <Applications>
-   <Application Id="Lab" Executable="ERP2Lab.exe" EntryPoint="Windows.FullTrustApplication">
-     <uap:VisualElements DisplayName="ERP 2 技术验证" Description="离线样单与设备验证"
-      BackgroundColor="#122F37" Square150x150Logo="Assets\Tile.png" Square44x44Logo="Assets\Icon.png"/>
-   </Application>
- </Applications>
- <Capabilities><rescap:Capability Name="runFullTrust"/></Capabilities>
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap rescap">
+  <Identity Name="{id}" Publisher="{publisher}" Version="{version}" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>{name}</DisplayName>
+    <PublisherDisplayName>ERP 2</PublisherDisplayName>
+    <Logo>Assets\store.png</Logo>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.26200.0" MaxVersionTested="10.0.26300.0" />
+  </Dependencies>
+  <Resources>
+    <Resource Language="zh-CN" />
+  </Resources>
+  <Applications>
+    <Application Id="ERP2" Executable="ERP2.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="{name}" Description="进货、销售、库存、收付款" BackgroundColor="#1b62c9"
+        Square150x150Logo="Assets\tile.png" Square44x44Logo="Assets\icon.png" />
+    </Application>
+  </Applications>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
 </Package>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 打开程序时查有没有新版本，有就提示。不强制，也不在后台换掉正在用的程序 -->
+<AppInstaller xmlns="http://schemas.microsoft.com/appx/appinstaller/2021" Uri="{update}" Version="{version}">
+  <MainPackage Name="{id}" Publisher="{publisher}" Version="{version}" ProcessorArchitecture="x64" Uri="{msix}" />
+  <UpdateSettings>
+    <OnLaunch HoursBetweenUpdateChecks="0" ShowPrompt="true" UpdateBlocksActivation="false" />
+  </UpdateSettings>
+</AppInstaller>

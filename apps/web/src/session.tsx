@@ -1,5 +1,6 @@
-import { createContext, useContext, useLayoutEffect, type ReactNode } from 'react'
+import { createContext, lazy, Suspense, useCallback, useContext, useLayoutEffect, type ReactNode } from 'react'
 import { useGet } from './api'
+import { desktop } from './desktop'
 import { changeServer, noBars, serverEditable } from './native'
 import { tillMidnight } from './format'
 import { Loading } from './ui'
@@ -36,15 +37,19 @@ export type Me = {
   }
 }
 
+const Cover = lazy(() => import('./desktop-ui').then((m) => ({ default: m.Cover })))
 const Box = createContext<Me | null>(null)
 
 /** 查当前登录的人。没登录时 children 收到 null。 */
 export function Session({ children }: { children: (me: Me | null) => ReactNode }) {
-  const { data, isPending, error, refetch } = useGet<Me | null>('/me', undefined, { stale: 60_000, every: (d) => (d?.company ? tillMidnight(d.company.now) : false) })
+  const { data, isPending, error, refetch, isRefetchError } = useGet<Me | null>('/me', undefined, { stale: 60_000, every: (d) => (d?.company ? tillMidnight(d.company.now) : false) })
+  const again = useCallback(() => void refetch(), [refetch])
   if (isPending) return <Loading full />
   if (error && error.status !== 401) return <SessionError message={error.message} retry={refetch} />
   const me = error ? null : data ?? null
-  return <Box.Provider value={me}>{children(me)}</Box.Provider>
+  const page = <Box.Provider value={me}>{children(me)}</Box.Provider>
+  // 桌面端核对不了身份时先遮住，别让人对着旧内容操作
+  return desktop ? <Suspense fallback={<Loading full />}><Cover on={isRefetchError && !!me?.company} retry={again}>{page}</Cover></Suspense> : page
 }
 
 function SessionError({ message, retry }: { message: string; retry: () => void }) {

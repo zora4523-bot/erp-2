@@ -20,6 +20,7 @@ import {
 } from '../features/exchange/model'
 import { big, day, money, plain, qty, time } from '../format'
 import { STATUS } from '../kinds'
+import { codeText } from '../scan-text'
 import { useMe } from '../session'
 import { ask, Badge, Combo, Empty, Field, List, Loading, Num, Page, Pick, Range, Search, Sheet, Text, toast, useFilters, useNarrow, useSame, useSubmit, type Column } from '../ui'
 
@@ -586,12 +587,13 @@ function ExchangeForm({ initial, onClose, onSaved }: { initial?: ExchangeDraftSe
               value={scanText}
               placeholder="扫基本单位条码回车添加"
               aria-label="扫条码回车添加商品"
+              data-code=""
               autoComplete="off"
               onChange={(e) => setScanText(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
                 e.preventDefault()
-                const code = scanText.trim()
+                const code = codeText(scanText)
                 if (!code) return
                 setScanText('')
                 void scanBarcode(code)

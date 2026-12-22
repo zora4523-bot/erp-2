@@ -1,6 +1,6 @@
 import { useLayoutEffect, type RefObject } from 'react'
 import { useOutletContext } from 'react-router'
-import { BACK, useBack } from './native'
+import { BACK, useBack, useLeave } from './native'
 
 export type ExitGuard = RefObject<(() => boolean) | null>
 
@@ -13,4 +13,5 @@ export function useExitGuard(block: () => boolean) {
     return () => { if (guard.current === block) guard.current = null }
   }, [guard, block])
   useBack(BACK.guard, block)
+  useLeave(() => !block())
 }

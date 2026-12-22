@@ -20,6 +20,7 @@ SUITES += bundles
 SUITES += sales_activity
 SUITES += return_import
 SUITES += combined_schema integrated_business
+SUITES += desktop
 SUITES += acceptance_batches books business demo directory portal printing tracking trade vouchers ops_governance ops_config ops_integration ops_security
 PORT ?= 1313
 HOST ?= 127.0.0.1
@@ -27,10 +28,10 @@ APP_PORT ?= 8000
 OPS_PORT ?= 8001
 WEB_VERSION = $(shell python3 -c 'import json; print(json.load(open("apps/web/package.json"))["version"])')
 
-.PHONY: help app app-setup web ops-web ops-user ios android android-check android-device android-release win-check win-package win-device bundle bundle-sign test test-app test-web test-migrations api api-check docs serve verify
+.PHONY: help app app-setup web ops-web ops-user ios android android-check android-device android-release win-check win-package win-release win-device bundle bundle-sign test test-app test-web test-migrations api api-check docs serve verify
 
 help:
-	@printf '%s\n' 'make app-setup           安装进销存要用的东西（只要一次）' 'make app                 打开进销存和运营后台，带示例数据' 'make ops-user PHONE=… NAME=… ROLE=admin  建本机运营后台账号，要先开着 make app' 'make -j6 test-app        进销存的全部测试' 'make test-web            前端业务规则测试' 'make test-migrations     跨工作树迁移检查' 'make web                 改过客户页面以后重新打包' 'make ops-web             改过运营后台页面以后重新打包' 'make ios                 打测试包：打包页面、装进 iOS 工程并打开 Xcode' 'make android             生成安卓调试 APK' 'make android-check       安卓单元测试和 lint' 'make android-device      已连接的模拟器上运行安卓测试' 'make android-release     固定 VITE_SERVER，生成未签名 APK 和 AAB' 'make win-check           构建 Windows 技术验证版并跑单元测试' 'make win-package         Windows x64 上打包和验签' 'make win-device          已安装测试版的 Windows 桌面验证' 'make bundle              打远程下发的页面包 .lab/bundle-版本号.zip；正式包加 SERVER=https://域名' 'make bundle-sign KEY=…   用私钥文件给页面包签名' 'make api                 改过接口以后重新导出接口说明' 'make serve               本地文档站' 'make docs / make verify  生成文档站 / 测试、核对接口说明并检查文档'
+	@printf '%s\n' 'make app-setup           安装进销存要用的东西（只要一次）' 'make app                 打开进销存和运营后台，带示例数据' 'make ops-user PHONE=… NAME=… ROLE=admin  建本机运营后台账号，要先开着 make app' 'make -j6 test-app        进销存的全部测试' 'make test-web            前端业务规则测试' 'make test-migrations     跨工作树迁移检查' 'make web                 改过客户页面以后重新打包' 'make ops-web             改过运营后台页面以后重新打包' 'make ios                 打测试包：打包页面、装进 iOS 工程并打开 Xcode' 'make android             生成安卓调试 APK' 'make android-check       安卓单元测试和 lint' 'make android-device      已连接的模拟器上运行安卓测试' 'make android-release     固定 VITE_SERVER，生成未签名 APK 和 AAB' 'make win-check           构建 Windows 客户端并跑单元测试' 'make win-device          真的开窗口走一遍（Mac 上也能跑）' 'make win-package         Windows x64 上生成签名的测试安装包' 'make win-release         Windows x64 上生成正式安装包和 .appinstaller' 'make bundle              打远程下发的页面包 .lab/bundle-版本号.zip；正式包加 SERVER=https://域名' 'make bundle-sign KEY=…   用私钥文件给页面包签名' 'make api                 改过接口以后重新导出接口说明' 'make serve               本地文档站' 'make docs / make verify  生成文档站 / 测试、核对接口说明并检查文档'
 
 app-setup:
 	"$(PYTHON)" -m venv .venv-app
@@ -116,6 +117,9 @@ win-check:
 win-package:
 	cd apps/desktop && npm run win:package
 
+win-release:
+	cd apps/desktop && npm run win:release
+
 win-device:
 	cd apps/desktop && npm run win:device
 
@@ -144,9 +148,11 @@ test-app-%:
 
 api:
 	"$(APP_PY)" -B tools/app_openapi.py
+	node apps/desktop/scripts/operations.mjs
 
 api-check:
 	"$(APP_PY)" -B tools/app_openapi.py --check
+	node apps/desktop/scripts/operations.mjs --check
 
 docs:
 	sh tools/docs.sh build

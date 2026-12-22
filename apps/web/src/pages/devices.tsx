@@ -1,12 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { device, input, radio, type LinkState, type Peer, type Transport } from '../android'
 import { api, ApiError, newKey, post, put, refresh, useGet, type Row } from '../api'
+import { desktop, prefs } from '../desktop'
 import { time } from '../format'
 import { KINDS } from '../kinds'
 import { initialPda, planFor, readOption, useBarcode, usePeripheralKey, type PrinterPlan } from '../peripherals'
 import { type Settings, useMe } from '../session'
-import { ask, Badge, Empty, Field, FormSheet, Page, Pager, Pick, Sheet, Text, Toggle, toast, useSame, useSubmit } from '../ui'
+import { ask, Badge, Empty, Field, FormSheet, Loading, Page, Pager, Pick, Sheet, Text, Toggle, toast, useSame, useSubmit } from '../ui'
+
+const PrinterPairs = lazy(() => import('./desktop-print').then((m) => ({ default: m.PrinterPairs })))
 
 function Handheld() {
   const key = usePeripheralKey() + 'pda'
@@ -16,7 +19,7 @@ function Handheld() {
   useBarcode(show, true, false, saved)
   const [save, busy] = useSubmit(async () => {
     await input!.listen(config)
-    localStorage.setItem(key, JSON.stringify(config))
+    prefs.setItem(key, JSON.stringify(config))
     commit(config)
     show('')
     toast(config.enabled ? '已启用，请扫描测试' : '已关闭')
@@ -423,7 +426,7 @@ function Configuration({ labels, plan, update, sending = false }: Options & { la
   const modes: [string, string][] = []
   if (!labels && !sending) modes.push(['system', '系统打印'])
   if (radio) modes.push(['bluetooth', '蓝牙直连'])
-  if (can('print.cloud')) modes.push(['cloud', '云打印盒子'])
+  if (can('print.cloud') && !desktop) modes.push(['cloud', '云打印盒子'])
   return (
     <div className="grid">
       {!!modes.length && (
@@ -531,7 +534,7 @@ function DefaultPrinter({ type }: { type: string }) {
   const { can, settings } = useMe()
   const [plan, set] = useState(() => {
     const p = planFor(key, type)
-    if ((p.mode === 'cloud' && !can('print.cloud')) || (p.mode === 'bluetooth' && !radio)) {
+    if ((p.mode === 'cloud' && (desktop || !can('print.cloud'))) || (p.mode === 'bluetooth' && !radio)) {
       p.mode = type !== 'label' ? 'system' : radio ? 'bluetooth' : 'cloud'
     }
     return p
@@ -543,7 +546,7 @@ function DefaultPrinter({ type }: { type: string }) {
       if (!plan.box || !(await api('GET', '/print/boxes')).rows.some((v: Row) => v.id === plan.box && v.online))
         throw new ApiError(422, '请选择在线的打印盒子')
     }
-    localStorage.setItem(key + type, JSON.stringify(plan))
+    prefs.setItem(key + type, JSON.stringify(plan))
     toast('已保存该业务在本机的打印设置')
   })
   if (type === 'label' && !radio && !can('print.cloud')) return <p>请使用安卓蓝牙或取得云打印权限。</p>
@@ -558,7 +561,7 @@ function DefaultPrinter({ type }: { type: string }) {
           className="btn"
           onClick={async () => {
             if (!(await ask({ title: '还原此业务的打印设置？', ok: '还原' }))) return
-            localStorage.removeItem(key + type)
+            prefs.removeItem(key + type)
             set(planFor(key, type))
             toast('已还原本机设置')
           }}
@@ -579,7 +582,7 @@ export default function Devices() {
       <section className="card pad stack">
         <div className="row">
           <h2>默认打印设置</h2>
-          <Pick aria-label="业务类型" value={type} options={PRINTER_TYPES} onChange={set} />
+          <Pick aria-label="业务类型" value={type} options={desktop ? PRINTER_TYPES.filter(([k]) => k !== 'label') : PRINTER_TYPES} onChange={set} />
         </div>
         <DefaultPrinter key={type} type={type} />
         {can('setting.edit') && (
@@ -588,14 +591,15 @@ export default function Devices() {
           </button>
         )}
         {editing && <Headings onClose={() => edit(false)} />}
-        {can('stock.view') && (
+        {!desktop && can('stock.view') && (
           <p>
             <Link to="/labels">选择商品打印标签</Link>
           </p>
         )}
       </section>
-      {(can('print.cloud') || can('setting.edit')) && <Boxes />}
-      {can('print.cloud') && <Jobs />}
+      {desktop && <Suspense fallback={<Loading />}><PrinterPairs /></Suspense>}
+      {!desktop && (can('print.cloud') || can('setting.edit')) && <Boxes />}
+      {!desktop && can('print.cloud') && <Jobs />}
       {input && <Handheld />}
     </Page>
   )

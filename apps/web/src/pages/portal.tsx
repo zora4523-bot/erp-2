@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useLocation } from 'react-router'
 import { ScanLine } from 'lucide-react'
 import { device } from '../android'
+import { desktop } from '../desktop'
 import { post, refresh, useGet, type Row } from '../api'
 import { time } from '../format'
 import { useMe } from '../session'
@@ -128,7 +129,8 @@ function Article({ item }: { item: Row }) {
           ),
         )}
       {item.url && !url && <p className="bad">内容地址无效，请联系发布人。</p>}
-      {url && (item.kind === 'video' ? (
+      {url && desktop && <p className="soft">客户端不打开外部内容，请在浏览器里访问 <span className="wrap">{url.href}</span></p>}
+      {url && !desktop && (item.kind === 'video' ? (
         <>
           <video controls playsInline preload="metadata" src={url.href} onError={() => setFailed(true)} />
           {failed && <p className="bad">视频无法播放，请检查网络或联系发布人核对文件格式。</p>}

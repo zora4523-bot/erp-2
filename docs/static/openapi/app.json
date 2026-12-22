@@ -648,6 +648,17 @@
      "company": {
       "title": "Company",
       "type": "integer"
+     },
+     "expected_company": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Expected Company"
      }
     },
     "required": [
@@ -2031,6 +2042,17 @@
       "title": "Company",
       "type": "integer"
      },
+     "expected_company": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Expected Company"
+     },
      "password": {
       "anyOf": [
        {
@@ -2675,6 +2697,33 @@
      "password"
     ],
     "title": "LoginIn",
+    "type": "object"
+   },
+   "LookupIn": {
+    "properties": {
+     "key": {
+      "maxLength": 64,
+      "minLength": 8,
+      "pattern": "^[0-9A-Za-z-]+$",
+      "title": "Key",
+      "type": "string"
+     },
+     "kind": {
+      "enum": [
+       "doc",
+       "cash",
+       "voucher",
+       "invoice"
+      ],
+      "title": "Kind",
+      "type": "string"
+     }
+    },
+    "required": [
+     "kind",
+     "key"
+    ],
+    "title": "LookupIn",
     "type": "object"
    },
    "MemberEdit": {
@@ -7932,6 +7981,66 @@
     "summary": "清除指定商品的等级价",
     "tags": [
      "客户和供应商"
+    ]
+   }
+  },
+  "/api/desktop/capabilities": {
+   "get": {
+    "description": "不用登录。客户端开机先问一次：约定版本不认识、版本太旧就停在升级页，不往下走。",
+    "operationId": "capabilities_api_desktop_capabilities_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Windows 客户端启动时核对约定版本和最低版本",
+    "tags": [
+     "登录和员工"
+    ]
+   }
+  },
+  "/api/desktop/lookup": {
+   "post": {
+    "description": "没收到回复的那次提交到底存上没有。只查本人提交的，只给单号和状态，不改任何数据。\n\nnot_found 只说明在本人能查的范围里没有这个编号，不能当成“一定没存上”：请求可能还在路上。\n别人提交过同一个编号也答 not_found，不透露那张单存在。",
+    "operationId": "lookup_api_desktop_lookup_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/LookupIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Windows 客户端断网后按原编号核对本人提交的单据",
+    "tags": [
+     "登录和员工"
     ]
    }
   },

@@ -1,32 +1,23 @@
 /**
  * 网页、iOS、安卓、Windows 共用一套页面，和平台有关的事都在这里：在哪个平台、连哪台服务器、登录凭证放哪、
  * 文件怎么存、怎么打印、要不要升级、返回交给谁、手机的原生导航栏和标签栏显示什么。页面里别的地方不判断平台，只调这里。
- * 手机 App 用 Capacitor 打包；Windows 客户端用 Electron 打包，它的预加载脚本会放一个 window.erpDesktop。
+ * 手机 App 用 Capacitor 打包；Windows 客户端用 Electron 打包，请求、登录和文件都在主进程，见 desktop.ts。
  */
 import { device, printer, saveDocument, validServer } from './android'
 import { airPrint, iosFiles, iosVault } from './ios'
 import { writeDocument } from './native-file'
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core'
 import { useEffect, useRef, useSyncExternalStore } from 'react'
-
-/** Windows 客户端提供的本机能力，见 apps/desktop */
-interface DesktopBridge {
-  save?(data: ArrayBuffer, name: string): Promise<boolean>
-  print?(): Promise<boolean>
-}
-
-declare global {
-  interface Window {
-    erpDesktop?: DesktopBridge
-  }
-}
+import { desktop } from './desktop'
 
 export type Platform = 'web' | 'ios' | 'android' | 'desktop'
 
-export const platform: Platform = window.erpDesktop ? 'desktop' : Capacitor.isNativePlatform() ? (Capacitor.getPlatform() === 'ios' ? 'ios' : 'android') : 'web'
+export const platform: Platform = desktop ? 'desktop' : Capacitor.isNativePlatform() ? (Capacitor.getPlatform() === 'ios' ? 'ios' : 'android') : 'web'
 
 /** 在 App 里：页面和服务器不在同一个地址，登录不靠 Cookie，靠自己保管的凭证 */
 export const inApp = platform !== 'web'
+/** 在手机 App 里 */
+export const mobile = platform === 'ios' || platform === 'android'
 const sessionStore = device ?? iosVault
 
 export const appVersion = __APP_VERSION__
@@ -40,11 +31,12 @@ const TOKEN = 'erp.token'
  * 能不能在 App 里改服务器地址。正式包打包时写死服务器（VITE_SERVER），客户改不了，也就不会被人指到假服务器上；
  * 测试包（VITE_SERVER_EDITABLE=1）或者没写服务器时，登录页可以改，给开发和实施人员连测试服务器用。
  */
-export const serverEditable = inApp && (import.meta.env.VITE_SERVER_EDITABLE === '1' || !import.meta.env.VITE_SERVER)
+export const serverEditable = mobile && (import.meta.env.VITE_SERVER_EDITABLE === '1' || !import.meta.env.VITE_SERVER)
 
-/** 连哪台服务器。网页就是自己所在的那台 */
+/** 连哪台服务器。网页就是自己所在的那台；Windows 客户端的地址在主进程里，页面只拿到一个代号 */
 export function server(): string {
   if (!inApp) return ''
+  if (desktop) return 'windows'
   return (serverEditable ? localStorage.getItem(SERVER) : null) ?? import.meta.env.VITE_SERVER ?? ''
 }
 
@@ -70,23 +62,8 @@ export const scope = () => (inApp ? server() + '|' : '')
 
 // ---------- 凭证 ----------
 
-/**
- * Windows 客户端把凭证连同它所属的服务器一起存，只交给那一台。
- * iOS 和安卓的凭证交给原生存储，按服务器隔离。
- */
-function stored(): string | null {
-  const raw = localStorage.getItem(TOKEN)
-  if (!raw) return null
-  if (!raw.startsWith('{')) return raw      // 旧版存的是光秃秃的凭证，就是当时连的这一台的
-  try {
-    const v = JSON.parse(raw)
-    if (v.server === server() && typeof v.token === 'string') return v.token
-  } catch { /* 坏了就当没有 */ }
-  localStorage.removeItem(TOKEN)
-  return null
-}
-
-let token = platform === 'desktop' ? stored() : null
+/** iOS 和安卓的凭证交给原生存储，按服务器隔离。Windows 客户端的凭证只在主进程的内存里，页面这边永远是空的。 */
+let token: string | null = null
 let tokenServer = server()
 let debug = false
 
@@ -117,13 +94,11 @@ export function serverError() {
 export const credential = {
   get: () => server() === tokenServer ? token : null,
   async set(value: string | null) {
-    if (!inApp) return
+    if (!mobile) return
     const address = server()
     token = null
     if (sessionStore) await sessionStore.store({ server: address, token: value })
-    else if (platform === 'ios' && value) throw new Error('请更新 iOS App 后再登录')
-    else if (value) localStorage.setItem(TOKEN, JSON.stringify({ server: address, token: value }))
-    else localStorage.removeItem(TOKEN)
+    else if (value) throw new Error(platform === 'ios' ? '请更新 iOS App 后再登录' : '请更新 App 后再登录')
     tokenServer = address
     token = value
   },
@@ -143,8 +118,9 @@ export async function save(blob: Blob, name: string) {
   if (device) return saveDocument(blob, name)
   if (iosFiles) return writeDocument(iosFiles, blob, name)
   if (platform === 'ios') throw new Error('请更新 iOS App 后再保存文件')
-  if (window.erpDesktop?.save) {
-    await window.erpDesktop.save(await blob.arrayBuffer(), name)
+  if (desktop) {
+    const r = await desktop.output.saveImage(name, await blob.arrayBuffer())
+    if (r.status !== 200) throw new Error(r.body.error)
     return
   }
   const url = URL.createObjectURL(blob)
@@ -155,13 +131,12 @@ export async function save(blob: Blob, name: string) {
 
 /**
  * 打印当前页面，返回是不是真的交给了打印，交给了才记一次打印。
- * 网页用浏览器打印，Windows 打给选好的打印机。安卓和 iOS 等待系统接单或小票写入，取消不计数。
+ * 网页用浏览器打印，Windows 客户端走 pages/desktop-print.tsx，不经过这里。安卓和 iOS 等待系统接单或小票写入，取消不计数。
  */
 export async function print(receipt?: { lines: string[]; width: number }): Promise<boolean> {
   if (printer) return (await printer.print(receipt ?? {})).submitted
   if (airPrint) return (await airPrint.print()).submitted
   if (platform === 'ios') throw new Error('请更新 iOS App 后再打印')
-  if (window.erpDesktop?.print) return window.erpDesktop.print()
   if (inApp) return false
   window.print()
   return true
@@ -217,6 +192,59 @@ export function useBack(level: number, run: () => boolean) {
     return () => void backs.splice(backs.indexOf(b), 1)
   }, [level])
   return () => goBack(self.current)
+}
+
+// ---------- 离开 ----------
+
+/**
+ * Windows 客户端关窗口、退出登录、换企业之前，主进程会问页面能不能走。填了一半的页面在这里登记要怎么问：
+ * 返回 true 可以走，false 留下。网页和手机没有人来问，登记了也不起作用。
+ */
+type Leave = () => boolean | Promise<boolean>
+const leaves: { ask: Leave }[] = []
+
+export function useLeave(ask: Leave) {
+  const latest = useRef(ask)
+  useEffect(() => {
+    latest.current = ask
+  })
+  useEffect(() => {
+    const one = { ask: () => latest.current() }
+    leaves.push(one)
+    return () => void leaves.splice(leaves.indexOf(one), 1)
+  }, [])
+}
+
+/** 从最上面一层问起，有一层要留下就不走 */
+export async function mayLeave() {
+  for (const { ask } of [...leaves].reverse()) if (!(await ask())) return false
+  return true
+}
+
+/**
+ * Windows 客户端的快捷键。正在打拼音、按住不放、开着弹窗、别处已经处理过，都不响应；Esc 还要先让给展开的下拉列表和菜单。
+ * Ctrl 组合键在不能用的时候也拦下来，免得落到浏览器自己的动作上。
+ */
+export function useKey(key: 'F2' | 'Escape' | 'Ctrl+S' | 'Ctrl+P', run: () => void) {
+  const latest = useRef(run)
+  useEffect(() => {
+    latest.current = run
+  })
+  useEffect(() => {
+    if (!desktop) return
+    const ctrl = key.startsWith('Ctrl+'), name = key.replace('Ctrl+', '').toLowerCase()
+    const press = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== name || e.ctrlKey !== ctrl || e.altKey || e.shiftKey || e.metaKey) return
+      if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return
+      if (key !== 'Escape') e.preventDefault()
+      if (key === 'Escape' && e.target instanceof HTMLInputElement && e.target.type === 'search' && e.target.value) return      // 先清空搜索框
+      if (e.repeat || document.querySelector('dialog[open]')) return
+      if (key === 'Escape' && document.querySelector('[role=combobox][aria-expanded="true"], .menu > [aria-expanded="true"]')) return      // 先收起下拉列表
+      latest.current()
+    }
+    document.addEventListener('keydown', press)
+    return () => document.removeEventListener('keydown', press)
+  }, [key])
 }
 
 // ---------- 手机的原生导航栏和标签栏 ----------

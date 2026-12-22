@@ -8,7 +8,7 @@
 import { Capacitor, registerPlugin, WebView } from '@capacitor/core'
 import { useEffect } from 'react'
 import { useLocation } from 'react-router'
-import { appVersion, credential, inApp, needUpgrade, platform, server } from './native'
+import { appVersion, credential, inApp, mobile, needUpgrade, platform, server } from './native'
 
 interface UpdaterPlugin {
   info(): Promise<{ native: number; path: string }>
@@ -20,7 +20,7 @@ interface UpdaterPlugin {
 /** 下载好、还没试的版本。不存文件夹路径：App 升级后沙盒路径会变，换之前现问外壳（旧版存的 path 不看） */
 type Next = { version: string }
 
-const Updater = inApp && Capacitor.isPluginAvailable('Updater') ? registerPlugin<UpdaterPlugin>('Updater') : null
+const Updater = mobile && Capacitor.isPluginAvailable('Updater') ? registerPlugin<UpdaterPlugin>('Updater') : null
 const running = appVersion
 /** 原生外壳的级别，页面靠它知道外壳能做什么。没有下发功能的外壳算 0，服务器就不给它新页面 */
 export let native = 0

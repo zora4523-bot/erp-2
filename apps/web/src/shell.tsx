@@ -1,17 +1,21 @@
-import { Bell, BookOpen, CalendarClock, ContactRound, FileCheck2, Layers3, MonitorCheck, PackageOpen, PanelsTopLeft, Printer, ScanBarcode, Tags, Wrench, ArrowLeftRight, Boxes, ChartColumn, ChevronDown, ClipboardCheck, HandCoins, History, House, KeyRound, LayoutGrid, LogOut, Package, PackageMinus, PackagePlus, Plus, ReceiptText, Settings, ShoppingCart, Store, TrendingUp, Truck, Undo2, UserCog, Users, Wallet, type LucideIcon } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ArrowDownToLine, Bell, BookOpen, CalendarClock, ContactRound, FileCheck2, Layers3, MonitorCheck, PackageOpen, PanelsTopLeft, Printer, ScanBarcode, Tags, Wrench, ArrowLeftRight, Boxes, ChartColumn, ChevronDown, ClipboardCheck, ClipboardList, HandCoins, History, House, KeyRound, LayoutGrid, LogOut, Package, PackageMinus, PackagePlus, Plus, ReceiptText, Settings, ShoppingCart, Store, TrendingUp, Truck, Undo2, UserCog, Users, Wallet, type LucideIcon } from 'lucide-react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ExitGuard } from './use-exit-guard'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
-import { client, logout, post, useGet } from './api'
+import { ApiError, client, logout, post, useGet } from './api'
 import { money, qty } from './format'
+import { desktop, useDesktop } from './desktop'
 import { left, renewFace, turnOffFace, turnOnFace } from './face'
 import { Reminders } from './mobile'
-import { appVersion, BACK, canGoBack, bars, face, faceName, nativeBars, setTabs, useBack, useTabClick, type FaceKind, type Tab } from './native'
+import { appVersion, BACK, canGoBack, bars, face, faceName, goBack, nativeBars, setTabs, useBack, useKey, useTabClick, type FaceKind, type Tab } from './native'
 import { businessPages } from './features/business-pages'
 import { useMe } from './session'
 import { Notice, Support, useInfo } from './support'
 import { Badge, Field, FormSheet, Menu, Page, Sheet, Text, Toggle, toast, useNarrow } from './ui'
 import { native } from './update'
+
+const Life = lazy(() => import('./desktop-ui').then((m) => ({ default: m.Life })))
+const PendingCount = lazy(() => import('./desktop-ui').then((m) => ({ default: m.PendingCount })))
 
 type Item = { to: string; name: string; icon: LucideIcon; perm?: string[] }
 
@@ -57,6 +61,7 @@ const NAV: { title?: string; items: Item[] }[] = [
   ] },
   { title: '我的', items: [
     { to: '/messages', name: '消息与帮助', icon: Bell },
+    { to: '/pending', name: '待核对', icon: ClipboardList },
     { to: '/pair', name: '电脑登录', icon: MonitorCheck },
     { to: '/devices', name: '扫码与打印', icon: Printer },
     { to: '/service', name: '会员服务', icon: ContactRound, perm: ['owner'] },
@@ -72,12 +77,15 @@ const NAV: { title?: string; items: Item[] }[] = [
   ] },
 ]
 
+/** Windows 客户端多一个“待核对”，少扫码授权和标签打印（要用手机） */
+const here = ({ to }: Item) => (desktop ? to !== '/pair' && to !== '/labels' : to !== '/pending')
+
 /** 报表和管理要全部满足，其他的有一项就显示 */
 export function useNav() {
   const me = useMe(), { can, cost, own, company } = me
   const ok = (p: string) => (p === 'owner' ? company.member.role === 'owner' : p === 'cost' ? cost : p === 'all' ? !own : p === 'whole' ? me.whole : can(p))
   return NAV.map(g => {
-    const items = g.items.filter(i => !i.perm || (g.title === '报表' ? i.perm.every(ok) : i.perm.some(ok)))
+    const items = g.items.filter(here).filter(i => !i.perm || (g.title === '报表' ? i.perm.every(ok) : i.perm.some(ok)))
     const extra = businessPages.filter(p => p.section === g.title && p.allowed(me))
     return { ...g, items: [...items, ...extra] }
   }).filter(g => g.items.length)
@@ -95,9 +103,10 @@ export async function leave() {
     await logout()
     left.mark()
   } catch {
-    toast('尚未退出登录，请检查网络后重试', 'bad')
+    if (!desktop) toast('尚未退出登录，请检查网络后重试', 'bad')      // 桌面端是用户自己选了留下
     return
   }
+  if (desktop) return      // 主进程会换一个新窗口
   client.clear()
   location.replace('/')
 }
@@ -105,10 +114,12 @@ export async function leave() {
 export async function changeCompany(company: number) {
   try {
     await post('/choose', { company })
+    if (desktop) return
     client.clear()
     location.replace('/')
   } catch (e) {
     toast(e instanceof Error ? e.message : '未能切换企业，请重试', 'bad')
+    if (desktop && e instanceof ApiError && e.status === 0 && e.body.code !== 'stay') void client.invalidateQueries({ queryKey: ['/me'] })      // 不知道换成没有，重新核对
   }
 }
 
@@ -125,6 +136,7 @@ export function Shell() {
     else go('/', { replace: true })
     return true
   })
+  useKey('Escape', () => pathname === '/' || pathname.startsWith('/retail') || goBack())      // 收银台有自己的一套快捷键
   return (
     <div className="shell" onClickCapture={(event) => {
       if (!guard.current || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
@@ -140,14 +152,14 @@ export function Shell() {
         <aside className="side">
           <div className="side-top">
             {companies.length > 1 || invites.length > 0
-              ? <Menu className="brand" button={<><img src="/icon.svg" alt="" /><span className="ell">{company.name}</span><ChevronDown size={15} /></>}>{() => <>{companies.map((c) => <button key={c.id} onClick={() => changeCompany(c.id)}>{c.name}{c.id === company.id && '（当前）'}</button>)}{invites.map((c) => <a key={c.id} href="/choose">{c.name} <Badge tone="main">邀请你加入</Badge></a>)}</>}</Menu>
+              ? <Menu className="brand" button={<><img src="/icon.svg" alt="" /><span className="ell">{company.name}</span><ChevronDown size={15} /></>}>{(close) => <>{companies.map((c) => <button key={c.id} onClick={() => (close(), void changeCompany(c.id))}>{c.name}{c.id === company.id && '（当前）'}</button>)}{invites.map((c) => <a key={c.id} href="/choose">{c.name} <Badge tone="main">邀请你加入</Badge></a>)}</>}</Menu>
               : <Link className="brand" to="/" style={{ color: 'inherit' }}><img src="/icon.svg" alt="" /><span className="ell">{company.name}</span></Link>}
             <CreateMenu />
           </div>
-          <nav>{nav.map((g, i) => <div key={i}>{g.title && <h3>{g.title}</h3>}{g.items.map((x) => <NavLink key={x.to} to={x.to} end={x.to === '/' || x.to === '/stock' || x.to === '/retail'}><x.icon size={17} />{x.name}</NavLink>)}</div>)}</nav>
+          <nav>{nav.map((g, i) => <div key={i}>{g.title && <h3>{g.title}</h3>}{g.items.map((x) => <NavLink key={x.to} to={x.to} end={x.to === '/' || x.to === '/stock' || x.to === '/retail'}><x.icon size={17} />{x.name}{x.to === '/pending' && <Suspense><PendingCount /></Suspense>}</NavLink>)}</div>)}</nav>
           <div className="side-foot">
             <Menu className="who" button={<><span className="face">{company.member.name.slice(0, 1)}</span><span className="ell">{company.member.name}<small>{company.member.role_name}</small></span></>}>
-              {(close) => <><Reminders /><button onClick={() => (close(), setPass(true))}><KeyRound size={16} />修改密码</button><button onClick={leave}><LogOut size={16} />退出登录</button></>}
+              {(close) => <><Reminders />{desktop && <button onClick={() => (close(), void desktop!.app.toTray())}><ArrowDownToLine size={16} />收进托盘</button>}<button onClick={() => (close(), setPass(true))}><KeyRound size={16} />修改密码</button><button onClick={() => (close(), void leave())}><LogOut size={16} />退出登录</button></>}
             </Menu>
           </div>
         </aside>
@@ -159,6 +171,7 @@ export function Shell() {
       </div>
       {small && !writing && (nativeBars ? <NativeTabs guard={guard} /> : <Tabs />)}
       {pass && <Password onClose={() => setPass(false)} />}
+      {desktop && <Suspense><Life /></Suspense>}
     </div>
   )
 }
@@ -234,7 +247,7 @@ function NativeTabs({ guard }: { guard: ExitGuard }) {
 
 /** 手机上的“更多”。最下面写着页面和 App 外壳的版本，客服问“用的哪一版”时看这里 */
 export function More() {
-  const nav = useNav(), { company, companies, invites, account } = useMe(), { name: app } = useInfo()
+  const nav = useNav(), { company, companies, invites, account } = useMe(), { name: app } = useInfo(), pc = useDesktop()?.version
   const { data: h } = useGet('/home', undefined, { stale: 45_000 })
   const summary = (title: string) => {
     if (title === '销售' && h?.month) return '本月销售 ' + money(h.month.amount)
@@ -255,7 +268,7 @@ export function More() {
         <button onClick={leave}><LogOut size={24} />退出登录</button>
       </div></section>
       <FaceSwitch phone={account.phone} />
-      <p className="mute" style={{ textAlign: 'center', fontSize: 12.5, margin: '16px 0 4px' }}>{app} · 版本 页面 {appVersion}{native > 0 && ` · 外壳 ${native}`}</p>
+      <p className="mute" style={{ textAlign: 'center', fontSize: 12.5, margin: '16px 0 4px' }}>{app} · 版本 {desktop ? pc : '页面 ' + appVersion}{native > 0 && ` · 外壳 ${native}`}</p>
       {pass && <Password onClose={() => setPass(false)} />}
     </Page>
   )

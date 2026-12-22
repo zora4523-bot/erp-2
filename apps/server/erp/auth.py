@@ -13,7 +13,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
 
-from . import config
+from . import config, windows
 from .db import ZONE, Reply, Work, books, platform, pools, work
 from .rules import PERMS, ROLES, Stop, initials
 
@@ -31,6 +31,8 @@ class Who:
     token: bytes
     generation: str | None
     at: Mapping | None = None      # 这家企业在平台库里的登记
+    epoch: int = 1
+    channel: str = "legacy"
 
 
 # ---------- 密码 ----------
@@ -70,9 +72,10 @@ async def current(request: Request) -> Who:
     digest = credential(request)
     if not digest:
         raise Stop(401, "请先登录")
-    r = await platform().fetchrow("SELECT s.account, s.company, s.client, c.db, c.seats, c.expires, c.frozen FROM session s LEFT JOIN company c ON c.id = s.company WHERE s.token = $1 AND s.expires_at > now()", digest)
+    r = await platform().fetchrow("SELECT s.account, s.company, s.client, s.channel, s.epoch, c.db, c.seats, c.expires, c.frozen FROM session s LEFT JOIN company c ON c.id = s.company WHERE s.token = $1 AND s.expires_at > now()", digest)
     if r is None:
         raise Stop(401, "登录已过期，请重新登录")
+    windows.check_session(request, r)
     context = request.headers.get("x-erp-context")
     if context and context != f"{r['account']}/{r['company']}":
         raise Stop(409, "账号或企业已切换，请重新载入", code="context_changed")
@@ -82,7 +85,7 @@ async def current(request: Request) -> Who:
         client = " ".join(x.replace(" ", "")[:20] for x in (request.headers.get("x-erp-app") or "web", version, request.headers.get("x-erp-native") or "0"))
         if client != r["client"]:
             await platform().execute("UPDATE session SET client = $2 WHERE token = $1", digest, client)
-    return Who(r["account"], r["company"], digest, request.headers.get("x-erp-book"), r if r["company"] else None)
+    return Who(r["account"], r["company"], digest, request.headers.get("x-erp-book"), r if r["company"] else None, r["epoch"], r["channel"])
 
 
 def route(router: APIRouter, method: str, path: str, perm: str | None = None, **opts):
@@ -122,10 +125,13 @@ def route(router: APIRouter, method: str, path: str, perm: str | None = None, **
 
 async def open_session(account: int, company: int | None, request: Request, *, connection=None) -> Response:
     token = secrets.token_urlsafe(32)
-    await (connection if connection is not None else platform()).execute("INSERT INTO session(token, account, company, agent, expires_at) VALUES ($1, $2, $3, $4, now() + $5)",
-                             hashlib.sha256(token.encode()).digest(), account, company, request.headers.get("user-agent", "")[:200], dt.timedelta(days=config.SESSION_DAYS))
+    ours = windows.is_windows(request)
+    await (connection if connection is not None else platform()).execute("INSERT INTO session(token, account, company, agent, expires_at, channel) VALUES ($1, $2, $3, $4, now() + $5, $6)",
+                             hashlib.sha256(token.encode()).digest(), account, company, request.headers.get("user-agent", "")[:200], dt.timedelta(days=config.SESSION_DAYS), "windows" if ours else "legacy")
     request.state.company = company         # 登录的答复就告诉页面这家该用哪一版
-    r = Reply({"ok": True, "token": token if request.headers.get("x-erp-app") else None})      # App 带着自己的平台名，自己保管凭证；网页只用 Cookie
+    r = Reply({"ok": True, "token": token if request.headers.get("x-erp-app") else None} | (windows.described(1, company) if ours else {}))      # App 带着自己的平台名，自己保管凭证；网页只用 Cookie
+    if ours:
+        return r        # Windows 主进程只用请求头里的凭证，不收 Cookie
     r.set_cookie(COOKIE, token, max_age=config.SESSION_DAYS * 86400, httponly=True, samesite="lax", secure=config.HTTPS, path="/")
     return r
 
@@ -255,6 +261,8 @@ async def me(who: Annotated[Who, Depends(current)]):
     a = await platform().fetchrow("SELECT id, phone, name, vendor, temp FROM account WHERE id = $1", who.account)
     joined, invites = await companies_of(who.account)
     out = {"account": dict(a), "companies": joined, "invites": invites, "company": None}
+    if who.channel == windows.PLATFORM:
+        out |= windows.described(who.epoch, who.company)       # 进不去的企业 company 是空的，切到别家要按这里的原企业
     if who.company:
         try:
             async with work(who.company, who.account, who.at) as w:
@@ -294,6 +302,21 @@ def describe(w: Work) -> dict:
 
 class Choose(BaseModel):
     company: int
+    expected_company: int | None = None      # Windows 要写明从哪家切过来，还没选过就写 null
+
+
+async def enter_company(c, who: Who, body) -> dict:
+    """把这个登录切到另一家。Windows 核对原企业和代次，两个切换同时到只成一个。"""
+    ours = who.channel == windows.PLATFORM
+    if ours and "expected_company" not in body.model_fields_set:
+        raise Stop(422, "请写明从哪家企业切换")
+    epoch = await c.fetchval("""UPDATE session SET company = $2, epoch = epoch + 1 WHERE token = $1
+        AND (NOT $3 OR (epoch = $4 AND company IS NOT DISTINCT FROM $5)) RETURNING epoch""", who.token, body.company, ours, who.epoch, body.expected_company)
+    if epoch is None:
+        if ours:
+            raise Stop(409, "企业已切换，请重新核对后再操作", code="scope_changed")
+        raise Stop(401, "登录已过期，请重新登录")
+    return {"ok": True} | (windows.described(epoch, body.company) if ours else {})
 
 
 @router.post("/choose")
@@ -302,13 +325,18 @@ async def choose(body: Choose, request: Request, who: Annotated[Who, Depends(cur
         raise Stop(403, "你不在这家企业里")
     if await platform().fetchval("SELECT state FROM company WHERE id = $1", body.company) == "opening":
         await open_books(body.company)      # 开通时断在第二步的，进来就补上
-    await platform().execute("UPDATE session SET company = $2 WHERE token = $1", who.token, body.company)
+    async with platform().acquire() as c, c.transaction():
+        # 锁住加入关系再切，免得刚被移出的人还切得进去
+        if not await c.fetchval("SELECT 1 FROM membership WHERE account = $1 AND company = $2 AND code IS NULL FOR SHARE", who.account, body.company):
+            raise Stop(403, "你不在这家企业里")
+        out = await enter_company(c, who, body)
     request.state.company = body.company    # 换了企业，答复里按新的这家告诉页面该用哪一版
-    return Reply({"ok": True})
+    return Reply(out)
 
 
 class JoinIn(BaseModel):
     company: int
+    expected_company: int | None = None
     code: str = Field(max_length=20)
     password: str | None = Field(default=None, min_length=8, max_length=100)
 
@@ -335,10 +363,10 @@ async def join(body: JoinIn, request: Request, who: Annotated[Who, Depends(curre
             raise Stop(409, "邀请已处理，请重新载入")
         if hashed:
             await set_password(c, who.account, hashed, temp=False, keep=who.token)
-        await c.execute("UPDATE session SET company = $2 WHERE token = $1", who.token, body.company)
+        out = await enter_company(c, who, body)
         await c.execute("DELETE FROM login_guard WHERE who = $1", mark[0])
     request.state.company = body.company
-    return Reply({"ok": True})
+    return Reply(out)
 
 
 async def lock_account(c, who: Who, password: str):

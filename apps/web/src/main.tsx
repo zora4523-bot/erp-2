@@ -6,6 +6,7 @@ import { client } from './api'
 import { Home } from './pages/home'
 import { Blocked, Choose, Login } from './pages/login'
 import { businessPages, BusinessScreen } from './features/business-pages'
+import { bootDesktop, desktop } from './desktop'
 import { boot, Shown, Updates } from './update'
 import { changeServer, inApp, restoreSession, noBars, serverEditable, useUpgrade } from './native'
 import { Session, type Me } from './session'
@@ -39,8 +40,15 @@ const Devices = lazy(() => import('./pages/devices'))
 const Vouchers = lazy(() => import('./pages/vouchers'))
 const Tracking = lazy(() => import('./pages/tracking'))
 const Portal = lazy(() => import('./pages/portal'))
+const Pending = lazy(() => import('./pages/pending'))
+const Gate = lazy(() => import('./desktop-ui').then((m) => ({ default: m.Gate })))
+if (desktop) void import('./desktop-ui').then((m) => m.answerLeave())
 
 function App() {
+  return desktop ? <Suspense fallback={<Loading full />}><Gate><Pages /></Gate></Suspense> : <Pages />
+}
+
+function Pages() {
   const { pathname } = useLocation()
   const need = useUpgrade()
   if (need !== null) return <Upgrade need={need} />
@@ -103,6 +111,7 @@ function Screen({ me, path: pathname }: { me: Me | null; path: string }) {
         <Route path="/settings" element={<Settings />} />
         <Route path="/logs" element={<Logs />} />
         {businessPages.map(page => <Route key={page.to} path={page.to} element={<BusinessScreen page={page} />} />)}
+        {desktop && <Route path="/pending" element={<Pending />} />}
         <Route path="/more" element={<More />} />
         <Route path="*" element={<Empty text="没有这个页面" />} />
       </Route>
@@ -113,6 +122,10 @@ function Screen({ me, path: pathname }: { me: Me | null; path: string }) {
 /** App 版本太旧，服务器不让用了。网页没有商店可去，重新打开就是服务器上最新的页面 */
 function Upgrade({ need }: { need: string }) {
   useEffect(noBars, [])
+  useEffect(() => {
+    if (desktop) void bootDesktop()      // 主进程已经知道要升级，重新问一次状态，由 Gate 换成升级页
+  }, [])
+  if (desktop) return <Loading full />
   if (!inApp) return <div className="login"><div className="box"><h1>页面已更新</h1><p>请刷新后再用。</p><button className="btn main" onClick={() => location.reload()}>刷新</button></div></div>
   return (
     <div className="login"><div className="box">

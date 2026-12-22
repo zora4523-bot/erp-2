@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from starlette.exceptions import HTTPException
 
 from . import printing, books, portal, recognize, vouchers, wallet, directory, tracking, ops_auth, ops_governance, ops_config, ops_ledger
-from . import return_import, sales_activity, line_import, money_export, product_batch, transfer_log, auth, bundles, catalog, commission, config, customer_prices, db, docs, exchange, inventory_flow, invoices, money, order_report, product_kits, profit_export, reports, retail, retail_core, retail_picks, sheets, trade_compare, vendor
+from . import return_import, sales_activity, line_import, money_export, product_batch, transfer_log, auth, bundles, catalog, commission, config, customer_prices, db, desktop, docs, exchange, inventory_flow, invoices, money, order_report, product_kits, profit_export, reports, retail, retail_core, retail_picks, sheets, trade_compare, vendor, windows
 from .rules import Stop
 
 log = logging.getLogger("erp")
@@ -167,7 +167,7 @@ def create_app(role: str | None = None) -> FastAPI:
         redoc_url=None,
     )
     # sheets 里有 /products/import 这样的固定路径，要排在 /products/{编号} 前面
-    for part in (printing, books, portal, recognize, vouchers, wallet, directory, tracking, auth, sheets, return_import, sales_activity, line_import, money_export, product_batch, transfer_log, profit_export, docs, catalog, money, reports, retail_core, retail, retail_picks, exchange, product_kits, invoices, order_report, trade_compare, commission, inventory_flow, customer_prices, bundles):
+    for part in (printing, books, portal, recognize, vouchers, wallet, directory, tracking, auth, sheets, return_import, sales_activity, line_import, money_export, product_batch, transfer_log, profit_export, docs, catalog, money, reports, retail_core, retail, retail_picks, exchange, product_kits, invoices, order_report, trade_compare, commission, inventory_flow, customer_prices, bundles, desktop):
         target.include_router(part.router)
     target.include_router(ops_config.public_router)
 
@@ -178,6 +178,9 @@ def create_app(role: str | None = None) -> FastAPI:
         have, path = request.headers.get("x-erp-version"), request.url.path
         if path == "/api/vendor" or path.startswith("/api/vendor/") or path == "/api/ops" or path.startswith("/api/ops/"):
             return JSONResponse({"error": "地址不存在"}, 404)
+        if windows.is_windows(request) and path.startswith("/api/"):       # 页面随安装包走，不远程下发，版本单独看
+            refused = windows.refuse(request)
+            return JSONResponse(refused, 426) if refused else await call_next(request)
         if have is None or not path.startswith("/api/") or path.startswith("/api/app/"):
             return await call_next(request)
         await bundles.refresh()

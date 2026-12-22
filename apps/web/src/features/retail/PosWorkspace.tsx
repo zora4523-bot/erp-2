@@ -7,6 +7,7 @@ import { Barcode, Check, Gift, Minus, Pause, Play, Plus, Printer, Trash2, X } fr
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiError, client, newKey, post, query, refresh, useGet, type Row } from '../../api'
 import { big, half, money, packed, plain, price as showPrice, qty as showQty } from '../../format'
+import { badCode, codeText } from '../../scan-text'
 import { useMe } from '../../session'
 import { useExitGuard } from '../../use-exit-guard'
 import { ask, Badge, Combo, Empty, Field, Loading, Num, Pick, Sheet, Text, toast, useNarrow, useSame, useSubmit } from '../../ui'
@@ -23,6 +24,7 @@ import { useScanQueue } from '../useScanQueue'
 import QuickGoods from './QuickGoods'
 import PosPreferences from './PosPreferences'
 import { readPreferences, savePreferences, resolveFund } from './pos-preferences'
+import { prefs as storage } from '../../desktop'
 import { KitPicker, kitGroups, scanKit, withoutItem, type KitItem } from '../KitPicker'
 import { TicketDetail } from './TicketDetail'
 
@@ -35,7 +37,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
   const me = useMe(), small = useNarrow()
   const book = `${serverScope()}${me.company.edition ?? 0}:${me.company.generation ?? 0}`
   const scope = { server: server() || undefined, companyId: me.company.id, accountId: me.account.id }
-  const [prefs, setPrefs] = useState(() => readPreferences(scope))
+  const [prefs, setPrefs] = useState(() => readPreferences(scope, storage))
   const [showPrefs, setShowPrefs] = useState(false)
   const [printOffer, setPrintOffer] = useState(false)
   const priceDigits = me.settings.price_decimals ?? 4
@@ -194,8 +196,9 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
   }
 
   const lookBarcode = async (raw: string): Promise<boolean> => {
-    const code = raw.trim()
+    const code = codeText(raw)
     if (!code) return false
+    if (badCode(code)) return toast('这条编码太长，没有查。请重扫，或者手工输入', 'bad'), false
     const byCode = await api('GET', '/products' + query({ code, size: 2, ...prodCtx })).catch((e: Error) => (toast(e.message, 'bad'), null))
     if (!byCode) return true
     if (byCode.rows.length === 1) {
@@ -772,7 +775,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
           funds={fundsQ.data.rows}
           onClose={() => setShowPrefs(false)}
           onSave={(next) => {
-            if (!savePreferences(scope, next)) return false
+            if (!savePreferences(scope, next, storage)) return false
             setPrefs(next)
             if (!lines.length && !note && !discount && !scanDirty) setPaidFund(resolveFund(activeFunds, next))
             toast('已保存本机偏好')
@@ -811,6 +814,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
                 autoFocus={!small && prefs.autoFocusScan}
                 placeholder="扫条码回车加入"
                 aria-label="扫描商品条码"
+                data-code=""
                 onChange={(e) => setScanText(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key !== 'Enter' || e.nativeEvent.isComposing) return

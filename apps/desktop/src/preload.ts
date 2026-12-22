@@ -1,21 +1,29 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { Bridge, Sample } from './domain'
+import type { DesktopBridge, LeaveReply } from './contract'
 
-const bridge: Bridge = {
-  preview: async (sample: Sample) => {
-    const result = await ipcRenderer.invoke('sample:preview', sample)
-    if (!result) throw new Error('样张无效或窗口已关闭')
-    return result
+const call = (name: string) => (...args: unknown[]) => ipcRenderer.invoke('erp:' + name, ...args) as Promise<any>
+
+let ask: Parameters<DesktopBridge['window']['onLeave']>[0] | null = null
+ipcRenderer.on('erp:leave', (_e, id: string) => {
+  const answer = (r: LeaveReply) => ipcRenderer.send('erp:left', id, r)
+  ask ? ask(answer) : answer('ready')
+})
+
+const bridge: DesktopBridge = {
+  app: { state: call('app.state'), retry: call('app.retry'), update: call('app.update'), help: call('app.help'), exit: call('app.exit'), toTray: call('app.toTray'), repair: call('app.repair') },
+  session: { login: call('session.login'), me: call('session.me'), choose: call('session.choose'), join: call('session.join'), password: call('session.password'), logout: call('session.logout') },
+  business: { invoke: call('business.invoke') },
+  intent: { begin: call('intent.begin'), submit: call('intent.submit'), discard: call('intent.discard') },
+  draft: { update: call('draft.update'), clear: call('draft.clear'), info: call('draft.info'), take: call('draft.take'), discard: call('draft.discard') },
+  pending: { list: call('pending.list'), lookup: call('pending.lookup'), resolve: call('pending.resolve') },
+  input: { send: call('input.send') },
+  media: { image: call('media.image') },
+  output: {
+    export: call('output.export'), saveImage: call('output.saveImage'), printers: call('output.printers'), pair: call('output.pair'), unpair: call('output.unpair'),
+    preview: call('output.preview'), submit: call('output.submit'), cancel: call('output.cancel'),
   },
-  system: (id: string) => ipcRenderer.invoke('sample:system', id),
-  dismiss: () => ipcRenderer.invoke('sample:dismiss')
+  prefs: { get: call('prefs.get'), set: call('prefs.set') },
+  reminders: { set: call('reminders.set'), get: call('reminders.get') },
+  window: { onLeave: (f) => { ask = f } },
 }
-// 仅确认本页按钮已切换到可用状态。标识须和主进程当前预览一致。
-window.addEventListener('sample-ready', e => {
-  const id = (e as CustomEvent).detail
-  if (typeof id === 'string' && id.length === 36) ipcRenderer.send('sample:visible', id)
-})
-ipcRenderer.on('sample:closed', (_event, id: string) => {
-  window.dispatchEvent(new CustomEvent('sample-closed', {detail:id}))
-})
-contextBridge.exposeInMainWorld('erpSample', Object.freeze(bridge))
+contextBridge.exposeInMainWorld('erpDesktop', bridge)
