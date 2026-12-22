@@ -4017,6 +4017,19 @@
     "title": "Recharge",
     "type": "object"
    },
+   "ReminderIn": {
+    "properties": {
+     "enabled": {
+      "title": "Enabled",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "enabled"
+    ],
+    "title": "ReminderIn",
+    "type": "object"
+   },
    "Repeat": {
     "properties": {
      "key": {
@@ -7867,7 +7880,7 @@
   },
   "/api/devices": {
    "post": {
-    "description": "打开面容 ID 登录：给这台设备发一把钥匙。钥匙只在这里给一次，服务器只留摘要。一个人最多留 5 台，多了把最早的作废",
+    "description": "打开设备快捷登录：给这台设备发一把钥匙。钥匙只在这里给一次，服务器只留摘要。一个人最多留 5 台，多了把最早的作废",
     "operationId": "add_device_api_devices_post",
     "requestBody": {
      "content": {
@@ -7899,7 +7912,7 @@
       "description": "Validation Error"
      }
     },
-    "summary": "打开这台设备的面容 ID 登录，得到设备钥匙",
+    "summary": "开启本机快捷登录，领取设备钥匙",
     "tags": [
      "登录和员工"
     ]
@@ -7907,7 +7920,7 @@
   },
   "/api/devices/{ref}": {
    "delete": {
-    "description": "关掉这台设备的面容 ID 登录。只能关自己的",
+    "description": "关掉这台设备的设备快捷登录。只能关自己的",
     "operationId": "drop_device_api_devices__ref__delete",
     "parameters": [
      {
@@ -7940,7 +7953,7 @@
       "description": "Validation Error"
      }
     },
-    "summary": "关掉这台设备的面容 ID 登录",
+    "summary": "关闭本机快捷登录",
     "tags": [
      "登录和员工"
     ]
@@ -13563,7 +13576,7 @@
   },
   "/api/login/device": {
    "post": {
-    "description": "面容 ID 登录：App 刷脸后从钥匙串取出设备钥匙，来换一个新的登录。钥匙不对也算输错，和密码一样连错会锁",
+    "description": "设备快捷登录：App 完成系统认证后从安全存储取出设备钥匙，来换一个新的登录。钥匙不对也算输错，和密码一样连错会锁",
     "operationId": "login_device_api_login_device_post",
     "requestBody": {
      "content": {
@@ -13595,7 +13608,7 @@
       "description": "Validation Error"
      }
     },
-    "summary": "面容 ID 登录：用设备钥匙换一个新的登录",
+    "summary": "设备快捷登录：用设备钥匙换一个新的登录",
     "tags": [
      "登录和员工"
     ]
@@ -16198,6 +16211,64 @@
     "summary": "将一段订货文字与本企业商品匹配",
     "tags": [
      "开单辅助"
+    ]
+   }
+  },
+  "/api/reminders": {
+   "delete": {
+    "description": "进程重启后已没有旧登录，允许待办凭据仅撤销自身。重复执行也安全。",
+    "operationId": "revoke_reminder_api_reminders_delete",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "用旧的只读待办凭据撤销自身",
+    "tags": [
+     "登录和员工"
+    ]
+   },
+   "post": {
+    "description": "另发只允许查待办数量的随机凭据。登录凭据不交给后台任务。",
+    "operationId": "set_reminders_api_reminders_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReminderIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "启用或撤销仅能查本企业待办数量的凭据",
+    "tags": [
+     "登录和员工"
     ]
    }
   },

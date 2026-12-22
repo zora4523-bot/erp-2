@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' file:; base-uri 'none'; form-action 'none'">
+<title>ERP 2 · 鸿蒙设备验收图册</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f9;color:#162943;font:15px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+button,a{font:inherit;color:inherit;cursor:pointer}button{border:1px solid #dde4ee;background:white;border-radius:9px;padding:8px 13px}
+button:hover,a:hover{color:#125ac2}button:disabled{opacity:.42;cursor:default}button[aria-pressed=true]{color:white;background:#195dbd;border-color:#195dbd}
+:focus-visible{outline:3px solid #edab49;outline-offset:2px}a{color:#1555ac;text-underline-offset:4px}
+main,header{max-width:1180px;margin:auto;padding:0 28px}
+header{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:18px}
+.small-group{display:none}#position:focus{outline:none}b{font-weight:620}.brand{font-size:18px;letter-spacing:.01em}.tag{color:#486581;font-size:13px}
+nav{display:flex;gap:7px;padding:18px 0;flex-wrap:wrap}nav button{display:flex;align-items:baseline;gap:10px}nav small{font-size:13px;opacity:.84}
+section{display:grid;grid-template-columns:minmax(220px,270px) 1fr minmax(295px,340px);gap:22px;align-items:start}
+aside,article{background:white;border:1px solid #e2e7ee;border-radius:16px}
+aside{max-height:calc(100vh - 146px);overflow-y:auto;padding:10px}
+aside button{display:block;text-align:left;width:100%;border:0;border-radius:7px;margin:1px 0;line-height:24px}
+aside button[aria-current=true]{color:#154f9e;background:#eaf2ff;font-weight:600}
+i{font:normal 13px/1.5 ui-monospace,monospace;color:#738298;display:inline-block;width:33px}
+article{padding:24px}h1{font-size:25px;margin:7px 0 12px;line-height:1.25}p{margin:5px 0 16px}
+#witness{display:flex;flex-wrap:wrap;gap:8px 12px;font-size:14px;line-height:1.7}
+#witness:not(:empty){margin:0 0 16px;padding-bottom:14px;border-bottom:1px solid #dae5f3}
+#witness .tag{width:100%}
+#src{display:block;width:max-content;margin:auto;max-width:100%}
+img{display:block;width:auto;max-width:100%;height:auto;max-height:calc(100vh - 206px);border-radius:14px;box-shadow:0 10px 22px #21375620;aspect-ratio:1316/2832;object-fit:contain}
+#pager{display:flex;align-items:center;justify-content:center;gap:18px;margin-top:13px}
+#position{color:#495f77;font-size:14px;font-variant-numeric:tabular-nums}
+summary{color:#445b74;font-size:14px}summary{cursor:pointer}details{border-top:1px solid #e0e6ed;padding-top:12px;margin-top:16px}
+code{display:block;overflow-wrap:anywhere;font-size:12px;color:#375170;padding:6px 0 11px}
+#steps{padding:12px 0;border-top:1px solid #e5ebf1}
+#steps div{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums;align-items:center;padding-top:5px}
+#steps b{font-size:20px}#note{font-size:14px;color:#395574}
+footer{color:#566b82;font-size:13px;padding:12px 0 25px}
+@media(max-width:940px){section{grid-template-columns:36% 1fr;gap:15px}aside{grid-column:1/-1;display:flex;gap:6px;overflow:auto;padding:5px}
+aside button{min-width:max-content;padding:5px 9px}i{width:24px}img{max-height:62vh}article{padding:18px}}
+@media(max-width:620px){main,header{padding:0 14px}header{align-items:start;flex-direction:column;gap:0}.brand{font-size:17px}
+nav{display:none}.small-group{display:flex;gap:12px;align-items:center;margin:12px 0 8px;color:#486581;font-size:14px}
+select{flex:1;min-width:0;border:1px solid #ccd7e5;border-radius:9px;background:#fff;color:#204876;padding:9px 7px;font-size:16px}
+section{display:flex;align-items:stretch;gap:13px;flex-direction:column}img{height:auto;max-height:54vh}#pager{margin-top:9px}
+h1{font-size:21px}article{padding:14px 18px}button{font-size:14px}}
+@media print{
+@page{size:A4 portrait;margin:16mm}
+body{background:#fff}header,main{padding:0}header{margin:0 0 15mm;display:flex;flex-direction:row}
+nav,.small-group,aside,#pager,#report,#witness,summary,footer{display:none}
+section{display:grid;grid-template-columns:44% 52%;gap:4%;break-inside:avoid;align-items:start}
+img{max-width:100%;max-height:185mm;border-radius:0;box-shadow:none}article{padding:0 5mm;border:0}
+h1{font-size:20px}article p,#note{font-size:13px}#steps b{font-size:16px}details{display:none}}
+</style>
+</head>
+<body>
+<header><b class="brand">ERP 2　鸿蒙设备验收</b><span class="tag">测试机 2　·　API 24 手机模拟器　·　__COUNT__ 张实测图</span></header>
+<main>
+<nav aria-label="检查组"></nav>
+<label class="small-group">检查组<select id="group"></select></label>
+<section>
+<aside aria-label="步骤"></aside>
+<div>
+<a id="src" target="_blank" rel="noopener" title="打开原始截图"><img id="shot" alt=""></a>
+<div id="pager"><button id="prev">← 上一步</button><span id="position" tabindex="-1"></span><button id="next">下一步 →</button></div>
+</div>
+<article>
+<div aria-live="polite"><div class="tag" id="label"></div><h1></h1><p id="expected"></p></div>
+<div id="steps" hidden><span class="tag">独立会话回读</span></div>
+<p id="note"></p>
+<div id="witness" role="group" aria-label="同一过程的补充画面"></div>
+<a id="report" target="_blank" rel="noopener">打开该组检查记录</a>
+<details>
+<summary>核对文件与 SHA-256</summary>
+<span class="tag">截图</span><code id="image"></code><span class="tag">测试包</span><code id="hap"></code>
+</details>
+</article>
+</section>
+<footer>仅供内部复核，使用合成企业与演示数据。点图可查看原图，按左右键逐页检查。控件与画面检查不代替真机和外设验收。</footer>
+</main>
+<script>
+const data=__VERIFIED_DATA__
+const $=selector=>document.querySelector(selector)
+let group=0, pos=0
+function button(title,onClick){
+  const el=document.createElement('button')
+  el.textContent=title
+  el.onclick=onClick
+  return el
+}
+function render(){
+  const g=data.groups[group], row=g.rows[pos]
+  $('#group').value=g.key
+  const address='#'+g.key+'/'+row.screen
+  if(location.hash!==address){
+    try{history.replaceState(null,'',address)}catch{}
+  }
+  Array.from($('nav').children).forEach((node,i)=>node.setAttribute('aria-pressed',String(i===group)))
+  Array.from($('aside').children).forEach((node,j)=>node.setAttribute('aria-current',String(j===pos)))
+  const box=$('aside'), current=box.children[pos]
+  if(current.offsetTop-box.offsetTop<box.scrollTop||current.offsetTop-box.offsetTop+current.offsetHeight>box.scrollTop+box.clientHeight)
+    box.scrollTop=current.offsetTop-box.offsetTop-10
+  if(current.offsetLeft-box.offsetLeft<box.scrollLeft||current.offsetLeft-box.offsetLeft+current.offsetWidth>box.scrollLeft+box.clientWidth)
+    box.scrollLeft=current.offsetLeft-box.offsetLeft-6
+  $('#shot').alt=g.title+'　'+row.name
+  $('#shot').src=$('#src').href=row.image
+  $('#position').textContent=(pos+1)+' / '+g.rows.length
+  $('#prev').disabled=pos===0
+  $('#next').disabled=pos===g.rows.length-1
+  $('#label').textContent=g.title+'　·　'+data.date
+  $('h1').textContent=row.name
+  $('#expected').textContent='检查项　'+row.expected
+  $('#note').textContent=row.note
+  const proof=$('#witness')
+  proof.replaceChildren()
+  if(row.witness){
+    const title=document.createElement('span')
+    title.className='tag'
+    title.textContent='补充画面　·　点击查看原图'
+    proof.append(title)
+    for(const item of row.witness){
+      const link=document.createElement('a')
+      link.textContent=item.label
+      link.target='_blank'
+      link.rel='noopener'
+      link.href=item.image
+      link.title=(item.utc||'逐步截图')+' · SHA-256 '+item.sha256
+      proof.append(link)
+    }
+  }
+  $('#steps').hidden=!row.ledger
+  $('#steps').querySelectorAll('div').forEach(n=>n.remove())
+  if(row.ledger){
+    for(const [label,key,unit] of [['库存','stock',' '+(row.ledger.unit||'箱')],['应收','receivable',' 元'],['账户净额','funds',' 元'],['打印次数','prints',' 次'],['积分','points',' 分'],['已登记','invoiced',' 元']]){
+      if(row.ledger[key]===undefined) continue
+      const div=document.createElement('div'), value=document.createElement('b')
+      value.textContent=(unit===' 元'?Number(row.ledger[key]).toFixed(2):row.ledger[key])+unit
+      div.append(label,value)
+      $('#steps').append(div)
+    }
+  }
+  $('#report').href=g.file
+  $('#image').textContent=row.image+'\n'+row.sha256
+  $('#hap').textContent=data.file+'\n'+data.sha256
+}
+function choose(i,j=0){
+  group=i
+  pos=j
+  $('aside').replaceChildren()
+  data.groups[i].rows.forEach((item,j)=>{
+    const b=button(item.name,()=>{pos=j;render()})
+    const seq=document.createElement('i')
+    seq.textContent=String(j+1).padStart(2,'0')
+    b.prepend(seq)
+    $('aside').append(b)
+  })
+  render()
+}
+data.groups.forEach((g,i)=>{
+  const b=button(g.title,()=>choose(i))
+  const n=document.createElement('small')
+  n.textContent=g.rows.length
+  b.append(n)
+  $('nav').append(b)
+  $('#group').add(new Option(g.title+'　'+g.rows.length+' 张',g.key))
+})
+$('#group').onchange=e=>{choose(e.target.selectedIndex);$('#position').focus({preventScroll:true})}
+$('#prev').onclick=()=>{if(pos>0){pos--;render()}}
+$('#next').onclick=()=>{if(pos+1<data.groups[group].rows.length){pos++;render()}}
+document.addEventListener('keydown',e=>{
+  if(e.metaKey||e.altKey||e.ctrlKey||e.target instanceof HTMLSelectElement)return
+  if(['ArrowLeft','ArrowRight'].includes(e.key))e.preventDefault()
+  if(e.key==='ArrowLeft') $('#prev').click()
+  if(e.key==='ArrowRight') $('#next').click()
+})
+function restore(){
+  const parts=location.hash.slice(1).split('/')
+  const found=data.groups.findIndex(g=>g.key===parts[0])
+  const i=found<0?0:found
+  const j=found<0?0:data.groups[i].rows.findIndex(row=>row.screen===parts[1])
+  choose(i,Math.max(0,j))
+}
+window.addEventListener('hashchange',restore)
+restore()
+</script>
+</body>
+</html>

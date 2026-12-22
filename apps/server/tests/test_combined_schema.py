@@ -28,7 +28,9 @@ class CombinedSchema(unittest.IsolatedAsyncioTestCase):
 
     def test_unique_numbers(self):
         for kind in ("platform", "biz"):
-            ids = [int(p.name.split("_")[0]) for p in (MIGRATIONS / kind).glob("*.sql")]
+            # 鸿蒙和安卓各自发过一份平台 0003，文件名已记在旧库里，不能再改。其余编号必须唯一。
+            ids = [int(p.name.split("_")[0]) for p in (MIGRATIONS / kind).glob("*.sql")
+                   if (kind, p.name) != ("platform", "0003_reminder.sql")]
             self.assertEqual(len(ids), len(set(ids)), kind)
 
     async def test_portal_before_bundles(self):

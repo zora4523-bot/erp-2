@@ -1,6 +1,7 @@
 """程序入口：接口、网页文件和统一的错误提示。"""
 import hashlib
 import logging
+import re
 from contextlib import asynccontextmanager
 
 import asyncpg
@@ -30,6 +31,13 @@ HEADERS = {
     "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin", "Permissions-Policy": "camera=(self), microphone=(), geolocation=()",
     "Content-Security-Policy": "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: https:; frame-src https:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
 }
+
+
+def version(text: str) -> tuple[int, ...]:
+    if not re.fullmatch(r"[0-9]{1,8}(?:\.[0-9]{1,8}){0,3}", text):
+        return ()
+    parts = list(map(int, text.split(".")))
+    return tuple(parts + [0] * (4 - len(parts)))
 
 
 def older(have: str, need: str) -> bool:
@@ -178,6 +186,15 @@ def create_app(role: str | None = None) -> FastAPI:
         have, path = request.headers.get("x-erp-version"), request.url.path
         if path == "/api/vendor" or path.startswith("/api/vendor/") or path == "/api/ops" or path.startswith("/api/ops/"):
             return JSONResponse({"error": "地址不存在"}, 404)
+        if request.headers.get("x-erp-platform") == "harmony":
+            # HAP 自带固定的离线页面，按 App 自己的版本判断，不参与网页远程换版
+            if path.startswith("/api/") and path != "/api/logout" and not (request.method == "DELETE" and path == "/api/reminders"):
+                need = config.MIN_HARMONY_VERSION
+                if need and not version(need):
+                    return JSONResponse({"error": "最低版本配置无效，请联系管理员", "code": "version_config"}, 503)
+                if not version(have or "") or version(have or "") < version(need):
+                    return JSONResponse({"error": "请升级到最新版再用", "code": "upgrade", "need": need}, 426)
+            return await call_next(request)
         if have is None or not path.startswith("/api/") or path.startswith("/api/app/"):
             return await call_next(request)
         await bundles.refresh()

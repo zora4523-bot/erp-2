@@ -1,0 +1,502 @@
+{
+  "base": "54bb35ac2a26d98dbfdad920c1722f75e2bdce52",
+  "hap": {
+    "file": "exp11-lab-unsigned.hap",
+    "bytes": 1409262,
+    "sha256": "8a1a2eeab1bb120712237c3ae27fe545fe47f6161bcdbec36cd6c8e52572fd94",
+    "profile": {
+      "bundleName": "com.erp2.harmony.integration.lab",
+      "versionCode": 1000001,
+      "versionName": "1.0.0",
+      "buildMode": "debug",
+      "debug": true,
+      "minAPIVersion": 50100018,
+      "targetAPIVersion": 60101024,
+      "compileSdkVersion": "6.1.1.125"
+    },
+    "permissions": [
+      "ohos.permission.ACCESS_BIOMETRIC",
+      "ohos.permission.ACCESS_BLUETOOTH",
+      "ohos.permission.INTERNET",
+      "ohos.permission.PRINT"
+    ],
+    "rawfile_sha256": {
+      "app.css": "b8fc066ada8ca24a9b495dbdb42e6cfbba2ecce3e15c8b3d03dd57dcab3fcf8b",
+      "app.js": "6782104e7cb554e72ea2ecfb0c56714d7b09c908c0eb6c621d00f676790e4622",
+      "icon.svg": "908c07595ad3f10d156d4822127209130fb9735c8b9c10ccc6146dd9da6c2f15",
+      "index.html": "4998da0adf8366c89ce2d21fbfa07dfba5875c52161f48588850c1cda80ec7e3",
+      "tab-cash.svg": "f72f5437400f3c57fac198d405803628452e431bcf3ddbfa0984173f75b42ac4",
+      "tab-docs.svg": "3ec1c908a713167a776053ef2ebe7fa3d0c14b82f70200c0df7541ec0997fc80",
+      "tab-home.svg": "485d73511fc567222622277e28c7deca7c4b6d9cd0fda580f9891c499fd5b1aa",
+      "tab-more.svg": "5cb6408c16a28f8b46a6fd1fabc3c07d24896bed7b9c32e7afdcaac05166b007",
+      "tab-products.svg": "a70f4119449afb732988ec9857f1ef28129f515c332275d6a7396a7dbb057d3a",
+      "tab-stock.svg": "a98d908a51e2e51d31d586f3273864c49d1eeadc60b1a3864070f349f84ae940"
+    },
+    "abc_sha256": "4960fc9b24057e2ebfb9c9c48043cb53c39c0328b2ad20ac62228875585b9333",
+    "origin": "http://127.0.0.1:18084",
+    "signatureChecked": false
+  },
+  "lab": {
+    "api": 152,
+    "uiEndpoints": 149,
+    "internal": [
+      "GET /app/check",
+      "GET /health",
+      "POST /app/report"
+    ],
+    "bridgeChecks": 17,
+    "sheets": 23,
+    "templates": 34,
+    "paths": 54,
+    "uiChecks": 164,
+    "roles": 7,
+    "permissionChecks": 273,
+    "parityRows": 103,
+    "controlFiles": 47,
+    "reconciledWrites": [
+      {
+        "path": "/retail/return",
+        "replies": [
+          200,
+          200
+        ],
+        "manualRepeat": true,
+        "samePayload": true,
+        "observed": {
+          "refunds": 1,
+          "stock": 78,
+          "funds": 20,
+          "due": 0,
+          "points": 20
+        }
+      },
+      {
+        "path": "/exchanges",
+        "replies": [
+          200,
+          200
+        ],
+        "manualRepeat": true,
+        "samePayload": true,
+        "observed": {
+          "exchanges": 1,
+          "stock": 76,
+          "funds": 30,
+          "due": 0,
+          "points": 27
+        }
+      },
+      {
+        "path": "/invoices",
+        "replies": [
+          200,
+          200
+        ],
+        "manualRepeat": true,
+        "samePayload": true,
+        "observed": {
+          "invoiced": 20,
+          "due": 20
+        }
+      },
+      {
+        "path": "/invoices/void",
+        "replies": [
+          200
+        ],
+        "manualRepeat": false,
+        "samePayload": null,
+        "observed": {
+          "invoiced": 0,
+          "due": 20
+        }
+      }
+    ],
+    "distinctChineseGlyphs": 20,
+    "httpTiming": {
+      "browser": {
+        "count": 1218,
+        "p50": 4,
+        "p95": 26,
+        "maximum": 472,
+        "over7200": [],
+        "withoutResponse": 0
+      },
+      "browserreconciliation": {
+        "count": 61,
+        "p50": 5,
+        "p95": 12,
+        "maximum": 29,
+        "over7200": [],
+        "withoutResponse": 0
+      },
+      "browserparity": {
+        "count": 250,
+        "p50": 4,
+        "p95": 8,
+        "maximum": 28,
+        "over7200": [],
+        "withoutResponse": 0
+      }
+    },
+    "receipts": {
+      "integration.json": "0031fecc6bdfa4e036b7d9daa5eeac8c438c51f3615ac5dc7ccffde569354111",
+      "roles.json": "60de233f119583de58cbc4661067eb1aa050589c7f3ad2b41d724f44c1e08c4c",
+      "browser.json": "daafcccb17bd11f4d90dee41935a119997edfa87adc3f282222b7b2cdb3783a0",
+      "browserparity.json": "bdefd2474a60ba15cfb0cec9850280bf3b93d1fe37b162e5e719259c1872621a",
+      "parity.json": "17cdcee343bff83ff0aa449ddcaac03fede630063768e42de801ef88466f956b",
+      "concurrent.json": "e7c5babc498d6fa412df0fccb124659bff5c29f769a71b756bfdc1457073c54a",
+      "browserreconciliation.json": "fddb839111999565053c84a0b04f8c24c6b8a531a70e051f5e3cd8892954462e"
+    }
+  },
+  "cross": {
+    "api": 152,
+    "uiEndpoints": 149,
+    "internal": [
+      "GET /app/check",
+      "GET /health",
+      "POST /app/report"
+    ],
+    "bridgeChecks": 17,
+    "sheets": 23,
+    "templates": 34,
+    "paths": 54,
+    "uiChecks": 164,
+    "roles": 7,
+    "permissionChecks": 273,
+    "parityRows": 103,
+    "controlFiles": 47,
+    "reconciledWrites": [
+      {
+        "path": "/retail/return",
+        "replies": [
+          200,
+          200
+        ],
+        "manualRepeat": true,
+        "samePayload": true,
+        "observed": {
+          "refunds": 1,
+          "stock": 78,
+          "funds": 20,
+          "due": 0,
+          "points": 20
+        }
+      },
+      {
+        "path": "/exchanges",
+        "replies": [
+          200,
+          200
+        ],
+        "manualRepeat": true,
+        "samePayload": true,
+        "observed": {
+          "exchanges": 1,
+          "stock": 76,
+          "funds": 30,
+          "due": 0,
+          "points": 27
+        }
+      },
+      {
+        "path": "/invoices",
+        "replies": [
+          200,
+          200
+        ],
+        "manualRepeat": true,
+        "samePayload": true,
+        "observed": {
+          "invoiced": 20,
+          "due": 20
+        }
+      },
+      {
+        "path": "/invoices/void",
+        "replies": [
+          200
+        ],
+        "manualRepeat": false,
+        "samePayload": null,
+        "observed": {
+          "invoiced": 0,
+          "due": 20
+        }
+      }
+    ],
+    "distinctChineseGlyphs": 20,
+    "httpTiming": {
+      "browser": {
+        "count": 1218,
+        "p50": 13,
+        "p95": 77,
+        "maximum": 562,
+        "over7200": [],
+        "withoutResponse": 0
+      },
+      "browserreconciliation": {
+        "count": 61,
+        "p50": 14,
+        "p95": 34,
+        "maximum": 83,
+        "over7200": [],
+        "withoutResponse": 0
+      },
+      "browserparity": {
+        "count": 250,
+        "p50": 13,
+        "p95": 46,
+        "maximum": 254,
+        "over7200": [],
+        "withoutResponse": 0
+      }
+    },
+    "receipts": {
+      "integration.json": "ae1705995466916a1ee528db88f5e1bd45e91ecf7f4ba95a8006f66508f0a805",
+      "roles.json": "60de233f119583de58cbc4661067eb1aa050589c7f3ad2b41d724f44c1e08c4c",
+      "browser.json": "9470e0b4720efa74f0d7287f81a9bda5dacfed4c00770950fd2c5a358abc91d4",
+      "browserparity.json": "0f6ae7a81f6316c0a25bac9e471331cbfd1679d6e55d9207d94f1a822ce340a2",
+      "parity.json": "bcc4c604420bd204f8a5b82613c2426d49dc1fb791904b58209b042fcf87bf9d",
+      "concurrent.json": "e7c5babc498d6fa412df0fccb124659bff5c29f769a71b756bfdc1457073c54a",
+      "browserreconciliation.json": "b8bbe7f9a021dc852fc3ddb378eba8cc5104e48c0791ee16d899dd203a422cbc"
+    }
+  },
+  "fields": 347,
+  "device": {
+    "groups": {
+      "menus": {
+        "images": 49,
+        "run": "da806b0760e1c184af10e299f74de5659399ff6dedd37adf21b7792fa85dfe1f",
+        "frames": "a03318d7f89455e427dbdec5c05a2996b51a447ebfeccd644c55db8a28ff404e"
+      },
+      "roles": {
+        "images": 14,
+        "run": "595519fc8db752bcf06bba1bf1e331af6e6f3ec04de33714797acc06cbc4195d",
+        "frames": "e498e28c45028b8358a0a67f12eba96f8f214976768aa9847e1dc409002cf5d6"
+      },
+      "trade": {
+        "images": 11,
+        "run": "f2edfea083f0c0724ccb5d6db653b3d479c81bc6cdf97819c07fbca3b9a3ba34",
+        "frames": "6bae45316a4bd2877015dab53853874fd6049e9486a1cfbbb516804bc731736b",
+        "ledger": "8bf1e2c56aed598b1900225b408e6fbe14d6bb6390ba6fa2283c198c21ae7050"
+      },
+      "retail": {
+        "images": 8,
+        "run": "1454b422217f6f9550c3d10d516cd72c9e701c48be621052b619755bce003fe8",
+        "frames": "df232679df604352634c62ee5f42156198a8a428372ae9905a6b76a6fc61db4b",
+        "ledger": "c3510ddb986db937a42fc26a287e185b55bbc5f6a8afecd2268d56bb8910bb9a"
+      },
+      "company": {
+        "images": 10,
+        "run": "4cf32bfabba1baf68b1bb756df4d16ff37f5d201a45bd017faa759a7372bb1e8",
+        "frames": "4da5d3fcb5369186176627404b394b8e8af136f1c458e0911e67e0e749d2e816"
+      },
+      "recovery": {
+        "images": 9,
+        "run": "2f3f76f77913ee6b34043d6f9d8971be40ade4ba7c38cd1c6a976eaed5c1dc9b",
+        "frames": "d6be6ab023b11f2b3bf39a93024de5aa4f90246daa9f25296dac12241a7fb606",
+        "ledger": "91fbb4c0233b2aca81c5fa1ac5b9bff248c6ad54a3237221f9bbe79cf22bb768"
+      },
+      "editor": {
+        "images": 5,
+        "run": "c8af5be9430a5e01f59cd5a1f7beae280030c93f9c4fbb6b310d2b5ca3aee9e4",
+        "frames": "7176125f730ca1d0518d2e75b6621496a95fe185b02640d874f0746cbc82616e",
+        "ledger": "c5fa06dd275ed521308349f538d1f9ccf7e36b8f71f38019b7f9236f4129de59"
+      }
+    },
+    "cold": {
+      "hap": "8a1a2eeab1bb120712237c3ae27fe545fe47f6161bcdbec36cd6c8e52572fd94",
+      "samples": 50,
+      "visible": 50,
+      "rebuildsInFinalProcess": 0,
+      "processRecoveries": 0,
+      "totalMs": {
+        "p50": 284.0,
+        "p95": 352,
+        "max": 385
+      },
+      "loginMs": {
+        "p50": 1679.0,
+        "p95": 1764,
+        "max": 1792
+      },
+      "sha256": "c434f0c3c4293b46faa9a457020f8ab27fc5643a9fbc57de44c28623c9bb6f18"
+    },
+    "install": "e394bde34877d43ec25679119b54aa46799a1ee99fca4b5acd2dec40dd8bf452",
+    "screenshots": 106
+  },
+  "web": {
+    "/version.json": "701d838178929148f2eb418c3c97c99636c033fc2efa6874d65299f6df4929d2",
+    "/index.html": "03f8ad95419c7b99270c2339c28dc880d7e34be9b1e1d1617a5d7b4ec10b0a70",
+    "/webview-error.html": "7fd841e89c2a6b62326ce0ab9d835dfd33516d15d4d32eed273511b09af82396",
+    "/apple-touch-icon.png": "9e8b2969b29aa44e7df010220bc18e977af3289d3ab1d7951e525e7f09a07c0f",
+    "/icon-192.png": "43b286e57311045415bb3709d015765345b08700ac3f49de1586837a36f65b14",
+    "/icon.svg": "908c07595ad3f10d156d4822127209130fb9735c8b9c10ccc6146dd9da6c2f15",
+    "/manifest.json": "43b2e3cf45f99bf94844d7a648ad2f423d9fa7088e8e4eb676130270c61bb2fd",
+    "/icon-maskable-512.png": "d4b67539ea5bfd8f2b55eaa6ccdc4806afdcc4c279d85295be2bc8e11a8c8fba",
+    "/third-party-licenses.txt": "c447231c020109d215e6a9f7ffc00c9db1c1552ce5223f81416507ab122285aa",
+    "/icon-512.png": "cc838cc73fb5c5378d3ffbcf2380021edc5039c4ddb25240954f61eeda9081d4",
+    "/assets/product-kits-BuwRYM9g.js": "73c3b86fc09f2906c77ee4f37f5e87f9528b225f34b59077dd165614cda2b397",
+    "/assets/reports-ByLBXNJe.css": "7fed8e6042d9b09f0b3e9017251e0b75ccaac6d8be502732bb5fcce8954ccc1e",
+    "/assets/arrow-right-a5IOkIJX.js": "11573acf6c69c1210d7f5806dd9c219ed3168888e57d264a15d0d38801c06637",
+    "/assets/stock-BTz2siK-.js": "efd019b906721f059d0dd5f412c81d30c1620000f65e2adde4c6553f6c1c50a5",
+    "/assets/retail-BQO8s2qu.css": "51c2ed58b8bc3922e3b49e519175ddb3bcb86ebfd22374e57a4cb56b91f5f1c9",
+    "/assets/percent-BxlntH58.js": "fc79214eae33a4a2e766afd057bbdef028c373b816ac2a3d09cb856105ffe985",
+    "/assets/index-DNe9NH5b.css": "27f4c82fc9812165cea98e5695c4e92787525b73dd5d4201ce0bf552efbd997b",
+    "/assets/restock-cQTLjoDb.js": "61b03b849f81a345159228bf40b1161a6dd04240a1c7828b155058ceb30e6444",
+    "/assets/SalesAnalysis-CX30-CZ-.css": "75447840d18fa31841f4c7bc4195db93f6a6c110dedf8fc9ecb153e839b603e3",
+    "/assets/order-report-YP-PZZN_.js": "34fb4a408b492c3841d8a3de1df24d9d91d2ad058b984a8e5acbc2af5fb62072",
+    "/assets/inventory-flow-CYhZlwO8.css": "cfd06aa48bae0ee8afa7817ad9283a7338a5c4fb1452806b53da70d4b4bb8a1b",
+    "/assets/barcode-DRzdnsrh.js": "34d33a7e3e751cb72115be8454ccb075d7ca00a314aece6dfeff465e9d874351",
+    "/assets/refresh-cw-D0nb2uiI.js": "564db798de545496447ff380fb506e84beb0d79465000e4e04ae8ce4cb1e34a7",
+    "/assets/doc-edit-CvCfKusV.js": "4ac151da7aeb42607faee8f8e22eeda8ffcf44200e0eb89b496763c16559de10",
+    "/assets/inventory-flow-LYwl0fnG.js": "ff134e37965d2769880adade4391d87e788473a55e924fb815ef0eeff2c086a3",
+    "/assets/reports-DmVAnXd2.css": "6bd2c3b10b2f90047ae117115908e7d0bc2a8932d42747dc6027a797c46f16de",
+    "/assets/minus-yO3medAt.js": "a36919d001dd479e5fe5a1f683e429299e955eaf59bd83e7553ce5e961598f36",
+    "/assets/invoices-CVsgYFRr.js": "da19a7224db1e9b5ff485884d1280626a6b5b3022ccbecd7f7afa8db0be01eb9",
+    "/assets/manage-DvmrkxVa.js": "bcaad6083854851ef9812ee5b88c9e0d188fc3a2d71e05bc633732cb00be7f0a",
+    "/assets/reports-CZmAniZA.js": "f915e7bddcc79345a7ce94f807768d975953528df9e31602362df2fa5f4bcd9e",
+    "/assets/SalesAnalysis-C6KR_GGJ.js": "404b54c87e58f0cd0f5b1c23b20b36614436a573e9c599c3bc6c8b73d00e4b55",
+    "/assets/trade-compare-hAKAfQOt.js": "c8a8d0c54857ad3283a729dc7f9649f458d4f51b0382e7cac980ee77d9a6f053",
+    "/assets/vendor-BU2vMMSA.js": "f71557cc317b748e90c8d6ea1e9538bee44e3b5ae406d1303c0bb7698dd2fd47",
+    "/assets/doc-edit-DRK69Twf.css": "22f30df7cb011161503568cd16a10ed45dbad956cae48ea9b60f735a4d5a5c17",
+    "/assets/customer-prices-aK2YR8I3.js": "918c43aa3062bf167f0e4a45ae1dae6ea013a6e9ca155384491db76d31ac7847",
+    "/assets/product-batch-CsvpoZ1R.css": "11cf8135c3f38b62ec1055666a1fa2ff7ea52473a8846851b37fdf36d22f8d1c",
+    "/assets/restock-CET0hQV_.css": "95df3d56f692860b8ff167fc887d22643a200ff190b61b2aec5b6bc97cb5ff3e",
+    "/assets/triangle-exclamation-point-M6lwt0oo.js": "16ff442781cb6522d8d856fefb02e8e9b7b331ee3085c1230114bc6e56116c51",
+    "/assets/product-batch--gfpj8ql.js": "59696c629b5790301b3902ec4ab8821590919d9edb2bbb286bc009551ec4603f",
+    "/assets/transfer-log-DhNCsTaT.js": "7855bf077d9b049df684b41bbb2ee4ba0a20371580f063547c0273720360163f",
+    "/assets/retail-5MFGfkxt.js": "25f6b583ad90bb06330686fa0c2d0cb933f3184f8cfa39d0413f3c42a6f1f631",
+    "/assets/transfer-log-CQFXmC1X.css": "f65b44aef830f84f84041ded0c39410db7c0e8357ee71168855c18758383d892",
+    "/assets/invoices-CUOVgCF5.css": "402973415f9000cf7a450b108f234e328f85301cf068d24ad6a989c0224357c3",
+    "/assets/exchange-Dvq_PLkL.js": "f2ae2b875b57b4f4361a7848c238dc215bf97796fdd176e89d064ae6681bbef3",
+    "/assets/KitPicker-DbXOydUt.js": "e841b73e7f0032e602bd90da6df2e5f995dcca2b8f0a014f628103b62b379192",
+    "/assets/index-BYDjYv6n.js": "872ba068de6e58c1514439ac1ff57d30e77ae595e5866981e31f263f0792166b",
+    "/assets/commission-DVrwc0j7.js": "daeff85983f355957afda2f470690715b68600bcd4f9f2b4fa815d2954aa5f65"
+  },
+  "releaseRehearsal": {
+    "file": "exp12-verify-unsigned.hap",
+    "bytes": 1240978,
+    "sha256": "5416f8d6d501683c7535e057c2831c5b40ff53a48b247c028e43a77e75ef96e9",
+    "profile": {
+      "bundleName": "com.erp2.harmony.integration.verify",
+      "versionCode": 1000001,
+      "versionName": "1.0.0",
+      "buildMode": "release",
+      "debug": false,
+      "minAPIVersion": 50100018,
+      "targetAPIVersion": 60101024,
+      "compileSdkVersion": "6.1.1.125"
+    },
+    "permissions": [
+      "ohos.permission.ACCESS_BIOMETRIC",
+      "ohos.permission.ACCESS_BLUETOOTH",
+      "ohos.permission.INTERNET",
+      "ohos.permission.PRINT"
+    ],
+    "rawfile_sha256": {
+      "app.css": "b8fc066ada8ca24a9b495dbdb42e6cfbba2ecce3e15c8b3d03dd57dcab3fcf8b",
+      "app.js": "e88d01d3bd9bd49a40d4184c6b1adc1fe0fe770d6ede785893286b5e836ba96b",
+      "icon.svg": "908c07595ad3f10d156d4822127209130fb9735c8b9c10ccc6146dd9da6c2f15",
+      "index.html": "4998da0adf8366c89ce2d21fbfa07dfba5875c52161f48588850c1cda80ec7e3",
+      "tab-cash.svg": "f72f5437400f3c57fac198d405803628452e431bcf3ddbfa0984173f75b42ac4",
+      "tab-docs.svg": "3ec1c908a713167a776053ef2ebe7fa3d0c14b82f70200c0df7541ec0997fc80",
+      "tab-home.svg": "485d73511fc567222622277e28c7deca7c4b6d9cd0fda580f9891c499fd5b1aa",
+      "tab-more.svg": "5cb6408c16a28f8b46a6fd1fabc3c07d24896bed7b9c32e7afdcaac05166b007",
+      "tab-products.svg": "a70f4119449afb732988ec9857f1ef28129f515c332275d6a7396a7dbb057d3a",
+      "tab-stock.svg": "a98d908a51e2e51d31d586f3273864c49d1eeadc60b1a3864070f349f84ae940"
+    },
+    "abc_sha256": "3b73f60e5c5c94782a62bac5425c7f717ca520e2e2a9de4cd312840a1bbc3a0f",
+    "origin": "https://erp.example.org",
+    "signatureChecked": false
+  },
+  "offlineRendering": {
+    "samples": 50,
+    "visible": 50,
+    "reportSha256": "f241e082d7f474a463132f27fb4499de204dfb874dde2a91f576b109daf672ed",
+    "readyMs": {
+      "p50": 976.0,
+      "p95": 1186,
+      "max": 1263
+    },
+    "removed": true
+  },
+  "scale": {
+    "files": {
+      "stock": {
+        "rows": 20000,
+        "seconds": 5.616,
+        "bytes": 592450,
+        "sha256": "e7b0848211295182e7fb54d06feb3b301921eea0a391f6abec3679858a79af82"
+      },
+      "parties": {
+        "rows": 20000,
+        "seconds": 1.681,
+        "bytes": 461642,
+        "sha256": "d9f4b9c39198d0a85866788b19771e972e863f17bf126129467e573f824cb325"
+      },
+      "docs": {
+        "rows": 10000,
+        "seconds": 1.017,
+        "bytes": 567390,
+        "sha256": "c12656678817742f98b82f0278004b5e5cbdc8599710995d96260ae08edacac8"
+      },
+      "sales": {
+        "rows": 20000,
+        "seconds": 1.351,
+        "bytes": 580815,
+        "sha256": "2544685c8a909911159217d1796990cde8b1fad3b39fc542299c7a8ef1b2607e"
+      },
+      "statement": {
+        "rows": 10002,
+        "seconds": 0.511,
+        "bytes": 315156,
+        "sha256": "c4fbfeb4f0869d782cb77605b558fb793a13ec0e7d8c5f0d2afdbe48426c1a10"
+      },
+      "stock-moves": {
+        "rows": 20000,
+        "seconds": 9.802,
+        "bytes": 1426965,
+        "sha256": "4fb43ed550521193b06ade610d397da7a584866e1e7825fb98a0522537f9d4e9"
+      },
+      "inventory": {
+        "rows": 20000,
+        "seconds": 8.495,
+        "bytes": 1060035,
+        "sha256": "25ebbe7e01b2aa2750ae66621d40a15c34f7e7af19b1e524ff654d1ba3c98ab9"
+      },
+      "compare": {
+        "rows": 20000,
+        "seconds": 6.144,
+        "bytes": 1351404,
+        "sha256": "4b376a3b0ba2767699e22d8ddcef0bdef85ebb6117d0c1c9241ebd9e6eab38cc"
+      },
+      "sales-activity": {
+        "rows": 1,
+        "seconds": 0.166,
+        "bytes": 5582,
+        "sha256": "52ee09f062b84a974ac624a00b6b1de31396d3ed901413004681dd7a17b53467"
+      },
+      "products": {
+        "rows": 20000,
+        "seconds": 2.03,
+        "bytes": 7904498,
+        "sha256": "0c7ef54af87a481792bb1b90ab7c82a26c9ea59cd6348bae6a7dd54b96126def"
+      }
+    },
+    "refused413": [
+      "docs",
+      "stock-moves"
+    ],
+    "log": "03d6c55a266b60dcdb2c4985d3634db5d9b0e9cfa120444bc8479b541d6f83c9"
+  },
+  "tables": {
+    "operations.csv": "c457b5164d4bf1f546685ffe4c0b9b277f75c5cfc4e2f7d42c79e99461655d72",
+    "roles.csv": "fd4f636fa94497b2dca2db0feeeb4f3bbaaa878a92b3e0f75f2cef96eac831ba",
+    "menus.csv": "356712421d40413f41e49d4fb09eb9e1a86adfcb190e34433e79fae8b5ade780",
+    "parity.csv": "4807c33a6b1f873ce0e39b83c8b47b66291761567778e69aafeac957869f9cca",
+    "routes.csv": "2d89123659b660ebd96074dfd22d07cc2f4231d40fcb8151cce1cade3e58ffd7",
+    "sheets.csv": "89a82f407b86974580c11ca756a1e60ce1a952119ebab0e851ac4c36ed44de95"
+  }
+}

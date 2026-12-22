@@ -1,5 +1,7 @@
 # 第三方来源与分发说明
 
+- 鸿蒙应用使用华为 DevEco Studio、HarmonyOS SDK、Hvigor 和 ArkWeb。独立获取构建环境，仓库不分发 SDK、模拟器或开发者密钥。打包页面在“关于”列出随包依赖的许可正文。
+
 ERP 2 的源代码归相应贡献者所有。数据库、应用依赖和文档主题由各自渠道获取。
 
 - 安卓依赖见 [Gradle 配置](apps/mobile/android/app/build.gradle) 和[版本表](apps/mobile/android/variables.gradle)。[AndroidX](https://developer.android.com/jetpack/androidx)、[ZXing Android Embedded](https://github.com/journeyapps/zxing-android-embedded) 与 [ZXing Core](https://github.com/zxing/zxing) 采用 Apache-2.0 许可。仓库中的 [Gradle Wrapper](https://gradle.org/) 来自 Gradle 项目，按 Apache-2.0 许可使用。安卓构建将本文件、Apache-2.0 正文和 Capacitor Android 许可放入 assets，页面依赖的许可在 `assets/public/third-party-licenses.txt` 和 `assets/public/barcode-licenses.txt`。

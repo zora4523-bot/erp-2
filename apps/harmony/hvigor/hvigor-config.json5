@@ -1,0 +1,6 @@
+{
+  "modelVersion": "6.0.0",
+  "dependencies": {},
+  "execution": { "analyze": "normal", "parallel": true, "incremental": true, "typeCheck": true },
+  "logging": { "level": "info" }
+}

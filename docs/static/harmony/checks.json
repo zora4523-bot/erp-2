@@ -1,0 +1,938 @@
+{
+  "dateUTC": "2026-12-21",
+  "lab": {
+    "file": "43-lab-unsigned.hap",
+    "profile": {
+      "bundleName": "com.erp2.harmony.lab",
+      "versionCode": 1000001,
+      "versionName": "1.0.0",
+      "buildMode": "debug",
+      "debug": true,
+      "minAPIVersion": 50100018,
+      "targetAPIVersion": 60101024,
+      "compileSdkVersion": "6.1.1.125"
+    },
+    "sha256": "95cffaf267a40c0bb3e8117936c59b2755a3a2cc4eea39856f1ba4938139609c",
+    "bytes": 899529,
+    "signatureChecked": false,
+    "permissions": [
+      "ohos.permission.ACCESS_BIOMETRIC",
+      "ohos.permission.ACCESS_BLUETOOTH",
+      "ohos.permission.INTERNET",
+      "ohos.permission.PRINT"
+    ]
+  },
+  "releaseRehearsal": {
+    "file": "42-verify-unsigned.hap",
+    "profile": {
+      "bundleName": "com.erp2.harmony.verify",
+      "versionCode": 1000001,
+      "versionName": "1.0.0",
+      "buildMode": "release",
+      "debug": false,
+      "minAPIVersion": 50100018,
+      "targetAPIVersion": 60101024,
+      "compileSdkVersion": "6.1.1.125"
+    },
+    "sha256": "a077f703786dcae73ac5f0cacca9b86f55bb1e10bb2b01e2cd23f9fd4a131757",
+    "bytes": 738876,
+    "signatureChecked": false,
+    "permissions": [
+      "ohos.permission.ACCESS_BIOMETRIC",
+      "ohos.permission.ACCESS_BLUETOOTH",
+      "ohos.permission.INTERNET",
+      "ohos.permission.PRINT"
+    ]
+  },
+  "realDevice": false,
+  "sameResourcesExceptLabFlag": true,
+  "suites": {
+    "server": 106,
+    "sdkDeclarations": 60,
+    "node": 45,
+    "httpMethods": 81,
+    "bridgeFrames": {
+      "sent": 135,
+      "received": 138
+    },
+    "roleActions": 147,
+    "additionalReportChecks": 21,
+    "browser": {
+      "routeTemplates": 23,
+      "routes": 43,
+      "operations200": 80,
+      "distinctChineseGlyphs": 20,
+      "checks": [
+        "route /",
+        "route /more",
+        "no empty intermediate bar on tab change",
+        "route /docs/sale",
+        "route /docs/sale/new",
+        "route /docs/sale_order",
+        "route /docs/sale_order/new",
+        "route /docs/sale_return",
+        "route /docs/sale_return/new",
+        "route /docs/purchase",
+        "route /docs/purchase/new",
+        "route /docs/purchase_order",
+        "route /docs/purchase_order/new",
+        "route /docs/purchase_return",
+        "route /docs/purchase_return/new",
+        "route /docs/count",
+        "route /docs/count/new",
+        "route /docs/transfer",
+        "route /docs/transfer/new",
+        "route /docs/stock_in",
+        "route /docs/stock_in/new",
+        "route /docs/stock_out",
+        "route /docs/stock_out/new",
+        "route /docs/sale",
+        "route /doc/:id",
+        "route /doc/:id/edit",
+        "route /print/doc/:id",
+        "route /parties/supplier",
+        "route /parties/customer",
+        "route /party/:id",
+        "route /print/statement/:id",
+        "route /products",
+        "product scan filter",
+        "route /stock",
+        "route /stock/moves",
+        "route /cash",
+        "route /funds",
+        "route /reports/sales",
+        "route /reports/purchases",
+        "route /reports/profit",
+        "route /reports/flow",
+        "route /members",
+        "route /settings",
+        "route /logs",
+        "menu targets open at top, including settings below the fold",
+        "two scans, back guard and lost save reply with same-key recovery",
+        "local logout clears viewport and tabs",
+        "sales menu and API refuse profit report",
+        "route /vendor",
+        "route /choose",
+        "invitation, join, company switch, freeze, blocked escape",
+        "tablet width navigation, profit and editor",
+        "route /settings",
+        "503 non-idempotent settings write prompts reconciliation without automatic replay",
+        "426 on cold start and during session, local exit with visible feedback",
+        "foreground 401 clears protected data, tabs and native session",
+        "explicit protected session restore across restart, server identity rechecked and logout persists",
+        "route /docs/sale_order",
+        "route /docs/count",
+        "20 quantity edits over 500 sale order rows and 20 cumulative count scans with SDK doubles",
+        "route /docs/sale_order",
+        "SPP denial omits hidden prices, interrupted print uncounted, confirmed SDK callback counted once",
+        "all seven roles match allowed navigation and native tab sets",
+        "route /settings",
+        "route /members",
+        "route /settings",
+        "trial registration, warehouse, settings, member role and password changes survive relogin",
+        "vendor provisions synthetic company, changes seat count and resets only its generated owner account",
+        "quick login and reminder controls with OS doubles, actual grant creation, sign-in and revocation",
+        "route /products",
+        "category maintenance, barcode, upload and photo read-back, product version edit",
+        "route /parties/customer",
+        "customer, opening balance, versioned edit and normalized dial operation via OS double",
+        "route /products",
+        "route /parties/customer",
+        "route /stock",
+        "route /reports/sales",
+        "route /docs/sale",
+        "both Excel templates, picker imports of 500 products and a party, six exports via onscreen controls",
+        "route /funds",
+        "route /cash",
+        "fund maintenance, balance adjustment and income/expense item maintenance",
+        "real payment, release and reapply allocation, void and reconcile outstanding document and party balance",
+        "expense, other income and transfer preserve per-account balances and total to the cent",
+        "route /docs/sale_order",
+        "edit and approve draft order, convert to sale, preview without counting print, reconcile receivable",
+        "fully collect a sale then return and refund, checking product, customer and funds after each step",
+        "server-side reminder revocation before next login after process restart",
+        "route /docs/sale_order",
+        "preserve order and fit save controls 320x640",
+        "preserve order and fit save controls 344x660",
+        "preserve order and fit save controls 412x840",
+        "preserve order and fit save controls 760x360",
+        "preserve order and fit save controls 768x1024",
+        "preserve order and fit save controls 899x800",
+        "preserve order and fit save controls 900x768",
+        "preserve order and fit save controls 1024x768",
+        "preserve order and fit save controls 390x844",
+        "route /docs/sale",
+        "route /products",
+        "route /reports/sales",
+        "route /products",
+        "route /docs/sale",
+        "row discount and note round trip, table columns and price fields honor role and cost restrictions",
+        "route /docs/purchase_order",
+        "purchase order receipt and payment, supplier return and refund restoring stock and payable",
+        "route /docs/stock_in",
+        "route /docs/stock_out",
+        "route /docs/transfer",
+        "route /docs/count",
+        "scan into stock in, stock out, transfer and count, verifying both warehouse balances each time",
+        "custom employee: denied stock, profit, edit and cost, then cash-only grant and revocation remove balances on resume",
+        "all 23 upstream route templates",
+        "received HTTP 200 on 80 distinct operations excluding service health"
+      ],
+      "measurements": {
+        "openEditorMs": 210,
+        "stepper500": {
+          "p95": 33,
+          "ms": [
+            44,
+            31,
+            33,
+            28,
+            30,
+            27,
+            26,
+            26,
+            26,
+            27,
+            28,
+            26,
+            28,
+            23,
+            25,
+            27,
+            26,
+            26,
+            28,
+            27
+          ]
+        },
+        "scanCount": {
+          "p95": 30,
+          "ms": [
+            30,
+            30,
+            30,
+            30,
+            30,
+            30,
+            30,
+            30,
+            30,
+            30,
+            30,
+            30,
+            30,
+            30,
+            30,
+            30,
+            30,
+            30,
+            30,
+            30
+          ]
+        }
+      }
+    }
+  },
+  "emulator": {
+    "hap": "43-lab-unsigned.hap",
+    "screens": [
+      "login",
+      "home",
+      "sale",
+      "sale-new",
+      "sale_order",
+      "sale_order-new",
+      "sale_return",
+      "sale_return-new",
+      "customer",
+      "purchase",
+      "purchase-new",
+      "purchase_order",
+      "purchase_order-new",
+      "purchase_return",
+      "purchase_return-new",
+      "supplier",
+      "products",
+      "stock",
+      "moves",
+      "count",
+      "count-new",
+      "transfer",
+      "transfer-new",
+      "stock_in",
+      "stock_in-new",
+      "stock_out",
+      "stock_out-new",
+      "cash",
+      "funds",
+      "sales",
+      "purchases",
+      "profit",
+      "flow",
+      "members",
+      "settings",
+      "logs",
+      "more",
+      "logout"
+    ],
+    "captureHashes": {
+      "login.jpeg": "6f4010e041e083f836d8ba976be5f27c2c1f35083802ae00f4c314f1a5e193d3",
+      "home.jpeg": "ae58f2dad39e16543107bc49182180f6407e700c432237a0a0b94d2fe1219488",
+      "sale.jpeg": "173d32fedb2a42a63e558a06762e48df38456f59ee25644fb04dbaf5cef8c70b",
+      "sale-new.jpeg": "181f89a377fcc9e5915e62b69a8846db3f5c949db1abf4a0bab2f0530699e97a",
+      "sale_order.jpeg": "8a4c519dfeb1b316ad44fc8d55235eb3b7e801d0f71f223dcc0e285d140e0248",
+      "sale_order-new.jpeg": "fe4662ec38c08fc1598bae4500d11bba0c1c74401fc62c4d996dfb4170086233",
+      "sale_return.jpeg": "05bbcebe553af55ec748b82b1068203a080cd4376dc2009be0a7acce0c8cb425",
+      "sale_return-new.jpeg": "52be03663ff0cc9e590ff63ff028ed01c7a49160dc3fe19a12c3d6f9b2fe35bc",
+      "customer.jpeg": "a28bf746f5d699cfd2a60c4a0d662313fcfe7fbe8326a7de0d50ec62f2dd00b9",
+      "purchase.jpeg": "a965819b26b42902d4667b2984a1cd79216b57a6928276be80e081740d805d87",
+      "purchase-new.jpeg": "12f0cb3b331836c469d03e27dcc239586c21b580414e9532f9af43dede4a0d21",
+      "purchase_order.jpeg": "a48e909c0088294e83abc0a832e3e978c10e8ca1e2ccd53c64548aef30122bf0",
+      "purchase_order-new.jpeg": "8c6d47082e96fb4769b003520cbd4d48a5d4a60d28cef00c0ee0855fce8912e1",
+      "purchase_return.jpeg": "9bb8fc283a55171a2b135fc2cfda00c477f843f2dc79ae42e19519b7b490a234",
+      "purchase_return-new.jpeg": "3ac57905f7c04e99d5e0c5772fd3c5715558d33fb72e597d0003f2dccd81f577",
+      "supplier.jpeg": "be84ee75621c7cac22ee27a9b98e3755c888661de5612ba5879c994260dbf13c",
+      "products.jpeg": "043f36ca34df44a28a8049d19d77302c3033f6c519b1c42e6803b7d205356503",
+      "stock.jpeg": "f5cd03535ece3da649d96ca855f9ec565f09da81372fb61b3ca89c33c33e0158",
+      "moves.jpeg": "c999c55b75030dd54231db403755b8114bbad3a268227ddf7e604ab0301c839b",
+      "count.jpeg": "1f317430266d92630f600043a5238e2fa94dd5592da96512f1b9c13aa438f97a",
+      "count-new.jpeg": "c24d79e2a75ce7d62212d9de4be979e31da430a2c2110def2cf8d6bc175d1110",
+      "transfer.jpeg": "9bc42d160cc4cda2b8c6757afab1e8e948035215a4138ec55ac8886532e61b6b",
+      "transfer-new.jpeg": "953880e88fd3302736324fe3784956740438571f7ddc978775dc946832868adc",
+      "stock_in.jpeg": "ddd818c88888438ba057603840534f2fb61671b1e4c55c2284e67b09b8abfc8b",
+      "stock_in-new.jpeg": "f6e0161aeab4d4b2bf7a349a4be96b2fa33ad9eb7dad00be2b1966eefb234454",
+      "stock_out.jpeg": "c3338af39745f6c537f147af32c1d3932c225e5eb9de4cd61bd8fdd0e026c657",
+      "stock_out-new.jpeg": "dc2f4f118a2e06de1756c65b67d879ebfe9b461cacbb6178f3e98fed01802944",
+      "cash.jpeg": "a015a542ab577d344291da0f2fb16f7b394864bc573f1e7ac98ff53d7d5796be",
+      "funds.jpeg": "7e7d31b924631fa9c8d39d6b9afcbcdfa1562dbe33ac91854bcc4124e5505722",
+      "sales.jpeg": "46f0385ceda5ea9f5669b3362c3f349eb3a68a6ec4f2f09ee7495afb518e01e6",
+      "purchases.jpeg": "ac27cf6f8a0b39943bdc469173f3f623a2f8898c1cc384a18738bc1e506b5e26",
+      "profit.jpeg": "4193049c505127c18a7e306817a15fe835cbc189a08e0afb46c2992be64945ef",
+      "flow.jpeg": "52101d3617189d397823953c0eb51900046f28a8f06c8b910a0ea571703770e4",
+      "members.jpeg": "d59870282b082c3f5037da1fb84a241837bb8a7f486671c4d7845f7f8fe92cc2",
+      "settings.jpeg": "db5e61f5c776d31a25c3f3a2047420268c0da8db47d37418b641a9fec5f89dc5",
+      "logs.jpeg": "9268f9dc88b7031cf74885b9d2afca2571b9dc1b2ac990c06d69899bba51382f",
+      "more.jpeg": "c1eb2f55edd980aa4d0697b4cd09c393d28f9d5d4dd2cc4a69405f85df5f07ad",
+      "logout.jpeg": "2519c2213146d57de86612f0c306b876c7edca5d0c02892febf1415d6649105f"
+    },
+    "screenCount": 38,
+    "runSha256": "930bea092a0f098d7c8dbd1c7d2a5bdd12fa86594b8575e95d1bcc65f563e831"
+  },
+  "cold": {
+    "hap": "43-lab-unsigned.hap",
+    "samples": 50,
+    "visible": 50,
+    "rebuildsInFinalProcess": 0,
+    "processRecoveries": 1,
+    "totalMs": {
+      "p50": 243.0,
+      "p95": 362,
+      "max": 449
+    },
+    "loginMs": {
+      "p50": 1659.5,
+      "p95": 1824,
+      "max": 5337
+    },
+    "sha256": "02cbbec47cec22f1ddc36d29fba4f6719d59f174dca6e8542d8d92b4627e313c"
+  },
+  "volume": {
+    "bytes": 7904496,
+    "sha256": "27b69d6f6277127b2ffc32afaf9fa313f47cf168dc43a05b633be669bfb348c0",
+    "rows": 20000,
+    "mainProcess": {
+      "peakKiB": 195986,
+      "baselineKiB": 158642,
+      "count": 177,
+      "observedDeltaMiB": 36.47
+    }
+  },
+  "testRecordSha256": {
+    "server41-gate.log": "345241617747c0b9384097d60676297d1bb068a9246fcc96370324fe01e1c0b6",
+    "reference43/reference43.log": "40283838eb61ccb6ec06122703a25292cd535b17b94a0daa650728c583553fbf",
+    "volume-memory.json": "3fb1ad38785653aa4650c0fd269d9aa9a6d9d699d43a8fe12b07e7fe59d4e9a1",
+    "reference43/browser.json": "e5c8021076106fc1561ab02dd5533f167c312881c1de571312518818858b9f54",
+    "reference43/integration.json": "1ee8e9a70cb52be8be7f168b5a6d450b81f1659f2fcc4d9f7e451d197700d12e",
+    "reference43/roles.json": "f52ad333f29c427423e9c7a4524fd0bb920fc8b12e9f1c50cddebe2978afd087",
+    "upgrade39.txt": "de80c258d446722d5b4b4de3d40ba08b46a046d4cbcfd4f0a87991a294b0b97b",
+    "schema39.txt": "d1069056ff519dea701c851dc0b4058c1cef2d9ed5de7771814b18fb60447175"
+  },
+  "offlineRendering": {
+    "file": "42-verify-unsigned.hap",
+    "surface": "Local configuration error before network. No login or session.",
+    "samples": 50,
+    "visible": 50,
+    "readyMs": {
+      "p50": 937.0,
+      "p95": 1095,
+      "max": 1202
+    },
+    "reportSha256": "638cc2dbf71d864a63846e4476c8916902162dedc4d94d7ad850740b89e564f8"
+  },
+  "emulatorRoles": {
+    "hap": "43-lab-unsigned.hap",
+    "screens": [
+      "owner-menu",
+      "owner-end",
+      "admin-menu",
+      "admin-end",
+      "manager-menu",
+      "manager-end",
+      "sales-menu",
+      "sales-end",
+      "buyer-menu",
+      "buyer-end",
+      "keeper-menu",
+      "keeper-end",
+      "finance-menu",
+      "finance-end"
+    ],
+    "captureHashes": {
+      "owner-menu.jpeg": "79a933d119985a643475a5bd4ebe717ac197d8b788930e083f12aabcae1b939e",
+      "owner-end.jpeg": "384fa03eadb650a834de7a5543df81b49525dca6400ada16dd2eea6d7695e7bf",
+      "admin-menu.jpeg": "a2816c4d93d2a7155b6929c78c392b6a199a2fd28d0f810b7d238dd09c594184",
+      "admin-end.jpeg": "384fa03eadb650a834de7a5543df81b49525dca6400ada16dd2eea6d7695e7bf",
+      "manager-menu.jpeg": "2116aa2711e2255974a3c8ef16a8e006737db01e7a639d1d9c4b8bc85cdd819b",
+      "manager-end.jpeg": "1e54c499999b3b625fc9514ad5023a112e20f1687e5a3e5e30d7af9dabb376d0",
+      "sales-menu.jpeg": "ddd7a5cbef3992a6cb058678644753a74b8a8d0236917e81bc3ac1d0b90758aa",
+      "sales-end.jpeg": "ddd7a5cbef3992a6cb058678644753a74b8a8d0236917e81bc3ac1d0b90758aa",
+      "buyer-menu.jpeg": "0dedbda13a856a5d456265a8cba0897a851b0c39449ed95ff1beb3c84b8c7f02",
+      "buyer-end.jpeg": "0dedbda13a856a5d456265a8cba0897a851b0c39449ed95ff1beb3c84b8c7f02",
+      "keeper-menu.jpeg": "2149d01051764a67a563f6390356f6e0ada89f30401ddcbf43c1fe9bc58e87d0",
+      "keeper-end.jpeg": "e647b63b716d0728424628f5e257a360c3228a935fe155ae9b9af07ec108f891",
+      "finance-menu.jpeg": "88c24d709e4917c4ce7f4380a64bb86320732d49e43eb4385e2b81839c23c34b",
+      "finance-end.jpeg": "9688b4892e5068e63bfc80deed3d110d1c865434ddb8123a5b0909d5ae3b571f"
+    },
+    "screenCount": 14,
+    "runSha256": "fc2fb89a3cb6725faa4b089b4ae35b5feb80887c99fb54c9a528ec2faeeec426",
+    "roles": {
+      "owner": {
+        "tabs": [
+          "首页",
+          "单据",
+          "开单",
+          "库存",
+          "更多"
+        ],
+        "links": [
+          "/cash",
+          "/docs/count",
+          "/docs/purchase",
+          "/docs/purchase_order",
+          "/docs/purchase_return",
+          "/docs/sale",
+          "/docs/sale_order",
+          "/docs/sale_return",
+          "/docs/stock_in",
+          "/docs/stock_out",
+          "/docs/transfer",
+          "/funds",
+          "/logs",
+          "/members",
+          "/parties/customer",
+          "/parties/supplier",
+          "/products",
+          "/reports/flow",
+          "/reports/profit",
+          "/reports/purchases",
+          "/reports/sales",
+          "/settings",
+          "/stock"
+        ],
+        "logout": true
+      },
+      "admin": {
+        "tabs": [
+          "首页",
+          "单据",
+          "开单",
+          "库存",
+          "更多"
+        ],
+        "links": [
+          "/cash",
+          "/docs/count",
+          "/docs/purchase",
+          "/docs/purchase_order",
+          "/docs/purchase_return",
+          "/docs/sale",
+          "/docs/sale_order",
+          "/docs/sale_return",
+          "/docs/stock_in",
+          "/docs/stock_out",
+          "/docs/transfer",
+          "/funds",
+          "/logs",
+          "/members",
+          "/parties/customer",
+          "/parties/supplier",
+          "/products",
+          "/reports/flow",
+          "/reports/profit",
+          "/reports/purchases",
+          "/reports/sales",
+          "/settings",
+          "/stock"
+        ],
+        "logout": true
+      },
+      "manager": {
+        "tabs": [
+          "首页",
+          "单据",
+          "开单",
+          "库存",
+          "更多"
+        ],
+        "links": [
+          "/cash",
+          "/docs/count",
+          "/docs/purchase",
+          "/docs/purchase_order",
+          "/docs/purchase_return",
+          "/docs/sale",
+          "/docs/sale_order",
+          "/docs/sale_return",
+          "/docs/stock_in",
+          "/docs/stock_out",
+          "/docs/transfer",
+          "/funds",
+          "/parties/customer",
+          "/parties/supplier",
+          "/products",
+          "/reports/flow",
+          "/reports/sales",
+          "/stock"
+        ],
+        "logout": true
+      },
+      "sales": {
+        "tabs": [
+          "首页",
+          "单据",
+          "开单",
+          "库存",
+          "更多"
+        ],
+        "links": [
+          "/docs/count",
+          "/docs/sale",
+          "/docs/sale_order",
+          "/docs/sale_return",
+          "/docs/stock_in",
+          "/docs/stock_out",
+          "/docs/transfer",
+          "/parties/customer",
+          "/products",
+          "/stock"
+        ],
+        "logout": true
+      },
+      "buyer": {
+        "tabs": [
+          "首页",
+          "单据",
+          "开单",
+          "库存",
+          "更多"
+        ],
+        "links": [
+          "/docs/count",
+          "/docs/purchase",
+          "/docs/purchase_order",
+          "/docs/purchase_return",
+          "/docs/stock_in",
+          "/docs/stock_out",
+          "/docs/transfer",
+          "/parties/supplier",
+          "/products",
+          "/stock"
+        ],
+        "logout": true
+      },
+      "keeper": {
+        "tabs": [
+          "首页",
+          "单据",
+          "开单",
+          "库存",
+          "更多"
+        ],
+        "links": [
+          "/docs/count",
+          "/docs/purchase",
+          "/docs/purchase_order",
+          "/docs/purchase_return",
+          "/docs/sale",
+          "/docs/sale_order",
+          "/docs/sale_return",
+          "/docs/stock_in",
+          "/docs/stock_out",
+          "/docs/transfer",
+          "/parties/customer",
+          "/parties/supplier",
+          "/products",
+          "/stock"
+        ],
+        "logout": true
+      },
+      "finance": {
+        "tabs": [
+          "首页",
+          "单据",
+          "商品",
+          "库存",
+          "更多"
+        ],
+        "links": [
+          "/cash",
+          "/docs/count",
+          "/docs/purchase",
+          "/docs/purchase_order",
+          "/docs/purchase_return",
+          "/docs/sale",
+          "/docs/sale_order",
+          "/docs/sale_return",
+          "/docs/stock_in",
+          "/docs/stock_out",
+          "/docs/transfer",
+          "/funds",
+          "/parties/customer",
+          "/parties/supplier",
+          "/products",
+          "/reports/flow",
+          "/reports/profit",
+          "/reports/purchases",
+          "/reports/sales",
+          "/stock"
+        ],
+        "logout": true
+      }
+    }
+  },
+  "emulatorTrade": {
+    "hap": "43-lab-unsigned.hap",
+    "screens": [
+      "draft",
+      "approved",
+      "sale-new",
+      "sale",
+      "receipt-confirm",
+      "receipt-done",
+      "preview",
+      "return-new",
+      "return",
+      "refund-confirm",
+      "refund-done"
+    ],
+    "captureHashes": {
+      "draft.jpeg": "8d87b7f74db35e6bfa7978042a36432137f58836e132230ee82a8a6d276ae70c",
+      "approved.jpeg": "90dd8025788ad8e9a7bb5e771d56b1d2a649add08b658e5848cab9b6aedeba03",
+      "sale-new.jpeg": "a63a127f18643c2515ed4f19a02a31ed2044a9071eeb0557c2cc7c07b60cf54c",
+      "sale.jpeg": "a868ceeed6f2c2885946654b727509c519c8d9ebd73427289f0f15ea688e38a1",
+      "receipt-confirm.jpeg": "21cf79f5ca3b63a589456a1b7f720e54bc5b5f7e58214f40e20fb3e551cc2f47",
+      "receipt-done.jpeg": "a019db1f05b082ce8bd88364af53da689e5ba32272362d798fbb0c251ceb0167",
+      "preview.jpeg": "22fa64a3d9bff45753654b2724bfaf5c76d92a552ff99f8727755779a182aee9",
+      "return-new.jpeg": "99f08bdeb6097a7f44f38123455ce4ffd997ffe054c370d6232152f38c5ad4cd",
+      "return.jpeg": "94f91a8005cbc65185acacda6a16482fdbbe6bb0cc80805ee5a3630d1919e3ab",
+      "refund-confirm.jpeg": "806fec00c30f1230414d316917ea1513bb637e3c7e7845f2cc157f5725ebe476",
+      "refund-done.jpeg": "7f017e6ea96d4bd1316c214918a6039ae886f0a780aa5eea42357b75e0660107"
+    },
+    "screenCount": 11,
+    "runSha256": "f9adaa2ed800878467399e0fb10aba75cf14a4698591f4f045803c699f8dae76",
+    "ledger": [
+      {
+        "stage": "seed",
+        "stock": "17",
+        "receivable": "0",
+        "funds": "0"
+      },
+      {
+        "stage": "approved",
+        "stock": "17",
+        "receivable": "0",
+        "funds": "0"
+      },
+      {
+        "stage": "sale",
+        "stock": "14",
+        "receivable": "45.75",
+        "funds": "0",
+        "type": "sale",
+        "total": "45.75",
+        "settled": false,
+        "prints": 0
+      },
+      {
+        "stage": "receipt",
+        "stock": "14",
+        "receivable": "0",
+        "funds": "45.75",
+        "type": "sale",
+        "total": "45.75",
+        "settled": true,
+        "prints": 0
+      },
+      {
+        "stage": "return",
+        "stock": "17",
+        "receivable": "-45.75",
+        "funds": "45.75",
+        "type": "sale_return",
+        "total": "45.75",
+        "settled": false,
+        "prints": 0
+      },
+      {
+        "stage": "refund",
+        "stock": "17",
+        "receivable": "0",
+        "funds": "0",
+        "type": "sale_return",
+        "total": "45.75",
+        "settled": true,
+        "prints": 0
+      }
+    ],
+    "ledgerSha256": "8bf1e2c56aed598b1900225b408e6fbe14d6bb6390ba6fa2283c198c21ae7050"
+  },
+  "emulatorEditor": {
+    "hap": "43-lab-unsigned.hap",
+    "screens": [
+      "draft",
+      "editor",
+      "changed",
+      "saved",
+      "logout"
+    ],
+    "captureHashes": {
+      "draft.jpeg": "ca3a29c9e2d0a83cb4d291567375e0788d35e2c32eed65be219cddbc027b7a04",
+      "editor.jpeg": "93da995d30764bd98b590ca2d0e3d1a484f23b4aa256a90f4cd699fb88ffde1c",
+      "changed.jpeg": "9aa198b7a620d93ab5325aa2a1f3a5f833401355e98e0a4a1bf01a5aa1b01be7",
+      "saved.jpeg": "718790373674d64eeb2d16063db7a16a8e9aadc5be8f2d3f9ca5571882964331",
+      "logout.jpeg": "b622f15ec81d103244513e08c8a1c8277523f49a48e98e12bfaa72117905ca97"
+    },
+    "screenCount": 5,
+    "runSha256": "837835217348dc595fdb38be4446edfa650f57127491a6d4474f2c880cd14011",
+    "order": {
+      "before": {
+        "lines": 500,
+        "version": 1,
+        "total": "1500",
+        "status": "draft",
+        "prints": 0,
+        "firstQty": "1"
+      },
+      "observedOpenMs": 3686,
+      "after": {
+        "lines": 500,
+        "version": 2,
+        "total": "1515",
+        "status": "draft",
+        "prints": 0,
+        "firstQty": "6"
+      }
+    },
+    "ledgerSha256": "ebed9147d941df68b899d3350089b5db258c1d88456b73d0bfa6309fd1b55bde"
+  },
+  "emulatorRecovery": {
+    "hap": "43-lab-unsigned.hap",
+    "screens": [
+      "unsaved",
+      "restarted",
+      "isolated",
+      "restored",
+      "guard",
+      "editing",
+      "discarded",
+      "empty",
+      "logout"
+    ],
+    "captureHashes": {
+      "unsaved.jpeg": "1141c6e1d9f58584d4393fdd3106e6d9db1f731acfce870878cba75f1a7c9ce7",
+      "restarted.jpeg": "2c8a60b41b45d4abef41714741176ad605add12ff6c4ef574df5791b98cb58d1",
+      "isolated.jpeg": "33c21d2a95b5ca1888540b9aea7b997606a871def4da0b45e080c1095e6e646c",
+      "restored.jpeg": "78737fa348d26b32ddc1bea01586cb0119a8f3e7b4905b2748539b56095cfe18",
+      "guard.jpeg": "af2c6e27355225f3159a67fb6474460a4e783b1f5b7cc8789ec4147b7222d84e",
+      "editing.jpeg": "78737fa348d26b32ddc1bea01586cb0119a8f3e7b4905b2748539b56095cfe18",
+      "discarded.jpeg": "3aa00ec6b63cd24a4ec0c379f2c4301b4cad884e4183f93615ba71ba375d9d9e",
+      "empty.jpeg": "33c21d2a95b5ca1888540b9aea7b997606a871def4da0b45e080c1095e6e646c",
+      "logout.jpeg": "17e840a4abcdfde753880216db15d42f737631614c35e15f4226b635a7a145fd"
+    },
+    "screenCount": 9,
+    "runSha256": "1a5e794ddec1cba5d8db2371c6599438c5df023a96ae1c597609fc5f29641423",
+    "recoveryLedger": [
+      {
+        "stage": "before",
+        "original": {
+          "serverDocs": 1,
+          "qty": "17"
+        },
+        "other": {
+          "serverDocs": 0,
+          "qty": "0"
+        }
+      },
+      {
+        "stage": "unsaved",
+        "original": {
+          "serverDocs": 1,
+          "qty": "17"
+        },
+        "other": {
+          "serverDocs": 0,
+          "qty": "0"
+        }
+      },
+      {
+        "stage": "isolated",
+        "original": {
+          "serverDocs": 1,
+          "qty": "17"
+        },
+        "other": {
+          "serverDocs": 0,
+          "qty": "0"
+        }
+      },
+      {
+        "stage": "restored",
+        "original": {
+          "serverDocs": 1,
+          "qty": "17"
+        },
+        "other": {
+          "serverDocs": 0,
+          "qty": "0"
+        }
+      },
+      {
+        "stage": "after",
+        "original": {
+          "serverDocs": 1,
+          "qty": "17"
+        },
+        "other": {
+          "serverDocs": 0,
+          "qty": "0"
+        }
+      }
+    ],
+    "ledgerSha256": "91fbb4c0233b2aca81c5fa1ac5b9bff248c6ad54a3237221f9bbe79cf22bb768"
+  },
+  "emulatorCompanies": {
+    "hap": "43-lab-unsigned.hap",
+    "screens": [
+      "invite",
+      "joined",
+      "second-menu",
+      "owner",
+      "first-menu",
+      "blocked",
+      "choose",
+      "reopened",
+      "restored-sales",
+      "logout"
+    ],
+    "captureHashes": {
+      "invite.jpeg": "0cf6db388682f7f959092eef3049ed7f43278e525ec9f6771dbf7a84c4cd6f37",
+      "joined.jpeg": "20821644e60173fd8ab8ca3940e82c3e78d1a5523bd65bd565d2a0817e55c9bb",
+      "second-menu.jpeg": "1bf3ba63314dcba31c4d64b226e0d2fc55820c8d0da6be0da073e77d36e6b905",
+      "owner.jpeg": "8487a6e4e226d6855b81a0368e953b2621c7a932f6126c30c249730eeb0424cd",
+      "first-menu.jpeg": "0120f43573970a9858f000147910efb2b3f9b407448706657ff87e410545e3d6",
+      "blocked.jpeg": "73e418de10cf6d1264c1f1e695f2f29eda2fbf7ae6bf3063b326250d8b012c32",
+      "choose.jpeg": "9338e56059be8ee6f5af3c1ce656c9219cfb9ed5d1d52d3a40ff2e379d723c73",
+      "reopened.jpeg": "c21d096f792b1f178bab246d114947934685ec2040af1fe935c951bbaf776deb",
+      "restored-sales.jpeg": "a1331629a1a5d3cb1abb75952aabf2a698956b626d7bcf18e85e4dcb04983f8f",
+      "logout.jpeg": "87cdc655a603c3a04e5f8b88b33edd2523f51af6141011df4f386e29e4b9af7c"
+    },
+    "screenCount": 10,
+    "runSha256": "b0c58479715b24b8dd6fbf5e6d6a86191fde87a2bd9671bc23c7da6d52e832e5"
+  },
+  "scale": {
+    "reports": {
+      "stock": {
+        "rows": 20000,
+        "seconds": 14.302,
+        "bytes": 592449,
+        "sha256": "2f97e9abcf533ab30752167f46c249209aa0f34dbd91e9d85a2be9a8ca2f76d7"
+      },
+      "parties": {
+        "rows": 20000,
+        "seconds": 2.106,
+        "bytes": 461641,
+        "sha256": "a9af649e39690a06bc3561594b5e99fa63f5761a9e40cb556de32bd9e525568d"
+      },
+      "docs": {
+        "rows": 10000,
+        "seconds": 1.387,
+        "bytes": 566655,
+        "sha256": "c04162be44766c990e912ed270107538f9f3a1acb0c07f75e6f95da8842a5952"
+      },
+      "sales": {
+        "rows": 20000,
+        "seconds": 1.676,
+        "bytes": 580815,
+        "sha256": "ec8c331db8e537f56900412c9efac58e776aeb76b39b0247fae7065622e58587"
+      },
+      "statement": {
+        "rows": 10002,
+        "seconds": 0.736,
+        "bytes": 318717,
+        "sha256": "80c5283d57e1c7ab59438eb117cc72512ab1022cc47f5a30e583e2f9f3dc4f78"
+      }
+    },
+    "overLimitStatus": 413,
+    "sourceSha256": "95a8565e934c8eb77ff8465fda87755b76ce01552a1285d04e93ebd9f41523fe"
+  },
+  "pairedExport": {
+    "rows": 20000,
+    "bytes": 7904497,
+    "sha256": "f3f28c65af178c64b26e96bad431b71e1c5f0a33ab6cbfb92c70b31e62a154e3",
+    "memorySha256": "863b4ffc9ede737d1ebebb5eeda0f63103e72398903bf0c2d8b4669d98bad06f",
+    "count": 129,
+    "mainProcess": {
+      "baselineKiB": 165032,
+      "peakKiB": 186937,
+      "observedDeltaMiB": 21.39
+    },
+    "renderer": {
+      "baselineKiB": 171964,
+      "peakKiB": 173182,
+      "observedDeltaMiB": 1.19
+    },
+    "pairedTotal": {
+      "baselineKiB": 336996,
+      "peakKiB": 359594,
+      "observedDeltaMiB": 22.07
+    }
+  },
+  "sameInstall": {
+    "hapSha256": "95cffaf267a40c0bb3e8117936c59b2755a3a2cc4eea39856f1ba4938139609c",
+    "updateTime": 1797879214031,
+    "method": "hdc install -r, bm dump -n updateTime",
+    "receiptSha256": "610adb392229564e9ba70de4a8f4887e706a77a9cbf65b20ebbbadbd4edad7df"
+  },
+  "parity": {
+    "comparisons": 81,
+    "controls": 252,
+    "ownerRoutes": 38,
+    "restrictedRoutes": 5,
+    "sourceSha256": "7e5f42a43f992b2d6c819139caa2af8bb985447a3746c99c54b9c4d29c017b9c",
+    "hybridSha256": "a0d1a74134ba116dc41a4b95ce579d2fecefe95c41fe02353a4de2c4b484a70b",
+    "ledgerQuantitiesAndCents": {
+      "main": 81,
+      "other": 3,
+      "customer": 3788,
+      "supplier": 1392,
+      "cash": 820,
+      "printed": 0
+    },
+    "webAssets": {
+      "/icon.svg": "908c07595ad3f10d156d4822127209130fb9735c8b9c10ccc6146dd9da6c2f15",
+      "/assets/index-DHLv3oes.js": "f9b141d6104fced2dde75b1245a9c990bf015545dc5ea512e9816eca4f229044",
+      "/assets/index-DgSEdtdI.css": "08e2bb931b6f5a9faa88ce440ab07d82f89407a3d814010b32416952d3064d7d",
+      "/index.html": "6e07471690e6ec6df34b96f9230e26fc837674008be6e560413618513e35eec9"
+    }
+  }
+}

@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>ERP 2 · 鸿蒙版验收</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<style>
+:root{--ink:#172d30;--sub:#536a6d;--green:#07695e;--bg:#f4f7f6;--line:#d9e4e1;--mint:#def3ea;--paper:#fff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+a,button,input,textarea,select{font:inherit;color:inherit}
+a{color:var(--green);text-underline-offset:4px;text-decoration-thickness:1px}
+a:hover{text-decoration-thickness:2px}
+button,select,summary{cursor:pointer}
+button,select,input,textarea{background:#fff;border:1px solid #b7ccc6;border-radius:7px;min-width:0;padding:7px 12px}
+button:hover,select:hover{border-color:var(--green)}
+:focus-visible{outline:3px solid #d98739;outline-offset:2px}
+h1,h2,h3,p,dl{margin:0}
+h1{font-size:clamp(26px,3.1vw,36px);line-height:1.33;letter-spacing:-.018em}
+h2{font-size:23px}h3{font-size:18px}
+small{font-size:13px;color:var(--sub);letter-spacing:.01em}
+code,.mono{font: .92em/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere}
+[hidden]{display:none!important}
+.shell{width:min(1140px,92%);margin-inline:auto}
+header{background:white;border-bottom:1px solid var(--line)}
+.strip,nav,.brand,.actions,.evidence,.notes,.person,.print-head{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.strip,.notes,.person{justify-content:space-between}
+.strip{min-height:65px}
+.brand{font-weight:660;letter-spacing:-.02em;font-size:19px;text-decoration:none;color:var(--ink);gap:10px}
+.brand svg{width:34px;height:34px}
+.strip button{background:transparent;padding:5px 12px;font-size:14px}
+nav{gap:10px;margin-top:4px}
+nav a{text-decoration:none;padding:10px 13px 13px;color:var(--sub);border-bottom:3px solid transparent;font-size:15px}
+nav a[aria-current=page],nav a:hover{border-bottom-color:var(--green);color:var(--green)}
+nav a[aria-current=page]{font-weight:640}
+#choose{display:none}
+main{padding:32px 0 26px}
+.flag{color:#915014;background:#fff2d9;font-size:13px;border-radius:6px;padding:5px 10px;line-height:1.5}
+#home>p,#field>p{color:var(--sub);margin:12px 0 22px}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.card,.doc,.paper{border:1px solid var(--line);background:var(--paper);border-radius:16px;padding:26px}
+.card{border-top:4px solid var(--green)}
+.card:last-child{border-top-color:#386fa1}
+.card h2{font-size:25px}
+.card p{color:var(--sub);margin:10px 0 20px}
+.card .notes{align-items:baseline;gap:6px}
+.card dl{display:grid;grid-template-columns:repeat(3,1fr);padding:15px 0;margin:10px 0 18px;border-block:1px solid var(--line)}
+.card dl>div{display:flex;flex-direction:column-reverse;gap:2px}
+dt{color:var(--sub);font-size:14px}
+dd{font-size:28px;line-height:1.25;font-weight:620;font-variant-numeric:tabular-nums;margin:0}
+.pkg{margin:17px 0 9px;font-size:14px;color:var(--sub)}
+.pkg code{display:block;color:var(--ink)}
+.pkg p{margin:6px 0}
+.primary,.alt{text-decoration:none;padding:10px 15px;display:inline-block;background:var(--green);color:#fff;line-height:1.55;border-radius:8px;border:1px solid transparent}
+.alt{background:#eff5f3;color:var(--green)}
+.primary:hover,.alt:hover{box-shadow:0 0 0 2px #99cec0}
+.actions{gap:9px}
+.evidence{margin-bottom:1px;gap:5px 18px;font-size:14px}
+.evidence+div{margin-top:17px}
+#home>h2{font-size:20px;margin:30px 0 10px}
+.guide{padding:18px 0;border-top:1px solid var(--line);display:grid;grid-template-columns:184px 1fr 138px;gap:14px}
+.guide>span{color:var(--sub)}
+#slips{padding:18px 0;border-top:1px solid var(--line)}
+#slips summary{color:var(--green);font-weight:650}
+#slips p{margin:14px 0;color:var(--sub)}
+.printpair{display:grid;grid-template-columns:minmax(0,420px) minmax(0,612px);align-items:start;gap:16px;margin:12px 0}
+.printpair figure{margin:0;background:white;padding:17px;border:1px solid var(--line);border-radius:12px}
+.printpair img{display:block;max-width:100%;height:auto;margin:18px 0}
+.printpair figcaption{color:var(--sub);font-size:14px}
+.printpair figure a{font-size:14px;margin-right:14px;white-space:nowrap}
+@media(max-width:780px){.printpair{display:block}.printpair figure{margin:12px 0}}
+.guide>a{text-align:right}
+.foot{border-top:1px solid var(--line);font-size:13px;color:var(--sub);padding:18px 0 26px}
+.doc{padding:36px 44px;min-width:0;overflow-wrap:anywhere;font-size:16px;line-height:1.88}
+.doc h1{font-size:30px}
+.doc h2,.doc h3{margin-top:30px;scroll-margin-top:22px;line-height:1.5}
+.doc h2{padding-top:20px;border-top:1px solid var(--line)}
+.doc p,.doc li{margin:.8em 0 0}
+.doc code{border-radius:4px;background:#eaf2ee;padding:.1em .24em;font-size:.88em}
+.doc ol,.doc ul{padding-left:1.5em}
+.doc pre{background:#102c30;color:#eefbf7;padding:15px;overflow-x:auto;border-radius:8px;line-height:1.5}
+.doc pre code{background:transparent}
+.doc .local::after{content:" ↗ OINK";font-size:12px}
+.doc .table{max-width:100%;overflow:auto;margin:18px 0 10px;border:1px solid var(--line);border-radius:9px}
+.doc table{border-spacing:0;font-size:14px;width:100%;line-height:1.75}
+.doc th,.doc td{padding:10px 13px;vertical-align:top;text-align:left;min-width:102px;border-bottom:1px solid var(--line)}
+.doc td:first-child{font-weight:550}
+.doc th{background:#e8f3ef;white-space:nowrap}
+.doc tr:last-child td{border:0}
+.doc tr:nth-child(even) td{background:#f8faf9}
+.doc tr:hover td{background:#eef6f3}
+#reader{display:grid;grid-template-columns:217px minmax(0,1fr);gap:28px;align-items:start}
+aside{position:sticky;top:22px;max-height:calc(100vh - 50px);overflow-y:auto;padding-right:4px;font-size:14px;line-height:1.55}
+aside a{display:block;color:var(--sub);padding:7px 11px;text-decoration:none;border-radius:6px;margin-bottom:2px}
+aside a.h3{padding-left:23px;font-size:13px}
+aside a:hover,aside a[aria-current=location]{background:var(--mint);color:var(--green)}
+#contents{display:none}
+#labels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 24px;margin-bottom:22px}
+#labels label{color:var(--sub);font-size:14px}
+#labels input{display:block;margin-top:5px;width:100%;color:var(--ink)}
+#files{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+#files .primary{font-size:15px}
+#summary{font-variant-numeric:tabular-nums;font-weight:620;display:block}
+#message:not(:empty){padding:10px 0;color:#904f1a}
+#countbar{position:sticky;top:0;z-index:1;padding:13px 2px;background:white;border-bottom:1px solid #acccc4;margin-top:12px;display:flex;justify-content:space-between;align-items:center;gap:9px;flex-wrap:wrap}
+#countbar label{font-size:14px}
+#countbar input{accent-color:var(--green);vertical-align:middle}
+#cases h2{margin:28px 0 4px;font-size:20px}
+.one{display:grid;grid-template-columns:30px minmax(0,1fr) 110px;gap:11px;align-items:start;padding:20px 0;border-bottom:1px solid var(--line);break-inside:avoid}
+.one b{font-size:14px;color:var(--green);font-variant-numeric:tabular-nums}
+.one textarea{grid-column:2/-1;resize:vertical;width:100%;font-size:14px}
+.one select{width:100%;padding:6px 9px}
+.one[data-state="通过"] select{background:#edfaf3;border-color:#75b59c}
+.one[data-state="未通过"] select{background:#fff0e6;border-color:#dc8c5f}
+.person{margin:30px 0 6px}
+#unload{margin-left:8px}
+.onpaper{display:none}
+@media(max-width:880px){
+  .shell{width:93%}.card,.doc,.paper{padding:20px}
+  #reader{display:block}aside{display:none}#contents{display:block;width:100%;margin-bottom:14px}
+  nav{gap:2px}nav a{padding:10px 8px}nav a:hover{background:#eff6f2}
+  .guide{grid-template-columns:156px 1fr 116px}.pair{gap:12px}
+}
+@media(max-width:695px){
+  .shell{width:91%}nav,.strip .flag{display:none}#choose{display:block;width:100%;margin:3px 0 13px}
+  .strip{min-height:60px}.brand{font-size:17px}.brand svg{width:29px;height:29px}
+  header{display:flow-root}main{padding-top:20px}.pair{grid-template-columns:minmax(0,1fr);gap:16px}
+  .guide{display:flex;flex-direction:column;gap:5px}.guide>a{text-align:left}.notes{gap:8px}
+  .doc h1{font-size:25px}.doc h2{font-size:20px}.doc{font-size:15px}
+  #labels{grid-template-columns:1fr}.one{grid-template-columns:26px minmax(0,1fr)}.one select{grid-column:2}
+  #files button{padding-inline:10px}#summary{font-size:13px}#countbar{gap:4px}
+  .card,.paper,.doc{padding:17px}.card h2{font-size:22px}.evidence{font-size:14px}
+  .person{align-items:start;flex-direction:column}
+}
+@media screen and (max-width:695px){
+  .doc .table{border:0;overflow:visible}
+  .doc table,.doc tbody,.doc tr,.doc td{display:block}
+  .doc thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .doc tr{border:1px solid var(--line);border-radius:8px;margin:12px 0;overflow:hidden}
+  .doc td{padding:10px 13px;min-width:auto}
+  .doc td:first-child{font-size:15px;background:#eaf4f0!important;font-weight:600}
+  .doc td:last-child{border:0}
+  .doc td::before{display:block;content:attr(data-col);font-size:12px;color:var(--sub);margin-bottom:2px;font-weight:450}
+  .doc tr:nth-child(even) td,.doc tr:hover td{background:var(--paper)}
+  #contents{position:sticky;top:7px;z-index:1;box-shadow:0 4px 16px #0c453614}
+  .doc h2,.doc h3{scroll-margin-top:55px}
+}
+@page{size:A4;margin:14mm}
+@media print{
+  body,.card,.doc,.paper{background:#fff;color:#000;font:10pt/1.5 sans-serif}
+  .shell{width:100%}header,aside,.foot,#files,#countbar label,#message,#contents,#labels input,.one select,.one textarea,#unload,.no-print{display:none!important}
+  #reader{display:block}main,.doc,.card,.paper{padding:0;border:0;border-radius:0}
+  #countbar{position:static;margin:0;padding:6px 0}.one{padding:9px 0;gap:7px;grid-template-columns:18px minmax(0,1fr) 54px}
+  #cases h2,h1,h2,h3{break-after:avoid}
+  .onpaper{display:block;min-height:17px;color:#111;overflow-wrap:anywhere;white-space:pre-wrap}
+  .answer{grid-column:2/-1;border-bottom:1px solid #ccc}
+  #labels{gap:7px 16px}#labels span{border-bottom:1px solid #aaa;min-height:22px}
+  .doc .table,.doc pre{overflow:visible;border:0;white-space:normal}
+  .doc pre{white-space:pre-wrap;color:black;padding:0}
+  .doc table{font-size:8pt;line-height:1.4}.doc td,.doc th{min-width:0;padding:4px 5px;white-space:normal}
+  .doc tr{break-inside:avoid}.doc a{color:inherit;text-decoration:none}.doc p{orphans:3;widows:3}
+  .doc h1{font-size:17pt}.doc h2,#cases h2{font-size:13pt}.doc h3{font-size:11pt}
+  .doc h2,.doc h3{margin-top:14px;padding-top:0}
+  .card{border:1px solid #aaa;padding:14px}.card dl{padding:6px 0}.card dd{font-size:16pt}
+  .one[hidden],#cases section[hidden]{display:grid!important}#cases section[hidden]{display:block!important}
+  .primary,.alt{color:black;background:white;padding:2px 6px}
+}
+</style>
+</head>
+<body>
+<header>
+<div class="shell strip">
+<a class="brand" href="#home">__LOGO__ ERP 2　鸿蒙版验收</a>
+<div class="actions"><span class="flag">模拟器联调 · 未签名</span><button id="print">打印当前页</button></div>
+</div>
+<nav class="shell" aria-label="归档栏目"><a href="#home">概览</a>__TABS__<a href="#field">真机验收单</a></nav>
+<div class="shell"><select id="choose" aria-label="切换栏目"></select></div>
+</header>
+<main class="shell">
+<noscript>请启用 JavaScript 查看离线文档，也可打开同目录的 README.md。</noscript>
+<section id="home">
+<div class="notes"><h1>在测试机 2 验收 ERP 2</h1><span class="flag">签名真机与实体打印待验</span></div>
+<p>两套测试包使用不同的企业库。运行时选择同一列的启动脚本、应用和服务。仅使用演示数据。</p>
+<div class="pair">
+<section class="card">
+<div class="notes"><h2>主版</h2><small class="mono">497e011　·　18082</small></div>
+<p>按现工程核对货单、库存、收付款、报表、企业切换和岗位权限。移动操作参照 5278e39。</p>
+__PRIMARY__
+<div class="evidence"><a href="设备验收图册.html#trade/sale">订单转销售</a><a href="设备验收图册.html#recovery/restored">草稿恢复</a><a href="设备验收图册.html#update/active">强制升级</a><a href="功能与权限对照.html#roles">查岗位</a></div>
+<div class="actions"><a class="primary" href="设备验收图册.html">打开主版图册</a><a class="alt" download href="source/erp2-harmony-source.zip">下载源码</a><a href="tests/candidate43/install.json">安装回执</a></div>
+</section>
+<section class="card">
+<div class="notes"><h2>扩展联调版</h2><small class="mono">54bb35a　·　18084</small></div>
+<p>独立复验零售收银、退货、积分、开票登记、套餐、客户等级价、调拨、提成和履约。</p>
+__EXPANDED__
+<div class="evidence"><a href="扩展联调/设备验收图册.html#invoice/receipt">开票登记</a><a href="扩展联调/设备验收图册.html#rewards/redeemed">积分兑换</a><a href="扩展联调/设备验收图册.html#bundle/draft">厂商草稿</a><a href="功能与权限对照.html#expanded-functions">查增量</a></div>
+<div class="actions"><a class="primary" href="扩展联调/设备验收图册.html">打开扩展图册</a><a class="alt" download href="扩展联调/source/erp2-harmony-integration-source.zip">下载源码</a><a href="扩展联调/tests/candidate11/install.json">安装回执</a></div>
+</section>
+</div>
+<h2>按任务查证</h2>
+<div class="guide"><b>启动模拟器联调</b><span>在已配置的开发机打开归档中的 启动测试机2.command 或扩展目录的 启动扩展联调.command。结束时按 Ctrl+C 回收临时库。</span><a href="README.md">阅读启动说明</a></div>
+<div class="guide"><b>对照业务与权限</b><span>在 23 张表里筛选功能、单据、操作条件、接口、岗位和 API 等级。第三方样本的缺项单列。</span><a href="功能与权限对照.html">打开查询表</a></div>
+<div class="guide"><b>查看评审与构建</b><span>区分 Gemini 评审结论、开发侧复测和实机放行条件。发行编译演练包会拒绝示例服务。</span><a href="#review">查看双方意见</a></div>
+<details id="slips" class="no-print">
+<summary>展开核对 58 和 80 毫米小票</summary>
+<p>两版各从同一笔合成销售的页面生成四种小票，逐点还原后两版相同。显示价格时核对应收 273.69 元，隐藏时检查金额和累计欠款都已省略。图片来自软件模拟，不能代替实际出纸。</p>
+__RECEIPTS__
+</details>
+<div class="guide"><b>安排签名真机验收</b><span>每个型号填写一份。29 项默认未测，支持导出后继续记录，也可打印交给试点人员。</span><a href="#field">填写验收单</a></div>
+</section>
+<section id="reader" hidden>
+<aside aria-label="文内导航"></aside><select id="contents" aria-label="跳到本页章节"></select>
+__ARTICLES__
+</section>
+<section id="field" hidden>
+<h1>签名真机验收单</h1>
+<p class="no-print">一台设备一份记录。请使用合成资料，凭据、签名材料和客户信息不要填入。<strong>离开前先导出，网页不自动保存。</strong> 打印包含全部项目。</p>
+<div class="paper">
+<div id="labels"></div>
+<div id="files">
+<button class="primary" id="save">导出记录</button><button id="reopen">读入记录</button><button id="print-form">打印验收单</button>
+<input type="file" id="import" hidden accept=".json,application/json">
+</div>
+<div id="message" role="status"></div>
+<div id="countbar"><output id="summary" aria-live="polite"></output><label><input type="checkbox" id="filter"> 只看未测或未通过</label></div>
+<div id="cases"></div>
+<div class="person"><span>设备验收人 __________</span><span>业务核对人 __________</span><span>发版负责人 __________</span></div>
+</div>
+</section>
+</main>
+<footer class="shell foot">ERP 2　·　内部验收归档　　五篇 OINK 正文可以离线阅读。标记为 ↗ OINK 的关联页面需要启动本机文档站。华为官方链接需联网。<a href="真机验收单.md">空白验收单</a></footer>
+<script id="data" type="application/json">__FIELD_TESTS__</script>
+<script>
+'use strict'
+const $=q=>document.querySelector(q)
+const all=q=>Array.from(document.querySelectorAll(q))
+const el=(tag,text,cls)=>{
+ const item=document.createElement(tag)
+ if(text!==undefined)item.textContent=text
+ if(cls)item.className=cls
+ return item
+}
+for(const table of all('.doc table')){
+ const headings=Array.from(table.querySelectorAll('thead th'),h=>h.textContent)
+ for(const row of table.querySelectorAll('tbody tr')){
+  Array.from(row.cells).forEach((cell,i)=>{cell.dataset.col=headings[i]||''})
+ }
+}
+const tabs=all('nav a'), chooser=$('#choose')
+const menu=$('#contents')
+function navOption(label,value) {
+ const option=el('option',label)
+ option.value=value
+ return option
+}
+for(const a of tabs)chooser.add(navOption(a.textContent,a.hash))
+chooser.onchange=()=>{location.hash=chooser.value}
+menu.onchange=()=>{location.hash=menu.value}
+const go=()=>{
+ let anchor=''
+ try{anchor=decodeURIComponent(location.hash.slice(1))}catch{}
+ const name=anchor.split('/')[0]
+ const tab=tabs.find(x=>x.hash==='#'+name)||tabs[0],key=tab.hash.slice(1)
+ const doc=all('.doc').find(x=>x.id===key)
+ chooser.value=tab.hash
+ tabs.forEach(a=>a===tab?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'))
+ for(const panel of all('.doc,#home,#field'))panel.hidden=panel.id!==key
+ $('#reader').hidden=!doc
+ document.title=tab.textContent+' · ERP 2 鸿蒙版验收'
+ let target
+ if(doc){
+  const side=$('aside')
+  menu.replaceChildren()
+  side.replaceChildren()
+  for(const h of doc.querySelectorAll('h1,h2,h3,h4')){
+   const dest='#'+(h.id||key),link=el('a',h.textContent,h.tagName.toLowerCase())
+   link.href=dest
+   side.append(link)
+   menu.add(navOption(h.textContent,dest))
+   if(h.id===anchor){target=h;menu.value=dest;link.setAttribute('aria-current','location')}
+  }
+ }
+ if(target)target.scrollIntoView()
+ else window.scrollTo(0,0)
+}
+window.addEventListener('hashchange',go)
+$('#print').onclick=$('#print-form').onclick=()=>window.print()
+const schema=JSON.parse($('#data').textContent)
+const states=['未测','通过','未通过','不适用']
+const fields=[], checks=[]
+let dirty=false
+const sync=()=>{
+ const totals=[0,0,0,0]
+ fields.forEach(f=>{f.paper.textContent=f.box.value})
+ for(const row of checks){
+  const n=row.state.selectedIndex
+  totals[n]++
+  row.block.dataset.state=row.state.value
+  row.block.hidden=$('#filter').checked && (n===1||n===3)
+  row.paper.textContent=row.note.value
+  row.value.textContent=row.state.value
+ }
+ for(const section of all('#cases section'))section.hidden=!section.querySelector('.one:not([hidden])')
+ $('#summary').textContent=states.map((s,i)=>s+' '+totals[i]).join('　')
+}
+function changed(){dirty=true;$('#message').textContent='';sync()}
+for(const title of schema.fields){
+ const label=el('label',title),box=el('input'),paper=el('span','','onpaper')
+ box.maxLength=220
+ box.autocomplete='off'
+ box.oninput=changed
+ label.append(box,paper)
+ $('#labels').append(label)
+ fields.push({box,paper,title})
+}
+for(const group of schema.sections){
+ const section=el('section')
+ section.append(el('h2',group.title))
+ for(const text of group.items){
+  const block=el('div','','one'),state=el('select'),note=el('textarea')
+  const paper=el('div','','onpaper answer'),value=el('strong','','onpaper')
+  const no=String(checks.length+1).padStart(2,'0')
+  for(const option of states)state.add(navOption(option,option))
+  state.setAttribute('aria-label','第 '+no+' 项状态')
+  note.setAttribute('aria-label','第 '+no+' 项实测与凭据位置')
+  note.placeholder='填写实测结果、证据位置或不适用原因'
+  note.maxLength=1400
+  note.rows=2
+  note.autocomplete='off'
+  state.onchange=note.oninput=changed
+  block.append(el('b',no),el('div',text),state,value,note,paper)
+  section.append(block)
+  checks.push({no,text,block,state,value,note,paper})
+ }
+ $('#cases').append(section)
+}
+$('#filter').onchange=sync
+window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=true}})
+$('#save').onclick=()=>{
+ const now=new Date().toISOString()
+ const record={checklist:schema.sha256,saved:now,fields:fields.map(f=>({title:f.title,value:f.box.value})),
+    items:checks.map(c=>({id:c.no,text:c.text,state:c.state.value,notes:c.note.value}))}
+ const uri=URL.createObjectURL(new Blob([JSON.stringify(record,null,2)+'\n'],{type:'application/json'}))
+ const a=el('a')
+ a.download='ERP2-真机记录-'+now.slice(0,19).replaceAll(':','-')+'.json'
+ a.href=uri
+ document.body.append(a);a.click();a.remove()
+ setTimeout(()=>URL.revokeObjectURL(uri),15000)
+ dirty=false
+ $('#message').textContent='已请求下载，请确认文件已保存。下一次可读入该 JSON 继续记录。'
+}
+$('#reopen').onclick=()=>$('#import').click()
+$('#import').onchange=async e=>{
+ const file=e.target.files[0];e.target.value=''
+ if(!file)return
+ const ok=(s,n)=>typeof s==='string'&&s.length<=n&&!s.includes('\0')
+ try{
+  if(file.size>320000)throw Error()
+  const data=JSON.parse(await file.text())
+  if(!data||data.checklist!==schema.sha256||!Array.isArray(data.fields)||data.fields.length!==fields.length||
+     !data.fields.every((f,i)=>f.title===fields[i].title&&ok(f.value,220)&&!/[\r\n]/.test(f.value))||
+     !Array.isArray(data.items)||data.items.length!==checks.length||
+     !data.items.every((r,i)=>r.id===checks[i].no&&r.text===checks[i].text&&states.includes(r.state)&&ok(r.notes,1400)))throw Error()
+  if((dirty||checks.some(c=>c.note.value||c.state.selectedIndex)||fields.some(f=>f.box.value))&&
+     !window.confirm('读入后将替换本页当前记录。确认已保存需要保留的内容？'))return
+  data.fields.forEach((f,i)=>{fields[i].box.value=f.value})
+  data.items.forEach((row,i)=>{checks[i].state.value=row.state;checks[i].note.value=row.notes})
+  dirty=false;$('#filter').checked=false;sync()
+  $('#message').textContent='已读入 '+checks.length+' 项，请核对机型和包版本。'
+ }catch{$('#message').textContent='记录格式或验收单版本不符。已保留当前填写内容。'}
+}
+sync()
+go()
+</script>
+</body>
+</html>
