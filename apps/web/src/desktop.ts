@@ -33,7 +33,8 @@ export async function bootDesktop() {
 }
 export const retryDesktop = async () => take(await desktop!.app.retry())
 export const repairDesktop = async () => {
-  await desktop!.app.repair()
+  const r = await desktop!.app.repair()
+  if (r.status !== 200) throw new Error(r.body.error)
   take(await desktop!.app.state())
 }
 export const useDesktop = () => useSyncExternalStore((f) => (ears.add(f), () => void ears.delete(f)), () => state)

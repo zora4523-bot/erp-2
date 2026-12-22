@@ -37,7 +37,8 @@ const publisher = release ? need('ERP_WIN_PUBLISHER', '签名证书的主题') :
 const server = release ? need('ERP_WIN_SERVER', '正式服务器的 HTTPS 根地址') : env.ERP_WIN_SERVER
 const update = release ? need('ERP_WIN_UPDATE', '.appinstaller 的 HTTPS 地址') : env.ERP_WIN_UPDATE
 const stamp = release ? need('ERP_WIN_TIMESTAMP', 'RFC 3161 时间戳服务地址') : env.ERP_WIN_TIMESTAMP
-if (update) assert.ok(update.startsWith('https://') && update.endsWith('.appinstaller'), 'ERP_WIN_UPDATE 要以 .appinstaller 结尾')
+if (update) assert.ok(URL.canParse(update) && new URL(update).protocol === 'https:' && new URL(update).href === update && update.endsWith('.appinstaller'), 'ERP_WIN_UPDATE 要写成 https://…/名字.appinstaller')
+assert.ok(/^[1-9]\d{0,4}(\.(0|[1-9]\d{0,4})){2}$/.test(version) && version.split('.').every((n) => n <= 65535), '版本号要写成 1.2.3，每段不超过 65535')
 const id = release ? 'ERP2.Windows' : 'ERP2.Windows.Test', name = release ? '进销存' : '进销存 测试版'
 
 let commit = env.ERP_WIN_COMMIT ?? ''
@@ -96,3 +97,4 @@ const info = { version, channel: release ? 'release' : 'test', server: read('dis
 writeFileSync(join(dist, 'package-info.json'), JSON.stringify(info, null, 2))
 console.log(info, `\n${msix}（${(info.bytes / 1048576).toFixed(1)} MiB）`)
 assert.ok(info.bytes <= LIMIT, '安装包超过 150 MiB')
+if (info.bytes > LIMIT * 0.95) console.warn(`注意：离 150 MiB 的上限只剩 ${((LIMIT - info.bytes) / 1048576).toFixed(1)} MiB`)

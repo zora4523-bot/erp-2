@@ -17,7 +17,7 @@ function files(dir: string, at = ''): string[] {
 }
 
 export const preferences = {
-  contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, webviewTag: false, spellcheck: false, autoplayPolicy: 'user-gesture-required',
+  contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, webviewTag: false, spellcheck: false, autoplayPolicy: 'user-gesture-required', devTools: !app.isPackaged,
 } as const
 
 export function partition(host: 'ui' | 'paper'): Partition {
@@ -30,11 +30,12 @@ export function partition(host: 'ui' | 'paper'): Partition {
   ses.setDevicePermissionHandler(() => false)
   ses.on('will-download', (e) => e.preventDefault())
   const mine = `erpapp://${host}/`
-  ses.webRequest.onBeforeRequest((r, done) => done({ cancel: !(r.url.startsWith(mine) || r.url.startsWith('data:') || r.url.startsWith(`blob:erpapp://${host}`)) }))
+  ses.webRequest.onBeforeRequest((r, done) => done({ cancel: !(r.url.startsWith(mine) || r.url.startsWith('data:') || r.url.startsWith('blob:' + mine)) }))
   ses.protocol.handle('erpapp', (request) => {
     const url = new URL(request.url)
     if (request.method !== 'GET' || url.host !== host) return new Response('', { status: 404 })
-    let path = decodeURIComponent(url.pathname).slice(1)
+    let path = ''
+    try { path = decodeURIComponent(url.pathname).slice(1) } catch { return new Response('', { status: 404 }) }
     if (host === 'ui' && !extname(path)) path = 'desktop.html'          // 页面里的路由都回到入口
     if (!list.has(path)) return new Response('', { status: 404 })
     return new Response(new Uint8Array(readFileSync(join(root, path))), {

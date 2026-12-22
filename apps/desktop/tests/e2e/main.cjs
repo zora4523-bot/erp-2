@@ -1,6 +1,6 @@
 /** 端到端测试的主进程：和正式的 main.ts 走同一个 start()，只把网络、系统对话框、打印机换成可以控制的。 */
-const { app, BrowserWindow, dialog, ipcMain, powerMonitor, protocol, safeStorage, session } = require('electron')
-const { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } = require('node:fs')
+const { app, BrowserWindow, dialog, ipcMain, powerMonitor, protocol, safeStorage } = require('electron')
+const { mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync, existsSync, mkdirSync } = require('node:fs')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 
@@ -9,6 +9,8 @@ const box = mkdtempSync(join(tmpdir(), 'erp2-e2e-'))
 app.setPath('userData', join(box, 'data'))
 protocol.registerSchemesAsPrivileged([{ scheme: 'erpapp', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
 app.enableSandbox()
+const { prepare, transport } = require('../../dist/app/net.js')
+prepare()
 if (process.platform === 'darwin') {
   // 在开发用的 Mac 上不碰钥匙串，不抢焦点。Windows 上用真的
   safeStorage.isEncryptionAvailable = () => true
@@ -50,6 +52,7 @@ app.on('web-contents-created', (_e, wc) => {
     if (world.printing.wait !== null) setTimeout(() => done(world.printing.ok, world.printing.why), world.printing.wait)
   }
 })
+let net
 async function fetcher(url, init) {
   const u = new URL(url), what = init.method + ' ' + u.pathname
   world.log.push({ what, search: u.search, origin: u.origin, headers: init.headers })
@@ -59,7 +62,8 @@ async function fetcher(url, init) {
   if (f && --f.times <= 0) world.faults.splice(i, 1)
   if (f?.how === 'offline') throw new TypeError('fetch failed')
   if (f?.how === 'slow') await sleep(f.ms)
-  const r = await session.fromPartition('erp-net', { cache: false }).fetch(url, init)
+  const r = await (net ??= transport())(url, f?.how === 'late' ? { ...init, signal: undefined } : init)
+  if (f?.how === 'late') await sleep(f.ms)          // 服务器办完了，答复晚到，取消也来不及
   if (f?.how === 'lost') {
     await r.arrayBuffer()
     throw new TypeError('fetch failed')
@@ -153,7 +157,7 @@ async function login(phone = info.phone, shop = '甲店') {
 }
 async function away(id) { await until('换了窗口', () => client.root() && client.root().id !== id) }
 
-module.exports = { info, world, box, client: () => client, page, js, until, text, see, gone, click, fill, press, scan, go, where, shot, rows, api, ask, login, away, awake, sleep, cdp, powerMonitor, BrowserWindow, existsSync, readFileSync, join }
+module.exports = { info, world, box, client: () => client, page, js, until, text, see, gone, click, fill, press, scan, go, where, shot, rows, api, ask, login, away, awake, sleep, cdp, transport, powerMonitor, BrowserWindow, existsSync, readFileSync, readdirSync, join }
 
 const steps = []
 let group = ''
@@ -163,6 +167,10 @@ app.on('window-all-closed', () => {})
 app.whenReady().then(async () => {
   const { start } = require('../../dist/app/client.js')
   const config = { channel: 'test', server: info.server, update: '', version: JSON.parse(readFileSync(join(__dirname, '../../dist/app/config.json'), 'utf8')).version }
+  if (!real && !process.env.ERP_PERF) {          // 从一份打不开的待核对记录开始，走一遍谁能处理它
+    mkdirSync(join(box, 'data', 'records'), { recursive: true })
+    writeFileSync(join(box, 'data', 'records', 'pending.bin'), 'garbage')
+  }
   client = await start(config, fetcher)
   require(real ? './printer.cjs' : process.env.ERP_PERF ? './perf.cjs' : './flow.cjs')(step, module.exports)
   let bad = 0

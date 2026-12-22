@@ -156,12 +156,13 @@ export class Printing {
     const held = this.held, { session, ledger } = this.d
     if (!held || held.id !== id || held.generation !== session.generation) return changed('预览已经失效，请重新核对后再打印')
     const { source } = held, target = `/${source.kind === 'doc' ? 'docs' : 'statement'}/${source.ref}`
+    // 上一次没弄清楚的先核对，补打也不例外：核对完才知道该不该再打
+    const before = ledger.blocking(held.scope, 'PRINT', target)
+    if (before?.op === 'PRINT') return { status: 409, body: { error: '这张上次打印的结果还没核对，请先到“待核对”里核实出纸', code: 'unsettled', pending: before.id } }
+    if (before) return { status: 409, body: { error: '这张单上次提交的结果还没核对，请先到“待核对”里核实', code: 'unsettled' } }
     if (j.again !== undefined) {
       const old = ledger.get(j.again, held.scope)
-      if (!old || old.op !== 'PRINT' || old.target !== target) throw new Refused('补打要写明原来的任务和原因')
-    } else {
-      const before = ledger.blocking(held.scope, 'PRINT', target)
-      if (before) return { status: 409, body: { error: '这张上次打印的结果还没核对，请先到“待核对”里核实出纸', code: 'unsettled', pending: before.id } }
+      if (!old || old.op !== 'PRINT' || old.target !== target || !['done', 'resolved'].includes(old.state)) throw new Refused('补打要写明原来的任务和原因')
     }
     const stop = this.running = new AbortController()
     let task: string | undefined, paper: Awaited<ReturnType<Deps['paint']>> | undefined

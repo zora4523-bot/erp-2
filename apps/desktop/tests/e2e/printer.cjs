@@ -98,10 +98,27 @@ module.exports = (step, t) => {
 
   step('对账单', async () => {
     await go(`/print/statement/${info.customer}`)
+    // 上一张的预览和按钮还在，要等到纸上真的换成对账单再打
+    await until('纸上是对账单', () => js('/对账单/.test(document.querySelector(".paper")?.innerText) && !document.querySelector(".paper").innerText.includes("JH")'), 15_000)
     await ready()
+    const boxes = world.boxes.length
     world.answers.push(0)
     await click('直接打印')
-    await printed('对账单')
+    const p = await printed('对账单')
+    assert.match(world.boxes[boxes].message, /对账单/)
+    assert.equal(p.pages, 1)          // 上一张 60 行的单是两页
     await see('已交给打印机')
+  })
+
+  step('取消配对：系统弹窗里点过才算', async () => {
+    await go('/devices')
+    await until('四种纸', () => js('document.querySelectorAll(".card.pad .badge.ok").length === 4'), 15_000)
+    await click('取消配对')
+    await sleep(500)
+    assert.match(world.boxes.at(-1).message, /取消配对/)
+    assert.equal(await js('document.querySelectorAll(".card.pad .badge.ok").length'), 4)
+    world.answers.push(0)
+    await click('取消配对')
+    await until('少了一条', () => js('document.querySelectorAll(".card.pad .badge.ok").length === 3'), 15_000)
   })
 }

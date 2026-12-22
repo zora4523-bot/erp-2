@@ -1,8 +1,9 @@
 /** 本机设置：显示偏好和打印机配对，加密后存成一个文件。坏了就当没有，不影响记账。 */
 import { randomUUID } from 'node:crypto'
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from 'node:fs'
+import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { SheetView } from './contract'
+import { writeAll } from './files'
 import type { Crypto } from './ledger'
 import { Refused } from './ops'
 
@@ -30,7 +31,7 @@ export class Store {
     rmSync(temp, { force: true })
     const fd = openSync(temp, 'wx', 0o600)
     try {
-      writeSync(fd, this.crypto.encrypt(JSON.stringify(this.data)))
+      writeAll(fd, this.crypto.encrypt(JSON.stringify(this.data)))
       fsyncSync(fd)
     } finally { closeSync(fd) }
     renameSync(temp, this.file)

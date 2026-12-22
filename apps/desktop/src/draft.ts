@@ -44,13 +44,13 @@ export class Drafts {
     this.sending = false
   }
 
-  /** 正在提交的那份不能再还给页面，免得同一张单开两次；被明确回绝了才放回来 */
+  /** 正在提交的那份不能再还给页面，免得同一张单开两次；被明确回绝了才放回来。锁屏以后才回来的结果也一样算 */
   sent() { this.sending = true }
   back() { this.sending = false }
+  done() { if (this.sending) this.drop() }
 
   /** 锁屏、休眠、窗口崩溃。没有可留的就算了 */
   seal() {
-    if (this.sending) this.drop()
     if (this.held) this.sealed ??= this.now()
   }
 
@@ -61,7 +61,7 @@ export class Drafts {
   }
 
   private valid(who: Identity | null): boolean {
-    if (!this.held || !this.sealed) return false
+    if (!this.held || !this.sealed || this.sending) return false
     if (!who && !this.expired()) return false         // 还没选好企业，先留着
     if (this.expired() || !who || !same(who, this.held.who)) {
       this.drop()

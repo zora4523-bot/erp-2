@@ -7,6 +7,7 @@ import inspect
 import logging
 import secrets
 from collections.abc import Awaitable, Callable, Mapping
+from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -97,7 +98,10 @@ def route(router: APIRouter, method: str, path: str, perm: str | None = None, **
             if who.company is None:
                 raise Stop(409, "请先选择企业", code="choose")
             export = method == "GET" and (path.startswith("/export/") or path.endswith("/export"))
-            async with work(who.company, who.account, who.at, snapshot=export) as w:
+            # 整表导入要跑一两分钟，收下以后就在原企业做完，不因为中途锁屏作废
+            guarded = who.channel == windows.PLATFORM and method != "GET" and not path.endswith("/import")
+            # 先进后出：work 退出时提交业务库，held 随后才放开登录
+            async with AsyncExitStack() as after, work(who.company, who.account, who.at, snapshot=export) as w:
                 # 旧客户端没有账套头。初始账套允许写入，切换后只能读。
                 # 新客户端连查询也绑定账套，避免旧表单拼上新库存、单据或导出内容。
                 expected = who.generation
@@ -108,6 +112,8 @@ def route(router: APIRouter, method: str, path: str, perm: str | None = None, **
                 if perm:
                     w.need(perm)
                 out = await fn(w, **kw)
+                if guarded:
+                    await after.enter_async_context(windows.held(who))
             if inspect.isawaitable(out):        # 读附件这类慢活，等数据库连接还回去再做
                 out = await out
             return out if isinstance(out, Response) else Reply(out)

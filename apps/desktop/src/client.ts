@@ -1,14 +1,15 @@
 /** Windows 客户端的主进程。窗口、登录、写入、打印、文件、托盘都从这里接起来，页面只能走 handlers 里列出的方法。 */
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, safeStorage, screen, session as electronSession, shell, Tray, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, safeStorage, screen, shell, Tray, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { older, type Config } from './config'
 import type { AppState, Conclusion, LeaveReply, PendingRow, Reply, SheetView } from './contract'
 import { Drafts } from './draft'
-import { checkUpload, folderProblem, imageType, isWorkbook, nameProblem, pathProblem, safeName, Taken, Vault } from './files'
+import { checkUpload, cloudFolder, folderProblem, imageType, isWorkbook, nameProblem, pathProblem, safeName, Taken, Vault } from './files'
 import { Broken, Http, jsonOf, type Fetcher } from './http'
 import { Damaged, Ledger, type Crypto, type Entry } from './ledger'
+import { transport } from './net'
 import { exact, OPS, Refused, resolve, text } from './ops'
 import { Printing, SIZES, type Sheet } from './printing'
 import { details, type Detail } from './queues'
@@ -37,9 +38,7 @@ export async function start(config: Config, fetcher?: Fetcher): Promise<Client> 
   const dir = app.getPath('userData')
   const uiSession = partition('ui')
   partition('paper')
-  // 单独一块网络分区：用系统的代理和证书，不存 Cookie 和缓存。页面的分区连不出去，两边互不相通
-  const net = electronSession.fromPartition('erp-net', { cache: false })
-  const http = new Http(config.server, fetcher ?? ((url, init) => net.fetch(url, init)))
+  const http = new Http(config.server, fetcher ?? transport())
   const ledger = new Ledger(join(dir, 'records'), crypto)
   const store = new Store(join(dir, 'settings'), crypto)
   const vault = new Vault(join(dir, 'staging'))
@@ -67,7 +66,7 @@ export async function start(config: Config, fetcher?: Fetcher): Promise<Client> 
     }
   })
   const reminders = new Reminders(session, remind, () => (note?.close(), (note = null)))
-  const writes = new Writes(session, ledger, { draft: { sent: () => drafts.sent(), back: () => drafts.back(), done: () => drafts.clear() }, changed: () => {} })
+  const writes = new Writes(session, ledger, { draft: { sent: () => drafts.sent(), back: () => drafts.back(), done: () => drafts.done() }, changed: () => {} })
   const printing = new Printing({ session, ledger, paint, paired, confirm: confirmDirect, changed: () => {} })
 
   // ---------- 窗口 ----------
@@ -96,6 +95,11 @@ export async function start(config: Config, fetcher?: Fetcher): Promise<Client> 
       void quit()
     })
     win.on('closed', () => { if (root === win) root = null })
+    win.webContents.on('preload-error', () => {          // 桥没装上，页面什么都做不了，连退出都退不了
+      if (quitting) return
+      dialog.showErrorBox(NAME, '程序没有装好，请重新安装。')
+      finish()
+    })
     win.webContents.on('render-process-gone', () => {
       if (root !== win || quitting) return
       drafts.seal()
@@ -150,7 +154,7 @@ export async function start(config: Config, fetcher?: Fetcher): Promise<Client> 
 
   // ---------- 离开 ----------
 
-  /** 问页面能不能走。页面 5 秒没答话，由人决定要不要强行离开 */
+  /** 问页面能不能走。页面 5 秒没答话，或者说了“正在问人”却一分钟没有下文，由人决定要不要强行离开 */
   function mayLeave(): Promise<boolean> {
     const win = root
     if (!win) return Promise.resolve(true)
@@ -160,16 +164,19 @@ export async function start(config: Config, fetcher?: Fetcher): Promise<Client> 
       let timer: NodeJS.Timeout | undefined
       const settle = (r: LeaveReply | 'silent') => {
         clearTimeout(timer)
-        if (r === 'asking') return
+        if (r === 'asking') return watch(60_000)
         if (leaving?.id === id) leaving = null
         resolve(r === 'ready' || r === 'silent')
       }
+      const watch = (ms: number) => {
+        timer = setTimeout(async () => {
+          if (leaving?.id !== id) return
+          const { response } = await dialog.showMessageBox(win, { type: 'warning', title: NAME, message: '页面没有回应', detail: '没保存的内容可能会丢。', buttons: ['继续等待', '强制离开'], defaultId: 0, cancelId: 0, noLink: true })
+          settle(response === 1 ? 'ready' : 'stay')
+        }, ms)
+      }
       leaving = { id, settle }
-      timer = setTimeout(async () => {
-        if (leaving?.id !== id) return
-        const { response } = await dialog.showMessageBox(win, { type: 'warning', title: NAME, message: '页面没有回应', detail: '没保存的内容可能会丢。', buttons: ['继续等待', '强制离开'], defaultId: 0, cancelId: 0, noLink: true })
-        settle(response === 1 ? 'ready' : 'stay')
-      }, 5000)
+      watch(5000)
       win.webContents.send('erp:leave', id)
     })
   }
@@ -188,12 +195,18 @@ export async function start(config: Config, fetcher?: Fetcher): Promise<Client> 
     return response === 1
   }
 
+  /** 走之前要过的三关：没有在途的、页面同意、交班提醒。问的当口锁了屏或换了人，就当没点过 */
+  async function cleared(verb: string): Promise<boolean> {
+    const at = session.generation
+    const ok = !(await busyNow()) && (await mayLeave()) && at === session.generation && (await handOver(verb))
+    if (at !== session.generation) throw new Stale()
+    return ok
+  }
+
   async function quit() {
     if (quitting) return
-    if (await busyNow()) return
     if (inTray) show()
-    if (!(await mayLeave()) || !(await handOver('仍然退出')) || quitting) return
-    finish()
+    if ((await cleared('仍然退出').catch(() => false)) && !quitting) finish()
   }
 
   /** 本机马上清空，注销最多等 2 秒 */
@@ -213,11 +226,12 @@ export async function start(config: Config, fetcher?: Fetcher): Promise<Client> 
 
   /** 锁屏、休眠：窗口立刻销毁，登录作废，回来要重新输密码 */
   function lock(why = '电脑锁屏或休眠过，请重新登录') {
-    if (!session.signedIn) return
+    if (!session.signedIn && !session.moving) return          // 正在登录也算：不能锁着屏把登录做完
     notice = why
     drafts.seal()
     root?.hide()
     void session.logout()
+    if (!watching) void rebuild()
   }
 
   // ---------- 托盘和提醒 ----------
@@ -285,7 +299,10 @@ export async function start(config: Config, fetcher?: Fetcher): Promise<Client> 
           warn = '这个位置已经有同名文件，原来的文件不会改动。请换个名字'
           name = freeName(folder, name, ext)
         }
-        if (!warn) break
+        if (warn) continue
+        if (!cloudFolder(folder)) break
+        const { response } = await dialog.showMessageBox(win, { type: 'warning', title: NAME, message: '这个文件夹会同步到 OneDrive', detail: '导出的内容会传到网上，同一个 OneDrive 账号的人都看得到。', buttons: ['换个位置', '仍然存在这里'], defaultId: 0, cancelId: 0, noLink: true })
+        if (response === 1) break
       }
       const got = await load()
       if (!(got instanceof Uint8Array)) return got
@@ -323,9 +340,9 @@ export async function start(config: Config, fetcher?: Fetcher): Promise<Client> 
     protect(win, PAPER)
     try {
       await win.loadURL(PAPER)
-      const size: { width: number; height: number; fits: boolean } = await win.webContents.executeJavaScript(`erpPaper(${JSON.stringify(sheet)})`)
+      const size: { width: number; height: number; fits: boolean } = await win.webContents.executeJavaScript(`erpPaper(JSON.parse(${JSON.stringify(JSON.stringify(sheet))}))`)
       if (!size?.fits || !(size.height > 0)) throw new Refused('内容比纸宽，请换宽一点的纸')
-      if (size.height > 3000) throw new Refused('小票太长，请换成 A4 或三联单')
+      if (sheet.source.view.size.startsWith('r') && size.height > 3000) throw new Refused('小票太长，请换成 A4 或三联单')      // A4、三联由系统分页，多长都行
       return {
         send(mode: 'system' | 'direct', queue: string | undefined, done: (ok: boolean, why: string) => void) {
           if (mode === 'system') win.show()
@@ -384,18 +401,28 @@ export async function start(config: Config, fetcher?: Fetcher): Promise<Client> 
     }
   }
 
+  let pairing = false
   /** 配对：先打一张试纸，由人看过纸宽、裁切都对了才记下来 */
   async function pair(token: unknown, size: unknown): Promise<Reply> {
+    if (pairing || printing.active) throw new Refused('正在打印，请稍候')
+    pairing = true
+    try { return await tryPair(token, size) } finally { pairing = false }
+  }
+
+  async function tryPair(token: unknown, size: unknown): Promise<Reply> {
+    const at = session.generation
+    /** 打试纸要好一会儿，中途锁屏、换人就作废，后来的人不能替前一个人确认 */
+    const mine = () => { if (at !== session.generation || !root) throw new Stale(); return root }
     if (!session.identity?.perms.includes('setting.edit')) return { status: 403, body: { error: '配对打印机需要“系统设置”的权限' } }
     if (typeof token !== 'string' || !SIZES.includes(size as any)) throw new Refused('打印机不对')
     const paper = size as SheetView['size'], printer = (await queues()).find((p) => tokens.get(p.name) === token)
-    if (!root || !printer) throw new Refused('找不到这台打印机，请刷新后重试')
+    if (!printer) throw new Refused('找不到这台打印机，请刷新后重试')
     if (!printer.driver) throw new Refused('读不到打印机的驱动和状态，不能配对。可以用系统打印')
     if (!printer.ready) throw new Refused('打印机离线、缺纸或有错误，请处理后再配对')
-    if (printing.active) throw new Refused('正在打印，请稍候')
     const { title } = printer
-    const ask = await dialog.showMessageBox(root, { type: 'question', title: '配对打印机', message: `用“${title}”打一张${PAPERS[paper]}的试纸？`, detail: '试纸上没有业务内容。请先装好对应的纸。', buttons: ['打试纸', '取消'], defaultId: 0, cancelId: 1, noLink: true })
+    const ask = await dialog.showMessageBox(mine(), { type: 'question', title: '配对打印机', message: `用“${title}”打一张${PAPERS[paper]}的试纸？`, detail: '试纸上没有业务内容。请先装好对应的纸。', buttons: ['打试纸', '取消'], defaultId: 0, cancelId: 1, noLink: true })
     if (ask.response !== 0) return { status: 200, body: { paired: false } }
+    mine()
     const sheet = await paint(sample(paper))
     let sent = ''
     try {
@@ -404,9 +431,10 @@ export async function start(config: Config, fetcher?: Fetcher): Promise<Client> 
         sheet.send('direct', printer.name, (ok, why) => (clearTimeout(t), r(ok ? '' : why || '没有接单')))
       })
     } finally { sheet.close() }
+    mine()
     if (sent) return { status: 0, body: { error: '试纸没有打出来，没有配对' } }
-    if (!root) throw new Stale()
-    const good = await dialog.showMessageBox(root, { type: 'question', title: '配对打印机', message: '试纸打得对吗？', detail: '看四边有没有被切掉、字有没有超出纸宽、纸有没有多走或少走。', buttons: ['都对，配对', '不对'], defaultId: 1, cancelId: 1, noLink: true })
+    const good = await dialog.showMessageBox(mine(), { type: 'question', title: '配对打印机', message: '试纸打得对吗？', detail: '看四边有没有被切掉、字有没有超出纸宽、纸有没有多走或少走。', buttons: ['都对，配对', '不对'], defaultId: 1, cancelId: 1, noLink: true })
+    mine()
     if (good.response !== 0) return { status: 200, body: { paired: false } }
     store.addPair(printer.name, printer.driver, paper)
     return { status: 200, body: { paired: true } }
@@ -424,14 +452,43 @@ export async function start(config: Config, fetcher?: Fetcher): Promise<Client> 
     }
   }
 
+  /** 记下结论会解开“没核对完不能再提交”的锁，改不回来，所以由系统弹窗问人，不听页面的 */
+  async function conclude(id: unknown): Promise<Reply> {
+    const e = ledger.get(text(id, 36), session.scope), at = session.generation
+    if (!e || e.state !== 'unknown') return { status: 404, body: { error: '这条已经处理过了' } }
+    if (!root) throw new Stale()
+    const print = e.op === 'PRINT'
+    const choices: [Conclusion, string][] = [['done', print ? '打出来了' : '已经存上了'], ['not_done', print ? '没打出来' : '确认没有存上'], ['handled', '用别的办法处理了']]
+    const { response } = await dialog.showMessageBox(root, {
+      type: 'question', title: '核对的结果', message: print ? '打出来了吗？' : '核对下来，存上了没有？',
+      detail: `${e.title}${e.result?.no ? ' ' + e.result.no : ''}，${new Date(e.at).toLocaleString('zh-CN', { dateStyle: 'short', timeStyle: 'short', hour12: false })}\n${print ? '请先看看打印机和它的任务列表。' : '请先对过单据、收付记录和纸单。'}这里只记结论，不改账目，也不会重新提交或打印。`,
+      buttons: [...choices.map(([, say]) => say), '先不记'], defaultId: 3, cancelId: 3, noLink: true,
+    })
+    if (at !== session.generation) throw new Stale()
+    const conclusion = choices[response]?.[0]
+    if (!conclusion) return { status: 200, body: {} }
+    if (ledger.get(e.id, session.scope)?.state !== 'unknown') return { status: 404, body: { error: '这条已经处理过了' } }
+    ledger.resolve(e.id, conclusion)
+    return { status: 200, body: { conclusion } }
+  }
+
+  async function sure(message: string, detail: string, ok: string): Promise<boolean> {
+    const at = session.generation
+    if (!root) throw new Stale()
+    const { response } = await dialog.showMessageBox(root, { type: 'question', title: NAME, message, detail, buttons: [ok, '取消'], defaultId: 1, cancelId: 1, noLink: true })
+    if (at !== session.generation) throw new Stale()
+    return response === 0
+  }
+
   // ---------- 页面能调的全部方法 ----------
 
   const handlers: Record<string, (...args: any[]) => unknown> = {
     'app.state': () => { const s = state(); return s },
     'app.retry': async () => (await connect(), state()),
     'app.update': async () => {
-      if (config.update) await shell.openExternal(config.update)
-      else if (root) await dialog.showMessageBox(root, { type: 'info', title: NAME, message: '请联系管理员升级', buttons: ['知道了'], noLink: true })
+      if (config.update) {
+        if (await sure('下载新版本？', '会用浏览器下载安装包。下载好以后双击打开，按提示更新，再重新打开程序。待核对的记录会留着。\n\n这台电脑不让装程序的话，请联系管理员统一安装。请不要先卸载，卸载会丢掉待核对的记录。', '去下载')) await shell.openExternal(config.update)
+      } else if (root) await dialog.showMessageBox(root, { type: 'info', title: NAME, message: '请联系管理员升级', buttons: ['知道了'], noLink: true })
     },
     'app.help': async () => {
       // 地址由主进程自己向服务器要，不收页面给的
@@ -447,7 +504,9 @@ export async function start(config: Config, fetcher?: Fetcher): Promise<Client> 
     'app.toTray': () => toTray(),
     'app.repair': async () => {
       if (!ledger.damaged || !root) return { status: 200, body: { ok: true } }
-      const { response } = await dialog.showMessageBox(root, { type: 'warning', title: NAME, message: '本机的待核对记录打不开', detail: '里面可能有不知道结果的保存和打印。请先核对最近的单据、收付款和纸单，再重新开始。打不开的文件会改名留在本机，不会删掉。', buttons: ['先去核对', '已经核对，重新开始'], defaultId: 0, cancelId: 0, noLink: true })
+      // 这份记录是这台电脑上所有人、所有企业共用的，不能让没登录的人清掉
+      if (!session.identity?.perms.includes('setting.edit')) return { status: 403, body: { error: '请有“系统设置”权限的人登录后处理' } }
+      const { response } = await dialog.showMessageBox(root, { type: 'warning', title: NAME, message: '本机的待核对记录打不开', detail: '里面可能有不知道结果的保存和打印，用过这台电脑的人都算。请先核对最近的单据、收付款和纸单，再重新开始。打不开的文件会改名留在本机，不会删掉。', buttons: ['先去核对', '已经核对，重新开始'], defaultId: 0, cancelId: 0, noLink: true })
       if (response === 1) ledger.reset()
       return { status: 200, body: { ok: response === 1 } }
     },
@@ -480,12 +539,12 @@ export async function start(config: Config, fetcher?: Fetcher): Promise<Client> 
       return r
     },
     'session.logout': async () => {
-      if (await busyNow() || !(await mayLeave()) || !(await handOver('仍然退出登录'))) return stay
+      if (!(await cleared('仍然退出登录'))) return stay
       drafts.drop()
       watching = false
-      const told = session.logout()
+      const told = session.logout(), at = session.generation
       watching = true
-      void told.then((ok) => { if (!ok) notice = '已在本机退出。网络不通，服务器上的登录会到期自动失效' })
+      void told.then((ok) => { if (!ok && at === session.generation) notice = '已在本机退出。网络不通，服务器上的登录会到期自动失效' })
       await Promise.race([told, new Promise((r) => setTimeout(r, 2000))])
       void rebuild()
       return { status: 200, body: { ok: true } }
@@ -513,18 +572,20 @@ export async function start(config: Config, fetcher?: Fetcher): Promise<Client> 
     'pending.lookup': async (id) => {
       const e = ledger.get(text(id, 36), session.scope)
       if (!e || e.state !== 'unknown') return { status: 404, body: { error: '这条已经处理过了' } }
-      const found = await writes.lookup(e)
-      return found ?? { status: 200, body: { state: 'not_found' } }
+      const r = await writes.lookup(e)
+      if (r.state === 'failed') return { status: 0, body: { error: '没有查成：' + r.error } }
+      return { status: 200, body: r.state === 'found' ? { state: r.state, no: r.no } : { state: r.state } }
     },
-    'pending.resolve': (id, conclusion) => {
-      const e = ledger.get(text(id, 36), session.scope)
-      if (!e || e.state !== 'unknown') return { status: 404, body: { error: '这条已经处理过了' } }
-      if (!['done', 'not_done', 'handled'].includes(conclusion)) throw new Refused('结论不对')
-      ledger.resolve(e.id, conclusion as Conclusion)
-      return { status: 200, body: { ok: true } }
-    },
+    'pending.resolve': (id) => conclude(id),
 
-    'input.send': (op, args, file) => writes.upload(op, args, exact(file, ['name', 'bytes'], '文件') as any, checkUpload),
+    'input.send': async (op, args, file) => {
+      const f = exact(file, ['name', 'bytes'], '文件') as any
+      if (Object.hasOwn(OPS, op) && OPS[op].kind === 'import') {          // 一次改几千条资料，不能页面说导就导
+        checkUpload('import', f)
+        if (!(await sure(`导入“${f.name}”？`, `${OPS[op].name}，会新增和修改资料。`, '导入'))) return { status: 0, body: { error: '没有导入', code: 'cancelled' } }
+      }
+      return writes.upload(op, args, f, checkUpload)
+    },
     'media.image': async (ref) => {
       const call = resolve('GET /files/{ref}', ['image'], { path: { ref } })
       const raw = await session.call({ method: 'GET', path: call.path, limit: 12 * 1024 * 1024 })
@@ -548,8 +609,10 @@ export async function start(config: Config, fetcher?: Fetcher): Promise<Client> 
     },
     'output.printers': () => printers(),
     'output.pair': (token, size) => pair(token, size),
-    'output.unpair': (id) => {
+    'output.unpair': async (id) => {
       if (!session.identity?.perms.includes('setting.edit')) return { status: 403, body: { error: '取消配对需要“系统设置”的权限' } }
+      const pair = store.pairs.find((p) => p.id === id)
+      if (!pair || !(await sure(`取消配对“${pair.queue}”？`, `${PAPERS[pair.size]}。取消后仍然可以用系统打印。`, '取消配对'))) return { status: 200, body: { ok: false } }
       store.dropPair(id)
       return { status: 200, body: { ok: true } }
     },
@@ -569,7 +632,7 @@ export async function start(config: Config, fetcher?: Fetcher): Promise<Client> 
 
   /** 换企业、加入企业：等在途的写入和打印，问过没保存的，再切；切完整个窗口重来 */
   async function move(go: () => Promise<Reply>): Promise<Reply> {
-    if (await busyNow() || !(await mayLeave()) || !(await handOver('仍然切换'))) return stay
+    if (!(await cleared('仍然切换'))) return stay
     if (session.identity) drafts.drop()         // 锁屏后重新登录、还没选企业的，草稿留到选好以后核对
     stopWork()
     const r = await go()

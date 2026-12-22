@@ -5,10 +5,11 @@
  * 写法：独占新建临时文件、刷盘、把现用的挪成前代、再换上新的。打不开、解不开、版本不认识，一律停止写入，
  * 不悄悄新建一份空的，免得把“不知道”当成“没发生过”。
  */
-import { closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from 'node:fs'
+import { closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { Conclusion } from './contract'
+import { writeAll } from './files'
 
 export const SCHEMA = 1
 const KEEP = 7 * 86_400_000
@@ -25,6 +26,8 @@ export type Entry = {
   target: string
   kind?: string
   key?: string
+  /** 提交内容的摘要，只用来分清“同一份再点一次”和“改过又提交” */
+  digest?: string
   at: string
   state: State
   result?: { id: number; no?: string }
@@ -36,6 +39,14 @@ export type Entry = {
   [extra: string]: unknown          // 以后的版本加的字段，原样留着
 }
 type File = { schemaVersion: number; entries: Entry[]; [extra: string]: unknown }
+
+const ALIAS: Record<string, string> = { exchanges: 'docs', wallet: 'cash' }      // 兑换单就是一张货单，储值就是一笔收款
+
+/** 动的是哪一个：单据 9 的修改、审核、打印都算“单据 9”。没有编号的操作按操作本身算 */
+export function subject(op: string, target: string): string {
+  const m = /^\/(.+?)\/(\d+)(?:\/|$)/.exec(target)
+  return m ? `${ALIAS[m[1]] ?? m[1]}/${m[2]}` : `${op} ${target}`
+}
 
 export class Damaged extends Error {
   constructor() { super('本机的待核对记录打不开，已停止保存和打印。请按提示处理，或联系管理员') }
@@ -61,20 +72,25 @@ export class Ledger {
       this.damaged = existsSync(this.prev)      // 现用的没了、前代还在：上次没写完就断了，不能当成新机器
       return
     }
-    try {
-      const data = JSON.parse(this.crypto.decrypt(readFileSync(this.file))) as File
-      if (data.schemaVersion !== SCHEMA || !Array.isArray(data.entries) || data.entries.some((e) => typeof e?.id !== 'string' || typeof e.scope !== 'string' || typeof e.state !== 'string')) throw new Error('格式不对')
-      this.data = data
-    } catch {
+    try { this.data = this.read(this.file) } catch {
       this.damaged = true
       return
     }
-    // 上次退出时还在路上的，都算结果不明
-    let changed = false
-    for (const e of this.data.entries) if (e.state === 'sending') (e.state = 'unknown', changed = true)
     const from = this.now() - KEEP
-    const kept = this.data.entries.filter((e) => e.state === 'sending' || e.state === 'unknown' || Date.parse(e.closed ?? e.at) > from)
-    if (changed || kept.length !== this.data.entries.length) this.save({ ...this.data, entries: kept })
+    const kept = this.data.entries.filter((e) => e.state === 'unknown' || Date.parse(e.closed ?? e.at) > from)
+    this.settle({ ...this.data, entries: kept })
+  }
+
+  /** 读一份，上次退出时还在路上的都算结果不明 */
+  private read(file: string): File {
+    const data = JSON.parse(this.crypto.decrypt(readFileSync(file))) as File
+    if (data.schemaVersion !== SCHEMA || !Array.isArray(data.entries) || data.entries.some((e) => typeof e?.id !== 'string' || typeof e.scope !== 'string' || typeof e.state !== 'string')) throw new Error('格式不对')
+    return { ...data, entries: data.entries.map((e) => (e.state === 'sending' ? { ...e, state: 'unknown' } : e)) }
+  }
+
+  /** 结果已经发生了，记不进磁盘也要先在内存里认下来，下次存盘时一起写。磁盘上留着的旧状态只会更保守 */
+  private settle(next: File) {
+    try { this.save(next) } catch { this.data = next }
   }
 
   private save(next: File) {
@@ -83,7 +99,7 @@ export class Ledger {
     rmSync(this.temp, { force: true })
     const fd = openSync(this.temp, 'wx', 0o600)
     try {
-      writeSync(fd, bytes)
+      writeAll(fd, bytes)
       fsyncSync(fd)
     } finally { closeSync(fd) }
     if (existsSync(this.file)) copyFileSync(this.file, this.prev)
@@ -91,8 +107,8 @@ export class Ledger {
     this.data = next
   }
 
-  private change(id: string, patch: Partial<Entry>) {
-    this.save({ ...this.data, entries: this.data.entries.map((e) => (e.id === id ? { ...e, ...patch } : e)) })
+  private changed(id: string, patch: Partial<Entry>): File {
+    return { ...this.data, entries: this.data.entries.map((e) => (e.id === id ? { ...e, ...patch } : e)) }
   }
 
   /** 动手之前登记。没写进磁盘就抛错，调用方不许往下做 */
@@ -102,15 +118,14 @@ export class Ledger {
     return id
   }
 
-  /** 出了结果。记不下来也不改变已经发生的事：留成“发送中”，下次启动变成待核对 */
+  /** 出了结果。存不了盘也马上生效；程序这时被关掉，下次启动会变成待核对 */
   close(id: string, state: Exclude<State, 'sending' | 'resolved'>, result?: Entry['result']) {
-    try {
-      this.change(id, { state, ...(result ? { result } : {}), ...(state === 'unknown' ? {} : { closed: new Date(this.now()).toISOString() }) })
-    } catch { /* 磁盘满之类 */ }
+    this.settle(this.changed(id, { state, ...(result ? { result } : {}), ...(state === 'unknown' ? {} : { closed: new Date(this.now()).toISOString() }) }))
   }
 
+  /** 人下的结论要真的存住，存不了就报错 */
   resolve(id: string, conclusion: Conclusion) {
-    this.change(id, { state: 'resolved', conclusion, closed: new Date(this.now()).toISOString() })
+    this.save(this.changed(id, { state: 'resolved', conclusion, closed: new Date(this.now()).toISOString() }))
   }
 
   get(id: string, scope: string): Entry | undefined {
@@ -122,16 +137,25 @@ export class Ledger {
     return this.data.entries.filter((e) => e.scope === scope && (e.state === 'unknown' || e.state === 'sending'))
   }
 
-  /** 同一个编号，或者没有编号时同一个对象，上一次是不是还没弄清楚 */
+  /** 同一个编号，或者没有编号时同一个对象，上一次是不是还没弄清楚。对这个对象做的是哪种操作都算 */
   blocking(scope: string, op: string, target: string, key?: string): Entry | undefined {
-    return this.unsettled(scope).find((e) => (key ? e.key === key : !e.key && e.op === op && e.target === target))
+    const mine = subject(op, target)
+    return this.unsettled(scope).find((e) => (key ? e.key === key : !e.key && subject(e.op, e.target) === mine))
   }
 
-  /** 打不开时由人确认：坏文件改名留着，从空的重新开始 */
+  /** 这个编号是不是还用另一份内容提交过，而且那次不能肯定没存上 */
+  altered(e: Entry): boolean {
+    return this.data.entries.some((x) => x.id !== e.id && x.scope === e.scope && x.key === e.key && x.digest !== e.digest && x.state !== 'rejected')
+  }
+
+  /** 打不开时由人确认：坏文件改名留着，重新开始。前一代还打得开的话，把里面没弄清楚的接过来 */
   reset() {
+    this.crypto.encrypt('')         // 本机加密这会儿用不了的话先报错，文件一个都不动
+    let entries: Entry[] = []
+    try { entries = this.read(this.prev).entries.filter((e) => e.state === 'unknown') } catch { /* 前一代也坏了，或者没有 */ }
     const mark = new Date(this.now()).toISOString().replace(/[:.]/g, '-')
     for (const [f, tag] of [[this.file, 'bin'], [this.prev, 'prev']] as const) if (existsSync(f)) renameSync(f, join(this.dir, `damaged-${mark}.${tag}`))
     this.damaged = false
-    this.save({ schemaVersion: SCHEMA, entries: [] })
+    this.save({ schemaVersion: SCHEMA, entries })
   }
 }

@@ -71,12 +71,22 @@ test('取消不记次数也不用核对；说不清的不记次数、要核对�
   assert.equal(r.body.result, 'unknown')
   assert.equal(b.counted().length, 0)
   assert.equal((await b.print()).body.code, 'unsettled')
+  // 换成“补打”来绕也不行：这一次有没有出纸还不知道，再打就可能多一张、多记一次
+  assert.equal((await b.print({ mode: 'system', again: r.body.task, reason: 'jam' })).body.code, 'unsettled')
   assert.equal(b.papers.length, 1)
   // 人看过没出纸：结案后按“补打”再来，两次任务连着
   b.ledger.resolve(r.body.task, 'not_done')
   await b.print({ mode: 'system', again: r.body.task, reason: 'jam' })
   const again = b.open()[0]
   assert.deepEqual([again.again, again.reason], [r.body.task, 'jam'])
+})
+
+test('这张单的审核没有结果时不打，也不当成打印任务去问有没有出纸', async (t) => {
+  const w = await shop(t)
+  const id = w.ledger.open({ scope: w.session.scope, book: '3', op: 'POST /docs/{ref}/act', title: '审核', target: '/docs/9/act' })
+  w.ledger.close(id, 'unknown')
+  const r = await w.print()
+  assert.deepEqual([r.status, r.body.code, r.body.pending, w.papers.length], [409, 'unsettled', undefined, 0])
 })
 
 test('打出来了但记次数没有回音：不重发，转人工', async (t) => {
@@ -174,10 +184,15 @@ test('打印机：驱动、版本、端口连在一起是身份；暂停、离�
   const { parse, SCRIPT } = load('queues'), one = { name: 'HP', driver: 'HP LaserJet', version: '281474976710656', port: 'USB001', state: 0, offline: false }
   const get = (more) => parse(JSON.stringify([{ ...one, ...more }])).get('HP')
   assert.equal(get().ready, true)
-  for (const more of [{ port: 'IP_1' }, { driver: 'HP v2' }, { version: '2' }, { version: null }]) assert.notEqual(get(more).driver, get().driver, JSON.stringify(more))
+  for (const more of [{ port: 'IP_1' }, { driver: 'HP v2' }, { version: '2' }]) assert.notEqual(get(more).driver, get().driver, JSON.stringify(more))
   for (const more of [{ state: 1 }, { state: 0x10 }, { state: 0x80 }, { state: 0x400000 }, { state: null }, { offline: true }]) assert.equal(get(more).ready, false, JSON.stringify(more))
   assert.equal(get({ state: 0x400 }).ready, true)           // 正在打印
-  assert.equal(get({ port: null }), undefined)
+  // 有的新驱动这个状态一直是 0，错误写在另外两个里；报“未知”的不算坏
+  for (const more of [{ error: 4 }, { error: 7 }, { error: 8 }, { error: 9 }, { status: 7 }, { status: 8 }, { status: 9 }]) assert.equal(get(more).ready, false, JSON.stringify(more))
+  for (const more of [{ error: 0, status: 2 }, { error: 2, status: 3 }, { error: null, status: null }, { error: 3 }]) assert.equal(get(more).ready, true, JSON.stringify(more))
+  for (const more of [{ port: null }, { driver: null }, { version: null }, { version: '' }]) assert.equal(get(more), undefined, JSON.stringify(more))
+  // 一台坏的不影响别的
+  assert.equal(parse(JSON.stringify([{ name: '残留', driver: null, version: null, port: null, state: null }, one])).get('HP').ready, true)
   assert.throws(() => parse('{}'))
   assert.throws(() => parse('拒绝访问'))
   assert.ok(!SCRIPT.includes('"'))          // 走命令行参数，不能带双引号

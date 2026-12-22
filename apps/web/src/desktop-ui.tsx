@@ -1,12 +1,13 @@
 /** 只有 Windows 客户端才有的界面：连不上或要升级时的整页提示、锁屏后接着写、断网遮挡、待核对的角标。 */
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { client } from './api'
 import { desktop, repairDesktop, retryDesktop, useDesktop } from './desktop'
 import { KINDS } from './kinds'
 import { mayLeave } from './native'
 import { imeScan } from './scan-text'
+import { useMe } from './session'
 import { ask, toast, useSubmit } from './ui'
 
 const PENDING = ['desktop-pending'] as const
@@ -82,9 +83,18 @@ export function Cover({ on, retry, children }: { on: boolean; retry: () => void;
   </>
 }
 
-/** 进到企业以后做两件事：窗口回到前台就重新核对身份；锁屏前有没写完的单，问要不要接着写 */
+/** 进到企业以后：窗口回到前台就重新核对身份；权限变了就丢掉旧内容；锁屏前有没写完的单，问要不要接着写 */
 export function Life() {
-  const go = useNavigate()
+  const go = useNavigate(), { company } = useMe(), rights = JSON.stringify([company.member, company.warehouses]), had = useRef(rights)
+  useEffect(() => {      // 收回了权限，以前查过的内容和图片不能还留在窗口里
+    if (had.current === rights) return
+    had.current = rights
+    for (const q of client.getQueryCache().findAll({ type: 'inactive' })) {
+      if (q.queryKey[0] === 'file' && typeof q.state.data === 'string') URL.revokeObjectURL(q.state.data)
+      client.getQueryCache().remove(q)
+    }
+    void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== '/me' })
+  }, [rights])
   useEffect(() => {
     let last = Date.now()
     const back = () => {

@@ -25,12 +25,14 @@ export class Session {
   private bound: number | null = null           // 服务器上这个登录绑着哪家，受阻时也有
   private who: Identity | null = null
   private stop = new AbortController()
-  private switching = false
+  private switching = 0                         // 正在登录或切换的那个代次；代次一变，那次就不算数了
   need = ''
 
   constructor(private readonly http: Http, private readonly version: string, private readonly emit: (e: SessionEvent) => void) {}
 
   get signedIn() { return this.token !== null }
+  /** 正在登录或换企业，还没有结果 */
+  get moving() { return this.switching === this.generation }
   get identity() { return this.who }
   get origin() { return this.http.origin }
   /** 本机的记录、草稿和偏好按这个分开放 */
@@ -95,14 +97,12 @@ export class Session {
   }
 
   async login(phone: string, password: string): Promise<Reply> {
-    if (this.switching) return busy()
-    this.switching = true
+    if (this.moving) return busy()
+    if (this.token) void this.revoke()
+    this.forget()
+    const at = this.switching = this.generation
     try {
-      if (this.token) void this.revoke()
-      this.forget()
-      const at = this.generation
-      const raw = await this.http.send({ method: 'POST', path: '/api/login', headers: { ...this.headers(false), 'Content-Type': 'application/json' }, body: JSON.stringify({ phone, password }) })
-      if (at !== this.generation) throw new Stale()
+      const raw = await this.once(at, '/api/login', { phone, password })
       const body = jsonOf(raw)
       if (raw.status === 426) this.watch(raw)
       if (raw.status !== 200) return reply(raw)
@@ -112,7 +112,16 @@ export class Session {
       this.bound = body.session_company ?? null
       this.emit('changed')
       return { status: 200, body: { ok: true } }
-    } finally { this.switching = false }
+    } finally { if (this.switching === at) this.switching = 0 }
+  }
+
+  /** 登录和切换专用的一次请求。锁屏、退出会马上取消它；答复回来得再晚，也改不了已经换掉的登录 */
+  private async once(at: number, path: string, body: Record<string, unknown>): Promise<Raw> {
+    try {
+      const raw = await this.http.send({ method: 'POST', path, headers: { ...this.headers(false), 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: this.stop.signal })
+      if (at === this.generation) return raw
+    } catch (e) { if (at === this.generation) throw e }
+    throw new Stale()
   }
 
   /** 查当前是谁。企业、账套变了就发 scope，由窗口那边整页重来 */
@@ -152,14 +161,14 @@ export class Session {
    * 超时或答复不明时不知道服务器停在哪家，不猜：丢掉这个登录，重新登录。
    */
   private async move(path: string, body: Record<string, unknown>): Promise<Reply> {
-    if (this.switching) return busy()
+    if (this.moving) return busy()
     if (!this.token) return { status: 401, body: { error: '请先登录' } }
-    this.switching = true
     const before = this.who
     this.advance()
     this.who = null
+    const at = this.switching = this.generation
     try {
-      const raw = await this.http.send({ method: 'POST', path, headers: { ...this.headers(false), 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, expected_company: this.bound }) })
+      const raw = await this.once(at, path, { ...body, expected_company: this.bound })
       const out = jsonOf(raw)
       if (raw.status === 200 && Number.isSafeInteger(out?.session_epoch) && out.session_company === body.company) {
         this.epoch = out.session_epoch
@@ -176,7 +185,7 @@ export class Session {
     } catch (e) {
       if (e instanceof Broken) return this.lost()
       throw e
-    } finally { this.switching = false }
+    } finally { if (this.switching === at) this.switching = 0 }
   }
 
   private lost(): Reply {
@@ -199,8 +208,8 @@ export class Session {
 
   /** 退出：本机马上清空，再把注销结果告诉调用方。没送到服务器时，那边的登录会留到自己过期 */
   logout(): Promise<boolean> {
-    if (!this.token) return Promise.resolve(true)
-    const told = this.revoke()
+    if (!this.token && !this.moving) return Promise.resolve(true)
+    const told = this.token ? this.revoke() : Promise.resolve(true)
     this.forget()
     this.emit('signed_out')
     return told

@@ -780,6 +780,17 @@ async def act(w: Work, ref: int, body: Act):
     return await detail(w, ref)
 
 
+def may_read(w: Work, d):
+    """能不能看这张单。详情和按编号查单共用，免得一处收紧、另一处还露着单号。"""
+    w.need(DOCS[d["type"]].module + ".view")
+    w.check_count(d["type"], d["warehouse"])
+    w.sees_warehouse(d["warehouse"], d["to_warehouse"])
+    if not mine(w, d):
+        raise Stop(403, "这张单不是你经手的")
+    if d["type"] == "debt" and d["party_kind"] == "supplier":
+        w.need_cost()
+
+
 async def detail(w: Work, ref: int) -> dict:
     d = await w.db.fetchrow(
         f"""SELECT d.*, p.name AS party_name, p.phone AS party_phone, p.address AS party_address, p.contact AS party_contact, p.balance AS party_balance, p.kind AS party_kind, p.walkin AS party_default, wh.name AS warehouse_name,
@@ -795,14 +806,8 @@ async def detail(w: Work, ref: int) -> dict:
         if w.warehouses is not None or w.scopes:
             raise Stop(403, "单据不存在或不在你的范围内")
         raise Stop(404, "找不到这张单")
+    may_read(w, d)
     k = DOCS[d["type"]]
-    w.need(k.module + ".view")
-    w.check_count(d["type"], d["warehouse"])
-    w.sees_warehouse(d["warehouse"], d["to_warehouse"])
-    if not mine(w, d):
-        raise Stop(403, "这张单不是你经手的")
-    if d["type"] == "debt" and d["party_kind"] == "supplier":
-        w.need_cost()
     lines = [
         dict(x)
         for x in await w.db.fetch(

@@ -137,7 +137,7 @@ flowchart TB
 | `ERP_API_DOCS` | 打开后可在 `/api/docs-ui` 看接口 | 关 |
 | `ERP_APP_ORIGINS` | 允许哪些 App 页面跨域调接口，逗号隔开 | `capacitor://localhost,https://localhost` |
 | `ERP_MIN_APP_VERSION` | App 低于这个版本就请用户升级 | 空，不检查 |
-| `ERP_MIN_WIN_VERSION` | Windows 客户端单独的最低版本，写成 `1.2.0`，更旧的停在升级页 | 空，等于 `1.0.0` |
+| `ERP_MIN_WIN_VERSION` | Windows 客户端单独的最低版本，写成 `1.2.0`，更旧的停在升级页。格式不对服务器不启动 | 空，等于 `1.0.0` |
 
 ## 部署和扩容
 

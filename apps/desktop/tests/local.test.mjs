@@ -1,6 +1,6 @@
 /** 只在本机的几样：草稿、设置、打包配置、存文件和读文件 */
 import assert from 'node:assert/strict'
-import { existsSync, readdirSync, readFileSync, symlinkSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, rmSync, symlinkSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { crypto, folder, load, meOf } from './fake.mjs'
@@ -57,6 +57,14 @@ test('正在提交的那份不还，免得开两次；被回绝了可以还', ()
   const b = held().d
   b.sent(), b.back(), b.seal()
   assert.ok(b.take(who))
+  // 提交到一半锁屏，结果随后才到：没存上就能接着写，存上了就不再问
+  for (const [end, ok] of [['back', true], ['done', false]]) {
+    const { d } = held()
+    d.sent(), d.seal()
+    assert.equal(d.info(who), null)
+    d[end]()
+    assert.equal(!!d.take(who), ok, end)
+  }
 })
 
 test('锁屏以后旧窗口迟到的内容不算；太大、不是货单的不收', () => {
@@ -94,7 +102,7 @@ test('设置：只收名单里的，加密存盘，坏了当没有', (t) => {
 test('打包配置：正式包必须 HTTPS，运行参数换不了服务器；测试包只能换到本机', () => {
   const ok = { channel: 'release', server: 'https://erp.example', update: 'https://erp.example/w/erp.appinstaller', version: '1.0.0' }
   assert.equal(readConfig(['--server=http://127.0.0.1:9000'], ok).server, 'https://erp.example')
-  for (const bad of [{ server: 'http://127.0.0.1:8000' }, { server: '' }, { channel: 'dev' }, { version: '1.0' }, { version: '0.1.0' }, { update: 'http://erp.example' }]) assert.throws(() => readConfig([], { ...ok, ...bad }), JSON.stringify(bad))
+  for (const bad of [{ server: 'http://127.0.0.1:8000' }, { server: '' }, { channel: 'dev' }, { version: '1.0' }, { version: '0.1.0' }, { version: '1.0.65536' }, { update: 'http://erp.example' }, { update: 'https://' }]) assert.throws(() => readConfig([], { ...ok, ...bad }), JSON.stringify(bad))
   const lab = { ...ok, channel: 'test', server: 'http://127.0.0.1:8000' }
   assert.equal(readConfig(['--server=http://127.0.0.1:9000'], lab).server, 'http://127.0.0.1:9000')
   for (const bad of ['http://evil.example', 'https://evil.example', 'http://127.0.0.1:9000/x', 'http://127.0.0.1.evil.example:80']) assert.throws(() => readConfig(['--server=' + bad], lab), bad)
@@ -130,6 +138,27 @@ test('存文件：内容完整才出现，已有的一个字节都不动，暂�
   assert.deepEqual(readdirSync(join(dir, 'v')), ['other.txt'])
 })
 
+test('写到一半断了：删掉自己刚建的那个；删不掉或盘不在了要说清楚，别让人拿半截文件去用', (t) => {
+  const dir = folder(t), bytes = Buffer.from('x'.repeat(3 << 20)), usb = join(dir, 'usb'), out = join(usb, '资料.xlsx')
+  mkdirSync(usb)
+  // 链接不了（跨盘），抄过去以后内容对不上
+  class Bad extends files.Vault { whole(target, b) { assert.equal(super.whole(target, b), true); assert.equal(super.whole(target, Buffer.concat([b, b])), false); this.then?.(); return false } }
+  const vault = new Bad(join(dir, 'v')), staged = join(dir, 'gone', 'x')
+  const put = () => { const s = vault.stage(bytes); try { vault.copy(s, out, bytes) } finally { vault.drop(s) } }
+  assert.throws(put, /已经删掉/)
+  assert.equal(existsSync(out), false)
+  vault.then = () => rmSync(usb, { recursive: true })
+  assert.throws(put, /可能留着半个“资料.xlsx”/)
+  assert.equal(existsSync(staged), false)
+})
+
+test('OneDrive 的同步文件夹认得出来', () => {
+  const env = { OneDrive: 'C:\\Users\\店员\\OneDrive', OneDriveCommercial: 'D:\\OneDrive - 公司' }
+  for (const yes of ['C:\\Users\\店员\\OneDrive', 'c:\\users\\店员\\onedrive\\桌面', 'D:\\OneDrive - 公司\\报表']) assert.equal(files.cloudFolder(yes, env), true, yes)
+  for (const no of ['C:\\Users\\店员\\OneDrive2', 'C:\\Users\\店员\\文档', 'D:\\']) assert.equal(files.cloudFolder(no, env), false, no)
+  assert.equal(files.cloudFolder('C:\\a', {}), false)
+})
+
 test('联接和符号链接的文件夹露出原形（按 Windows 的规矩查）', (t) => {
   const dir = folder(t), real = join(dir, 'real'), link = join(dir, 'link')
   mkdirSync(real)
@@ -141,8 +170,12 @@ test('联接和符号链接的文件夹露出原形（按 Windows 的规矩查�
 
 test('选进来的文件只看内容：图片三种，工作簿要完整', () => {
   const buf = (b) => { const u = new Uint8Array(b); return u.buffer }
-  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(30)])
+  const png = readFileSync(new URL('../assets/tray.png', import.meta.url)), webp = Buffer.from('UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA', 'base64')
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16]), Buffer.from('JFIF'), Buffer.alloc(120), Buffer.from([0xff, 0xd9])])
   assert.equal(files.checkUpload('upload', { name: '假的.jpg', bytes: buf(png) }), 'image/png')
+  assert.deepEqual([webp, jpeg].map((b) => files.imageType(b)), ['image/webp', 'image/jpeg'])
+  // 只有开头像、没有尺寸、没有结尾的都不算
+  for (const bad of [Buffer.concat([png.subarray(0, 8), Buffer.alloc(100)]), png.subarray(0, png.length - 12), jpeg.subarray(0, -2), webp.subarray(0, 30)]) assert.equal(files.imageType(bad), '')
   for (const bad of [Buffer.from('<svg onload=alert(1)>'.padEnd(40)), Buffer.from('GIF89a'.padEnd(40)), Buffer.concat([png, Buffer.alloc(2 << 20)]), Buffer.alloc(0)]) assert.throws(() => files.checkUpload('upload', { name: 'a.png', bytes: buf(bad) }))
   const index = Buffer.from('....[Content_Types].xml....xl/workbook.xml....'), end = Buffer.alloc(22)
   end.writeUInt32LE(0x06054b50), end.writeUInt32LE(index.length, 12), end.writeUInt32LE(104, 16)

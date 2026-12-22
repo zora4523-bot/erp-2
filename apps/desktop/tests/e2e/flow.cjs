@@ -26,6 +26,10 @@ module.exports = (step, t) => {
     await fill('input[name=password]', 'wrong-password')
     await click('登录')
     await until('报错', () => js('!!document.querySelector("[role=alert]")'))
+    // 本机记录打不开：没登录的人不能清掉，连弹窗都不出
+    await click('现在处理')
+    await see('请有“系统设置”权限的人登录后处理')
+    assert.equal(world.boxes.length, 0)
   })
 
   step('登录并选甲店，页面里没有凭证', async () => {
@@ -39,6 +43,13 @@ module.exports = (step, t) => {
       assert.equal(origin, info.server)
       assert.ok(!Object.keys(headers).some((h) => h.toLowerCase() === 'cookie'))
     }
+    await click('现在处理')
+    await until('先问过', () => world.boxes.some((b) => /记录打不开/.test(b.message)))
+    await see('现在处理')
+    world.answers.push(1)
+    await click('现在处理')
+    await gone('现在处理')
+    assert.equal(t.readdirSync(t.join(t.box, 'data', 'records')).filter((f) => f.startsWith('damaged-')).length, 1)
   })
 
   // 下面三组互不依赖，可以各开一套服务端同时跑
@@ -71,8 +82,7 @@ module.exports = (step, t) => {
     const win = client().root(), old = win.getBounds()
     try {
       for (const [w, h, name] of [[1366, 720, '1366×768'], [1280, 672, '1080p 150%'], [960, 492, '1080p 200%'], [720, 480, '最小窗口']]) {
-        win.setContentSize(w, h)
-        await until('窗口变成 ' + name, () => js(`innerWidth === ${w} && innerHeight === ${h}`))
+        await until('窗口变成 ' + name, () => (win.setContentSize(w, h), js(`Math.abs(innerWidth - ${w}) <= 2 && Math.abs(innerHeight - ${h}) <= 40`)))          // 有的系统把标题栏算进最小尺寸
         for (const path of ['/', '/products', `/doc/${info.sale}`, '/docs/sale/new', `/print/doc/${info.sale}`, '/retail']) {
           await go(path)
           await until(path + ' 打开', async () => (await where()) === path && (await js('!document.querySelector(".spin") && document.body.innerText.length > 40')))
@@ -149,11 +159,16 @@ module.exports = (step, t) => {
     await go(`/print/doc/${id}`)
     await until('预览好了', () => js('[...document.querySelectorAll(".print-bar .btn.main")].some((b) => b.innerText === "打印" && !b.disabled)'))
     world.printing = { ok: false, why: 'Failed to print', wait: 30 }
+    // 系统弹窗问“打出来了吗？”，先不答：不能再打，补打也不行；要核对过才有补打
     await click('打印')
-    await see('打出来了吗？')
-    assert.equal(await printed(), was)
-    await click('没打出来')
+    await see('核对完才能再打')
+    assert.equal(world.boxes.at(-1).message, '打出来了吗？')
+    assert.ok(!(await text()).includes('没打好，补打'))
+    const sent = world.prints.length
+    world.answers.push(1)
+    await click('打印')
     await see('补打一张')
+    assert.deepEqual([world.prints.length, await printed()], [sent, was])
     await fill('dialog select', 'jam')
     world.printing = { ok: true, why: '', wait: 30 }
     await click('打印')
@@ -174,6 +189,23 @@ module.exports = (step, t) => {
     await click('打印')
     await until('交了打印', () => world.prints.length === n + 1)
     assert.ok(!(await world.prints.at(-1).sheet).includes('单价'))
+  })
+
+  step('很长的单据：A4 由系统分页照打，小票说太长', async () => {
+    await t.gone('正在打印')          // 同一时间只打一张，等上一步的收尾
+    const lines = Array.from({ length: 450 }, () => ({ product: info.water, qty: '1', price: '2' }))
+    const { id } = await api('POST', '/docs', { key: crypto.randomUUID(), type: 'sale', approve: false, party: info.customer, warehouse: (await rows('SELECT warehouse FROM doc WHERE id = $1', info.sale))[0].warehouse, lines })
+    const print = (size) => js(`(async () => {
+      const p = await erpDesktop.output.preview(${JSON.stringify({ kind: 'doc', ref: String(id), view: { size, template: 'standard', title: '', terms: '', footer: '', prices: true, debt: false, attributes: false, sizes: false, large: false, since: '', until: '', returns: false } })})
+      return p.status === 200 ? erpDesktop.output.submit(p.body.id, { mode: 'system' }) : p
+    })()`)
+    const long = await print('a4')
+    assert.equal(long.body.result, 'accepted', JSON.stringify(long))
+    assert.ok((await world.prints.at(-1).sheet).split('\n').length > 450)
+    const n = world.prints.length, slip = await print('r80')
+    assert.match(slip.body.error, /小票太长/)
+    assert.equal(world.prints.length, n)
+    await api('POST', `/docs/${id}/act`, { do: 'void' })
   })
 
   step('保存时断网但其实存上了：自动按原编号查到，只有一张', async () => {
@@ -203,10 +235,54 @@ module.exports = (step, t) => {
     await js('document.querySelector(".side a[href=\\"/pending\\"]").click()')
     await see('不知道结果')
     await shot('待核对')
+    // 断着网查：说没查成，不能说“没有查到”，免得他以为没存上又开一张
+    world.faults.push({ on: 'POST /api/desktop/lookup', how: 'offline', times: 1 })
+    await click('查有没有存上')
+    await see('没有查成：网络不通')
     await click('查有没有存上')
     await see('没有要核对的')
     assert.equal((await docs()).length, before + 1)
     await js('localStorage.clear()')
+  })
+
+  step('没有结果以后改了内容再存：说清楚改的没存进去，带他去看存好的那张', async () => {
+    const before = (await docs()).length
+    await fresh('sale', '散客')
+    await scan('6901234567892')
+    await until('有一行', () => js('document.querySelectorAll("[data-cell$=\':qty\']").length === 1'))
+    world.faults.push({ on: 'POST /api/docs', how: 'lost', times: 1 }, { on: 'POST /api/desktop/lookup', how: 'offline', times: 2 })
+    await press('s', { ctrl: true })
+    await see('不知道存上没有', 8000)
+    await press('F2')
+    await scan('6909876543210')
+    await until('两行', () => js('document.querySelectorAll("[data-cell$=\':qty\']").length === 2'))
+    await press('s', { ctrl: true })
+    await see('这次改的内容没有存进去')
+    await until('打开了那张单', async () => /^\/doc\/\d+/.test(await where()))
+    const [d, ...rest] = await docs()
+    assert.deepEqual([rest.length, (await rows('SELECT count(*)::int AS n FROM doc_line WHERE doc = $1', d.id))[0].n], [before, 1])
+  })
+
+  step('审核没有结果：改单、打印都先停住，记下结论以后才放开', async () => {
+    const id = (await docs())[0].id
+    world.faults.push({ on: `POST /api/docs/${id}/act`, how: 'offline', times: 1 })
+    await click('审核')
+    await see('不知道存上没有', 8000)
+    await go(`/print/doc/${id}`)
+    await until('预览好了', () => js('[...document.querySelectorAll(".print-bar .btn.main")].some((b) => b.innerText === "打印" && !b.disabled)'))
+    const n = world.prints.length
+    await click('打印')
+    await see('上次提交的结果还没核对')
+    assert.equal(world.prints.length, n)
+    await go('/pending')
+    await see('不知道结果')
+    await click('记下结论')          // 弹窗关掉没选，不算
+    await sleep(300)
+    await see('不知道结果')
+    assert.match(world.boxes.at(-1).message, /存上了没有/)
+    world.answers.push(1)
+    await click('记下结论')
+    await see('没有要核对的')
   })
 
   step.group('会话')
@@ -228,6 +304,28 @@ module.exports = (step, t) => {
     await until('回到进货单', async () => (await where()) === '/docs/purchase/new')
     await see('已恢复上次没保存的内容')
     assert.equal(await js('document.querySelectorAll("[data-cell$=\':qty\']").length'), 1)
+  })
+
+  step('切企业切到一半锁屏：回到登录页，迟到的答复不再起作用', async () => {
+    await js('localStorage.clear()')
+    await go('/')
+    const id = client().root().id
+    world.faults.push({ on: 'POST /api/choose', how: 'late', ms: 700, times: 1 })
+    await click('甲店')
+    await click('乙店')
+    await until('发出去了', () => world.log.at(-1).what === 'POST /api/choose')
+    powerMonitor.emit('lock-screen')
+    await away(id)
+    await see('电脑锁屏或休眠过')
+    const now = client().root().id
+    await sleep(1000)
+    assert.equal(client().root().id, now)
+    await see('电脑锁屏或休眠过')
+    assert.equal(client().session.signedIn, false)
+    await login()
+    await fresh('purchase', '大河批发')          // 给下一步留一张没写完的
+    await scan('6909876543210')
+    await until('有一行', () => js('document.querySelectorAll("[data-cell$=\':qty\']").length === 1'))
   })
 
   step('没保存就换企业：先问，留下就不换；不要了才换，换完看不到甲店', async () => {
@@ -279,6 +377,14 @@ module.exports = (step, t) => {
     await until('换了名字', () => t.existsSync(other))
     assert.deepEqual(t.readFileSync(path), bytes)
     assert.ok(world.boxes.some((b) => /同名文件/.test(b.message)))
+    // 导入要在系统弹窗里点过才发，页面自己说了不算
+    const book = [...bytes], send = () => js(`erpDesktop.input.send('POST /products/import', {}, { name: '商品资料.xlsx', bytes: new Uint8Array(${JSON.stringify(book)}).buffer })`)
+    assert.equal((await send()).body.code, 'cancelled')
+    assert.match(world.boxes.at(-1).message, /导入“商品资料.xlsx”/)
+    assert.ok(!world.log.some((l) => l.what === 'POST /api/products/import'))
+    world.answers.push(0)
+    await send()
+    assert.equal(world.log.filter((l) => l.what === 'POST /api/products/import').length, 1)
   })
 
   step('选过的纸张，重新登录以后还记得', async () => {
@@ -330,6 +436,45 @@ module.exports = (step, t) => {
     await go('/products')
     await see('矿泉水')
     assert.ok(!(await text()).includes('成本'))
+    // 老板在别处收回了权限：回到前台一核对，菜单跟着没了，看过的内容也不留
+    await go('/docs/sale')
+    await see('零售')
+    const who = (await rows('SELECT account FROM member WHERE company = $1 AND role = $2', info.a, 'sales'))[0].account
+    await api('PUT', `/members/${who}`, { role: 'sales', name: '销售', perms: ['stock.view'], active: true })
+    await go('/products')
+    await js('(() => { const now = Date.now; Date.now = () => now() + 11000 })()')
+    await js('dispatchEvent(new Event("focus"))')
+    await until('销售菜单没了', () => js('!document.querySelector(".side a[href=\\"/docs/sale\\"]")'))
+    const asked = world.log.length
+    await go('/docs/sale')
+    await until('重新问过，或者根本不给进', async () => world.log.length > asked || /没有权限|没有这个/.test(await text()))
+    assert.ok(!/XS\d/.test(await text()), await text())
+  })
+
+  // Chromium 遇到复用的连接断了会自己重发，POST 也一样。打印记次没有编号可以去重，多发一遍就多记一次
+  step('写入发出去以后连接断了：网络层不会自己再发一遍', async () => {
+    const got = {}, server = require('node:http').createServer((q, a) => {
+      q.resume().on('end', () => {
+        got[q.url] = (got[q.url] ?? 0) + 1
+        q.url.includes('cut') ? q.socket.destroy() : a.end('{}')
+      })
+    })
+    await new Promise((ok) => server.listen(0, '127.0.0.1', ok))
+    const send = t.transport(), at = `http://127.0.0.1:${server.address().port}/api/`
+    const get = () => send(at + 'read', { method: 'GET', headers: {} }).then((r) => r.text())
+    const put = (path, method = 'POST') => send(at + path, { method, headers: { 'Content-Type': 'application/json' }, body: '{}' }).then((r) => r.text())
+    try {
+      for (const n of [1, 2, 3]) {
+        await Promise.all([get(), get(), get()])
+        assert.deepEqual(await Promise.all([put('ok' + n), put('also' + n)]), ['{}', '{}'])
+        await assert.rejects(put('cut' + n))
+        const both = await Promise.allSettled([put('cut-a' + n), put('cut-b' + n, 'PUT'), put('last' + n)])
+        assert.deepEqual(both.map((r) => r.status), ['rejected', 'rejected', 'fulfilled'])
+      }
+      const writes = Object.entries(got).filter(([k]) => k !== '/api/read')
+      assert.equal(writes.length, 18)
+      assert.deepEqual(writes.filter(([, n]) => n !== 1), [])
+    } finally { server.closeAllConnections(), server.close() }
   })
 
   step('版本太旧：停在升级页', async () => {
@@ -344,5 +489,21 @@ module.exports = (step, t) => {
     await see('请升级客户端')
     assert.ok((await text()).includes('9.0.0'))
     Http.prototype.send = send
+  })
+
+  step('桥没装上：页面停住不碰存储，主进程说清楚并退出', async () => {
+    const win = new t.BrowserWindow({ show: false, webPreferences: { contextIsolation: true, sandbox: true, partition: 'erp-ui' } }), run = (code) => win.webContents.executeJavaScript(code)
+    await win.loadURL('erpapp://ui/')
+    await until('提示', async () => (await run('document.body.innerText')).includes('程序没有装好'))
+    assert.deepEqual(await run('[localStorage.length, sessionStorage.length, document.querySelectorAll("button, input").length]'), [0, 0, 0])
+    win.destroy()
+    let quits = 0
+    const { app } = require('electron'), quit = app.quit
+    app.quit = () => void quits++
+    try {
+      client().root().webContents.emit('preload-error', {}, 'preload.js', new Error('坏了'))
+      await until('退出', () => quits > 0)
+      assert.match(world.boxes.at(-1).message, /程序没有装好/)
+    } finally { app.quit = quit }
   })
 }

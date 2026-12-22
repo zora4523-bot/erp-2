@@ -195,5 +195,8 @@ async def restore(company: int, source: str, agree) -> int | None:
     """从 source 指的库里把这家拷回来。agree 收到（表名, 现在几行, 要拷几行），点头才动手。"""
     if not callable(agree):
         raise ValueError("单企业恢复必须确认")
-    async with _route(company) as (_, at, dst), _connect(source) as src:
-        return await copy(src, dst, company, agree=agree, owner=at["owner"])
+    async with _route(company) as (plat, at, dst), _connect(source) as src:
+        total = await copy(src, dst, company, agree=agree, owner=at["owner"])
+        if total is not None:       # 新的账套代次已经挡住所有旧页面。Windows 客户端另外退出登录，回来先核对恢复前没有结果的单
+            await plat.execute("DELETE FROM session WHERE company = $1 AND channel = 'windows'", company)
+        return total

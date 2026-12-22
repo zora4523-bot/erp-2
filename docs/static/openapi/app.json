@@ -8006,7 +8006,7 @@
   },
   "/api/desktop/lookup": {
    "post": {
-    "description": "没收到回复的那次提交到底存上没有。只查本人提交的，只给单号和状态，不改任何数据。\n\nnot_found 只说明在本人能查的范围里没有这个编号，不能当成“一定没存上”：请求可能还在路上。\n别人提交过同一个编号也答 not_found，不透露那张单存在。",
+    "description": "没收到回复的那次提交到底存上没有。只查本人提交的，只给单号和状态，不改任何数据。\n\nnot_found 只说明在本人能查的范围里没有这个编号，不能当成“一定没存上”：请求可能还在路上。\n别人提交过同一个编号也答 not_found，不透露那张单存在。\nreply 是用同一份内容再交一次会得到的答复，客户端直接拿它当那次提交的结果；id 始终是 kind 那张表里的编号。",
     "operationId": "lookup_api_desktop_lookup_post",
     "requestBody": {
      "content": {

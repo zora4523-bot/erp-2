@@ -12,6 +12,8 @@ export const TOKEN = 'secret-token-0123456789'
 export const KEY = '0d8f3c1e-7a55-4a40-9a53-3c1f0f1d2e3f'
 export const crypto = { encrypt: (t) => Buffer.from('x' + Buffer.from(t).toString('base64')), decrypt: (b) => { const s = b.toString(); if (s[0] !== 'x') throw new Error('坏了'); return Buffer.from(s.slice(1), 'base64').toString() } }
 export const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } })
+/** 服务器按编号查到了。reply 是同一份内容再交一次会得到的答复 */
+export const found = (reply, id = reply.id) => json({ state: 'found', id, no: reply.no ?? 'XS-1', status: 'draft', reply })
 export const offline = () => { throw new TypeError('fetch failed') }
 export function folder(t) {
   const dir = mkdtempSync(join(tmpdir(), 'erp2-test-'))

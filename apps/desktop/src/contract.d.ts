@@ -96,8 +96,10 @@ export interface DesktopBridge {
   }
   pending: {
     list(page: number): Promise<{ rows: PendingRow[]; total: number }>
-    lookup(id: string): Promise<Reply>
-    resolve(id: string, conclusion: Conclusion): Promise<Reply>
+    /** state：found 已经存上，not_found 没查到，forbidden 现在没有权限看。没查成时 status 是 0 */
+    lookup(id: string): Promise<Reply<{ state?: 'found' | 'not_found' | 'forbidden'; no?: string; error?: string }>>
+    /** 由系统弹窗问人，再记下结论。关掉没选就没有 conclusion */
+    resolve(id: string): Promise<Reply<{ conclusion?: Conclusion; error?: string }>>
   }
   input: { send(op: string, args: Args, file: SentFile): Promise<Reply> }
   media: { image(ref: string): Promise<FileReply> }
@@ -106,7 +108,8 @@ export interface DesktopBridge {
     saveImage(name: string, bytes: ArrayBuffer): Promise<Reply<{ saved: boolean; error?: string }>>
     printers(): Promise<Reply<{ printers: Printer[]; pairs: Pair[]; error?: string }>>
     pair(printer: string, size: SheetView['size']): Promise<Reply<{ paired: boolean; error?: string }>>
-    unpair(pair: string): Promise<Reply>
+    /** 由系统弹窗确认。没有取消时 ok 是 false */
+    unpair(pair: string): Promise<Reply<{ ok?: boolean; error?: string }>>
     preview(source: SheetSource): Promise<Reply<Preview & { error?: string; code?: string }>>
     submit(preview: string, job: PrintJob): Promise<Reply<{ result?: 'accepted' | 'cancelled' | 'unknown'; doc?: any; error?: string; code?: string; task?: string; pending?: string }>>
     cancel(preview?: string): Promise<void>

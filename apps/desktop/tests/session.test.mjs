@@ -121,6 +121,35 @@ test('切换没有收到答复：不猜停在哪家，丢掉登录', async (t) =
   }
 })
 
+test('切到一半锁屏：请求马上取消，再晚回来的答复也不能把登录和企业变回来', async (t) => {
+  for (const reply of [json({ error: '你不在这家企业' }, 403), json({ session_epoch: 2, session_company: 8 }), new Response('<html>'), json({ error: '变了', code: 'scope_changed' }, 409)]) {
+    let release
+    const w = await world(t, { 'POST /api/choose': () => new Promise((r) => (release = () => r(reply.clone()))) })          // 假的网络不理会取消，模拟答复已经在路上
+    const late = assert.rejects(w.session.choose(8), /登录状态已改变/)
+    assert.equal(w.session.moving, true)
+    void w.session.logout()
+    assert.equal(w.sent('POST /api/choose')[0].init.signal.aborted, true)
+    // 别人这时已经登录进来了
+    await w.session.login('13900000000', 'pw')
+    await w.session.me()
+    const now = w.session.identity, events = w.events.length
+    release()
+    await late
+    assert.deepEqual([w.session.signedIn, w.session.identity, w.session.moving, w.events.length], [true, now, false, events])
+  }
+})
+
+test('登录到一半锁屏：不能锁着屏把登录做完', async (t) => {
+  let release
+  const w = await world(t, { 'POST /api/login': () => new Promise((r) => (release = () => r(json({ token: TOKEN, session_epoch: 1, session_company: 7 })))) }, { signIn: false })
+  const late = assert.rejects(w.session.login('13800000000', 'pw'), /登录状态已改变/)
+  assert.deepEqual([w.session.signedIn, w.session.moving], [false, true])
+  await w.session.logout()
+  release()
+  await late
+  assert.deepEqual([w.session.signedIn, w.session.moving, w.events], [false, false, ['signed_out']])
+})
+
 test('服务器明确不让切：留在原企业', async (t) => {
   const w = await world(t, { 'POST /api/choose': json({ error: '你不在这家企业' }, 403) })
   assert.equal((await w.session.choose(8)).body.error, '你不在这家企业')

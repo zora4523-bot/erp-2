@@ -2,8 +2,8 @@
  * 存文件和读文件的规矩。只新建，从不覆盖；内容先完整写进本机暂存区，核对过再放到用户选的位置。
  * 用户选的完整路径不回传给页面。
  */
-import { closeSync, constants, copyFileSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeSync } from 'node:fs'
-import { createHash, randomUUID } from 'node:crypto'
+import { closeSync, constants, copyFileSync, existsSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, rmSync, statSync, writeSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { basename, dirname, join, win32 } from 'node:path'
 import { Refused, text } from './ops'
 
@@ -42,9 +42,13 @@ export function folderProblem(folder: string, windows = process.platform === 'wi
   return statSync(folder).isDirectory() ? '' : '请选一个文件夹'
 }
 
-export class Taken extends Error { constructor() { super('这个位置已经有同名文件，原来的文件没有动。请换个名字') } }
+/** 在不在 OneDrive 的同步文件夹里。位置由 OneDrive 自己写在环境变量里 */
+export function cloudFolder(folder: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  const at = win32.resolve(folder).toLowerCase() + '\\'
+  return ['OneDrive', 'OneDriveCommercial', 'OneDriveConsumer'].some((k) => !!env[k] && at.startsWith(win32.resolve(env[k]!).toLowerCase() + '\\'))
+}
 
-const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+export class Taken extends Error { constructor() { super('这个位置已经有同名文件，原来的文件没有动。请换个名字') } }
 
 /** 登记过的暂存文件夹。启动时清掉上次留下的 */
 export class Vault {
@@ -81,25 +85,54 @@ export class Vault {
       const code = (e as NodeJS.ErrnoException).code
       if (code === 'EEXIST') throw new Taken()
       if (!['EXDEV', 'EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EISDIR', 'EINVAL', 'UNKNOWN', 'EACCES'].includes(code ?? '')) throw e
-    } finally { /* 暂存文件由 drop 统一删 */ }
+    }
+    this.copy(staged, target, bytes)
+  }
+
+  /** 跨盘：暂存文件由 drop 统一删 */
+  copy(staged: string, target: string, bytes: Uint8Array) {
     try {
       copyFileSync(staged, target, constants.COPYFILE_EXCL)
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw new Taken()
+      this.undo(target)
       throw e
     }
-    const fd = openSync(target, 'r+')
-    try { fsyncSync(fd) } finally { closeSync(fd) }
-    if (sha(readFileSync(target)) !== sha(bytes)) {
-      rmSync(target, { force: true })
-      throw new Error('写到那个位置的内容不完整，已经删掉，请换个位置再试')
+    try {
+      const fd = openSync(target, 'r+')
+      try { fsyncSync(fd) } finally { closeSync(fd) }
+      if (!this.whole(target, bytes)) throw new Error('写到那个位置的内容不完整，已经删掉，请换个位置再试')
+    } catch (e) {
+      this.undo(target)
+      throw e
     }
+  }
+
+  /** 边读边比，不把几十兆的文件再整份读进内存 */
+  protected whole(target: string, bytes: Uint8Array): boolean {
+    const fd = openSync(target, 'r'), part = Buffer.allocUnsafe(MiB)
+    try {
+      for (let at = 0; ;) {
+        const n = readSync(fd, part)
+        if (!n) return at === bytes.byteLength
+        if (at + n > bytes.byteLength || part.compare(bytes, at, at + n, 0, n)) return false
+        at += n
+      }
+    } finally { closeSync(fd) }
+  }
+
+  /** 写到一半断了（盘满、U 盘拔了）：删掉自己刚建的那个。删不掉就说清楚，别让人拿半截文件去用 */
+  private undo(target: string) {
+    try { rmSync(target, { force: true }) } catch { /* 下面再看还在不在 */ }
+    let left = true
+    try { left = existsSync(target) } catch { /* 查不了就当还在 */ }
+    if (left || !existsSync(dirname(target))) throw new Error(`没有存完整，那个位置可能留着半个“${basename(target)}”，请删掉它，换个位置再试`)
   }
 
   drop(staged: string) { rmSync(staged, { force: true }) }
 }
 
-function writeAll(fd: number, bytes: Uint8Array) {
+export function writeAll(fd: number, bytes: Uint8Array) {
   for (let at = 0; at < bytes.byteLength;) at += writeSync(fd, bytes, at, Math.min(MiB, bytes.byteLength - at))
 }
 
@@ -115,11 +148,12 @@ export function isWorkbook(bytes: Uint8Array): boolean {
   return index.includes('[Content_Types].xml') && index.includes('xl/workbook.xml')
 }
 
+/** 是哪种图片。只看头、尺寸和结尾，挡住明显不是图片的；真正解码在页面的沙箱里，主进程不解 */
 export function imageType(bytes: Uint8Array): string {
-  const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  if (b.length > 24 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png'
-  if (b.length > 24 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg'
-  if (b.length > 24 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP') return 'image/webp'
+  const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), ascii = (from: number, to: number) => b.toString('latin1', from, to)
+  if (b.length > 56 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return ascii(12, 16) === 'IHDR' && b.readUInt32BE(16) > 0 && b.readUInt32BE(20) > 0 && b.lastIndexOf('IEND') > 32 ? 'image/png' : ''
+  if (b.length > 100 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return b.lastIndexOf(Buffer.from([0xff, 0xd9])) > 2 ? 'image/jpeg' : ''
+  if (b.length > 24 && ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') return b.readUInt32LE(4) + 8 <= b.length && /^VP8[ LX]$/.test(ascii(12, 16)) ? 'image/webp' : ''
   return ''
 }
 
