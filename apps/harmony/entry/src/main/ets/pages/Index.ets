@@ -18,7 +18,6 @@ struct Index {
   private port?: Port
   private watchdog: number = -1
   private ready: boolean = false
-  private attempts: number = 0
   private checking?: Promise<boolean>
   @State private bar: Bar = emptyBar()
   @State private failed: boolean = false
@@ -61,9 +60,9 @@ struct Index {
         if (current !== this.port) return false
         if (!(await blankSurface(ctx, true))) return current === this.port
         if (current !== this.port) return false
+        // 黑了的进程里，等待、重画、改尺寸、换渲染方式、重建网页都救不回来，只有换进程有用
         this.stop()
-        if (++this.attempts <= 1) this.begin()
-        else if (allowRecovery()) this.restart(ctx)
+        if (allowRecovery()) this.restart(ctx)
         return false
       }
     }
@@ -119,7 +118,7 @@ struct Index {
           Image($r('app.media.app_icon')).width(56).height(56)
           Text('ERP 2 页面暂时不可用').fontSize(20).fontWeight(FontWeight.Medium)
           Text('重新登录后，请先核对刚才提交的单据。').fontColor('#586579').fontSize(14)
-          Button('重新加载').backgroundColor('#1b62c9').onClick(() => { this.attempts = 0; this.begin() })
+          Button('重新加载').backgroundColor('#1b62c9').onClick(() => { this.begin() })
           Button('重新启动应用').backgroundColor('#e4eefc').fontColor('#17539f')
             .onClick(() => { this.restart(this.getUIContext().getHostContext() as common.UIAbilityContext) })
         }.justifyContent(FlexAlign.Center).height('100%')

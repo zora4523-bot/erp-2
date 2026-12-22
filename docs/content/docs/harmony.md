@@ -73,7 +73,7 @@ type: docs
 
 ### 测试机 2 的首屏复查
 
-模拟器上曾出现控件树存在而登录画面发黑的情况。实验包首次无会话进入登录页时暂时禁用空表单，用本应用的 [getLastWindow](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-references/arkts-apis-window-f/) 和 [Window.snapshot](https://developer.huawei.com/consumer/cn/doc/harmonyos-references/arkts-apis-window-window/)（API 9）检查未输入状态的画面。通过 [PixelMap](https://developer.huawei.com/consumer/en/doc/harmonyos-references/arkts-apis-image-pixelmap/) 读取六个背景点后立即释放，不写文件、不发送像素。登录控件仍不可用时，首次采样若六点全黑，再等 450 ms 对同一页面复查。每进程只自动重建一次空页面。持续异常时，测试包才允许在无身份、无用户输入的前提下自动重启进程一次。新进程从启动参数识别本次恢复，若仍失败则停在原生恢复页。release 准备脚本生成空诊断实现，验包排除实验标记。两种构建的原生恢复页均可由用户选择重新加载或重启应用。按 [ApplicationContext.restartApp](https://developer.huawei.com/consumer/cn/doc/harmonyos-references/js-apis-inner-application-applicationcontext/)（API 12）的限制，在前台主线程关闭旧桥和会话后只重启本包 EntryAbility，不依赖 onDestroy 回调，也不转发外部传入的参数。三秒内再次调用可能被系统拒绝，失败时保留恢复页。外部自动化另用 [uitest](https://developer.huawei.com/consumer/en/doc/HarmonyOS-Guides/uitest-guidelines/) 复查登录按钮颜色与黑色区域。出现单据或登录画面发黑时参见华为[Web 白屏排查](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/web-white-screen/)。同时核对资源加载、Web 控件树、像素、渲染进程状态和内存压力日志。遇到空白页停止操作，不能凭坐标提交单据。退出重进后先核对服务端处理结果。详见[调试包的异常记录](/verify/harmony/)。
+模拟器上曾出现控件树存在而登录画面发黑的情况。实验包首次无会话进入登录页时暂时禁用空表单，用本应用的 [getLastWindow](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-references/arkts-apis-window-f/) 和 [Window.snapshot](https://developer.huawei.com/consumer/cn/doc/harmonyos-references/arkts-apis-window-window/)（API 9）检查未输入状态的画面。通过 [PixelMap](https://developer.huawei.com/consumer/en/doc/harmonyos-references/arkts-apis-image-pixelmap/) 读取六个背景点后立即释放，不写文件、不发送像素。登录控件仍不可用时，首次采样若六点全黑，再等 450 ms 对同一页面复查。仍然全黑，就在无身份、无用户输入的前提下自动重启进程一次，不在原进程里重建网页，[试过没有用](#启动黑屏查到哪一步)。只有测试包这样做。新进程从启动参数识别本次恢复，若仍失败则停在原生恢复页。release 准备脚本生成空诊断实现，验包排除实验标记。两种构建的原生恢复页均可由用户选择重新加载或重启应用。按 [ApplicationContext.restartApp](https://developer.huawei.com/consumer/cn/doc/harmonyos-references/js-apis-inner-application-applicationcontext/)（API 12）的限制，在前台主线程关闭旧桥和会话后只重启本包 EntryAbility，不依赖 onDestroy 回调，也不转发外部传入的参数。三秒内再次调用可能被系统拒绝，失败时保留恢复页。外部自动化另用 [uitest](https://developer.huawei.com/consumer/en/doc/HarmonyOS-Guides/uitest-guidelines/) 复查登录按钮颜色与黑色区域。出现单据或登录画面发黑时参见华为[Web 白屏排查](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/web-white-screen/)。同时核对资源加载、Web 控件树、像素、渲染进程状态和内存压力日志。遇到空白页停止操作，不能凭坐标提交单据。退出重进后先核对服务端处理结果。详见[调试包的异常记录](/verify/harmony/)。
 
 性能采样使用 [HiDumper](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/hidumper/) 的主进程 PSS，可另采 ArkWeb 渲染进程并分开记录。
 
@@ -148,14 +148,19 @@ type: docs
 
 ### 启动黑屏查到哪一步
 
-从 12 月 21 日起，模拟器上偶尔会在启动后整个网页区域全黑。原因还没有查明，12 月 22 日专门复现，查到这些：
+从 12 月 21 日起，模拟器上偶尔会在启动后整个网页区域全黑。12 月 22 日专门查了两轮。结论：黑屏出在网页引擎下面，模拟器的图形层里，应用改不了，只能换一个进程。具体是哪一处代码还不知道，真机上有没有也还没测。
 
-- **什么时候出现**　都是用了一两分钟、强制关掉、再打开的时候，约 36 次里 5 次。连着做的 150 次冷启动里一次也没有。和测试机上有没有别的任务在跑对不上。
-- **什么样**　状态栏正常，网页区域全黑。页面脚本、图片加载和原生接口都照常工作，日志里也没有黑屏才有的报错。
-- **差在哪**　网页引擎没有把登录卡片画出来。正常启动时，图形线程会编译 12 到 13 个着色器程序。黑屏的进程固定少 4 个，在日志的 `get programiv` 里长度是 10139、10399、11035、11033。
-- **怎么恢复**　在同一个进程里重建网页没有用，换一个进程多半就好。联调包会自动重建一次网页，再重启一次应用，做法见[首屏复查](#测试机-2-的首屏复查)。正式包没有这层保护，只能自己关掉重开。
+- **什么时候出现**　都是用了一两分钟、强制关掉、再打开的时候。第一轮约 36 次里 5 次，第二轮 97 次里 13 次。关掉后马上打开会黑，等 8 秒再打开也会黑。连着做的 150 次冷启动里一次也没有。
+- **什么样**　状态栏和鸿蒙自己的控件都正常，只有网页区域全黑。页面脚本、图片加载和原生接口照常工作，引擎照样报告“首屏已画出”。
+- **日志看不出来**　黑屏和正常的进程，图形和网页日志没有稳定的差别，正式包没法靠日志或引擎的回调发现黑屏。
+- **和着色器缓存无关**　曾以为是缓存坏了。实际上，从缓存读和重新编译的启动都出现过黑屏，故意写坏缓存，页面照样正常。
+- **怎么恢复**　在黑了的进程里试过等待、重画、改尺寸、隐藏再显示、切换全屏、换渲染方式、重建网页，都没有用。重启应用试了 8 次，8 次都好。12 月 21 日有过一次[反复重启两分多钟才好](/docs/log/#鸿蒙并入主线)，这轮没有再遇到。
 
-**放行前**　在签名真机上测两种启动，各 50 次：连续冷启动；登录后用一两分钟、强制关掉、再打开。这次在模拟器上，只测前一种一次也没碰到。
+联调包据此改成确认全黑就直接重启应用，不再先重建网页，做法见[首屏复查](#测试机-2-的首屏复查)。改完又测 48 次，黑了 2 次，都自动恢复到登录页，前后约 2 秒。
+
+正式包没有加这层保护：要发现黑屏只能读屏幕像素，而真机上还没有见过黑屏。遇到时关掉重开。
+
+**放行前**　在签名真机上测两种启动，各 50 次：连续冷启动；登录后用一两分钟、强制关掉、再打开。在模拟器上，只测前一种一次也没碰到。真机上只要出现一次，就要给正式包也加上恢复办法。
 
 ### 2026 年 12 月 22 日合并后的编译和回放
 
