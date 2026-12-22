@@ -188,6 +188,7 @@ tr.tap:hover td { background: #f7f9fc; }
 td .sub, .sub { display: block; color: var(--ink-3); font-size: 12.5px; line-height: 1.45; }
 td .thumb, .thumb { width: 38px; height: 38px; border-radius: 6px; object-fit: cover; background: var(--line-2); display: grid; place-items: center; color: #aab3c0; flex: none; }
 .with-thumb { display: flex; align-items: center; gap: 10px; }
+td > .with-thumb { min-width: 180px; }          /* 列多时让表格横向滚动，不把商品名挤成一字一行 */
 .badge { display: inline-block; padding: 1px 8px; border-radius: 5px; font-size: 12px; line-height: 1.6; background: var(--line-2); color: var(--ink-2); white-space: nowrap; font-weight: 500; }
 .badge.ok { background: var(--ok-l); color: var(--ok); }
 .badge.warn { background: var(--warn-l); color: var(--warn); }

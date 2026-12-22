@@ -80,7 +80,7 @@ const pair = (sale: ReactNode, purchase: ReactNode) => (
 )
 
 const figures: [string, (r: CompareMetrics) => ReactNode][] = [
-  ['业务', () => pair('销售', '进货')],
+  ['业务', () => <div style={{ whiteSpace: 'nowrap' }}>{pair('销售', '进货')}</div>],
   ['原量', r => pair(qty(r.sale_qty), qty(r.buy_qty))],
   ['退货量', r => pair(qty(r.sale_return_qty), qty(r.buy_return_qty))],
   ['净量', r => pair(numQty(r.sale_net_qty, true), numQty(r.buy_net_qty, true))],

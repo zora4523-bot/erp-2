@@ -21,14 +21,14 @@ HALF = "示例企业（没建完）"
 SUPPLIERS = [("农夫山泉经销处", "吴经理", "0.95"), ("太古可乐配送中心", "郑经理", "2"), ("恒兴食品批发", "何老板", "3")]
 
 
-async def make():
+async def make(today: dt.date | None = None):
     plat = platform()
     made = await plat.fetchval("SELECT c.note FROM account a JOIN company c ON c.owner = a.id WHERE a.phone = '13800000000' ORDER BY c.id LIMIT 1")
     if made == HALF:
         print("上次建示例数据时中断了，内容不全。想重来就先停掉程序，删掉 .lab/pgdata 再启动")
     if made is not None:
         return
-    today = await plat.fetchval("SELECT current_date")
+    today = today or await plat.fetchval("SELECT current_date")
     await plat.execute("INSERT INTO account(phone, name, password, vendor) VALUES ('13900000000', '厂商客服', $1, true) ON CONFLICT DO NOTHING", await make_password("demo1234"))
     boss, company = await create_company("13800000000", "demo1234", "林老板", "清源饮料批发部", 8, today.replace(year=today.year + 1, day=min(today.day, 28)), HALF)
     r = random.Random(20)
@@ -93,6 +93,10 @@ async def make():
                 total = sum(x.qty * x.price for x in lines).quantize(D("0.01"))
                 cut = total % 1 if r.random() < 0.3 and not retail else D(0)
                 pay = total if retail else r.choice([D(0), D(0), total - cut, D(100) if total > 150 else D(0)])
+                if not retail:
+                    p = await w.db.fetchrow("SELECT balance, credit_limit FROM party WHERE id = $1", customers[who])
+                    if p["credit_limit"] is not None and p["balance"] + total - cut - pay > p["credit_limit"]:
+                        pay = total - cut          # 额度用完了，这一单当场付清
                 made = await docs.create(w, docs.DocIn(key=key(), type="sale", date=day, party=walkin if retail else customers[who], warehouse=main, lines=lines, discount=cut, paid=pay, paid_fund=fund[r.choice(["微信", "微信", "现金", "支付宝"])], approve=True))
                 if r.random() < 0.05 and not retail and back:
                     x = lines[0]

@@ -75,6 +75,7 @@ cd apps/server && ../../.venv-app/bin/python -m unittest tests.test_flow.Flow.te
 | `inventory_finder` | 按同一张可见单据的制单人和备注找商品，再从完整流水核对期初、收发与期末 |
 | `move_notes` | 逐笔查单据和商品档案备注，按来源联查选中商品，核对同品多行、图片、限仓、作废和导出 |
 | `compare_stock` | 进销与当前库存分开计算，核对多仓、单位换算、日期、退货、跨页、库存授权和导出列 |
+| `demo` | 用一周七天的日期各建一次示例企业，核对能建完、不超欠款额度且账目一致 |
 
 ## 网页和迁移检查
 
