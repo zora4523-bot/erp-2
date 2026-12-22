@@ -92,6 +92,8 @@ def exercise(d,r):
     d.wait('退货','button')
     d.record('receipt','退货')
     tap('退货')
+    d.wait('核算退款与扣分','button')
+    d.scroll()      # 屏幕较矮时，数量按钮在底部操作栏下面
     tap('增加')
     tap('核算退款与扣分')
     d.wait('重新核算','button')

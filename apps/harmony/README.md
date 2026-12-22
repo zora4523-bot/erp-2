@@ -49,7 +49,7 @@ exp11 和 exp12 会提示 `Journal.ets` 的两次 `executeSql` 需要处理异�
 
 ## 测试机 2
 
-使用已配置的测试机 2。以下操作均在独立的 WSL 测试目录中运行，Python 能导入服务端依赖、openpyxl、Pillow。Node 环境中另装 Playwright 和配套 Chromium。模拟器操作使用本机回环 HDC 目标，安装会替换同名联调包。`python3 -B apps/harmony/tests/check_emulator.py -v` 单测目标限制、模式和安装回执。设备端仍需确认专项模拟器可供独占：测试机 2 的模拟器和别的项目共用，装包或启动都会让对方的界面测试失败，先约好时间。
+使用已配置的测试机 2。以下操作均在独立的 WSL 测试目录中运行，Python 能导入服务端依赖、openpyxl、Pillow。Node 环境中另装 Playwright 和配套 Chromium。模拟器操作使用本机回环 HDC 目标，安装会替换同名联调包。`python3 -B apps/harmony/tests/check_emulator.py -v` 单测目标限制、模式和安装回执。设备端需要独占一台模拟器。测试机 2 的 `127.0.0.1:5555` 由别的项目使用，在上面装包或启动会让对方的界面测试失败。请另开一台，用 `ERP_HARMONY_EMULATOR=127.0.0.1:端口` 指定，两台可以同时测试。新模拟器首次使用时，要先在输入法里同意协议，否则文字输不进去。
 
 界面测试会检查 20 个常用汉字是否正确绘制。测试机 2 的 WSL 可以临时使用同机已有的微软雅黑，在命令前加 `bash apps/harmony/tools/with-zh-fonts.sh`。不修改全局字体设置。参见主版的测试说明。
 
