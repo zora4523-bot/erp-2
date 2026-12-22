@@ -81,7 +81,7 @@ async def sheet(title: str, head: list[str], rows: list[list], note: str = "", c
     return Response(body, media_type=XLSX, headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(title)}.xlsx"})
 
 
-SAMPLE = "这一行是示例，导入时会跳过"
+SAMPLE = "这一行是示例，导入时会跳过"      # 写在名称里：名称必填，删不掉，改成自己的就不再跳过
 # 常用的在前面，后一段用不上可以空着或整列删掉。读的时候按表头的名字认，以前的模板照样能导
 PRODUCT_COLS = ["商品编号", "商品名称*", "规格", "分类", "品牌", "基本单位*", "条码", "进价", "批发价", "零售价", "最低售价", "库存下限", "大单位", "换算倍数", "大单位条码", "期初数量", "期初成本", "备注",
                 "货位", "属性", "批次管理", "保质期天数", "串码管理", "副单位", "大单位批发价", "大单位零售价", "中单位", "中单位倍数", "中单位条码", "中单位批发价", "中单位零售价"]
@@ -96,8 +96,8 @@ CODES = frozenset({"商品编号", "条码", "大单位条码", "中单位条码
 @route(router, "GET", "/products/template")
 async def product_template(w: Work):
     rows = [
-        ["", "农夫山泉", "550ml", "饮料", "农夫山泉", "瓶", "6921168509256", 1.1, 1.5, 2, 1.3, 48, "箱", 24, "", 240, 1.1, SAMPLE, "A-01-03", "", "", "", "", "", 34, "", "提", 6, "", "", ""],
-        ["", "纯牛奶", "250ml", "乳品", "", "盒", "", 2.1, 2.6, 3.5, "", "", "箱", 24, "", "", "", SAMPLE, "冷库 2 层", "口味 原味；包装 利乐砖", "是", 180, "", "", "", "", "", "", "", "", ""],
+        ["", f"农夫山泉（{SAMPLE}）", "550ml", "饮料", "农夫山泉", "瓶", "6921168509256", 1.1, 1.5, 2, 1.3, 48, "箱", 24, "", 240, 1.1, "", "A-01-03", "", "", "", "", "", 34, "", "提", 6, "", "", ""],
+        ["", f"纯牛奶（{SAMPLE}）", "250ml", "乳品", "", "盒", "", 2.1, 2.6, 3.5, "", "", "箱", 24, "", "", "", "", "冷库 2 层", "口味 原味；包装 利乐砖", "是", 180, "", "", "", "", "", "", "", "", ""],
     ]
     return await sheet("商品导入模板", PRODUCT_COLS, rows, "带 * 的必须填，其余用不上的可以空着，也可以整列删掉。商品编号不填会自动编。大单位例如 1 箱 = 24 瓶：大单位填“箱”，换算倍数填 24；中单位同理，单位的价格空着就按倍数算。"
                        "属性写成“颜色 红；尺码 L”。批次管理、串码管理填“是”或空着。期初数量会记到默认仓库；分批次、串码或带副单位的商品，期初数量请空着，导入后到期初库存单里填。", CODES)
@@ -105,7 +105,7 @@ async def product_template(w: Work):
 
 @route(router, "GET", "/parties/template")
 async def party_template(w: Work):
-    return await sheet("往来单位导入模板", PARTY_COLS, [["王记超市", "王老板", "13800000000", "建设路 12 号", "批发", 5000, 1200, SAMPLE, "超市", "A 级", "", "建设路 12 号后门", "", "", "", "", "", "", "", ""]],
+    return await sheet("往来单位导入模板", PARTY_COLS, [[f"王记超市（{SAMPLE}）", "王老板", "13800000000", "建设路 12 号", "批发", 5000, 1200, "", "超市", "A 级", "", "建设路 12 号后门", "", "", "", "", "", "", "", ""]],
                        "带 * 的必须填，其余用不上的可以空着，也可以整列删掉。价格类型填“批发”或“零售”。等级、业务员、送货地址只用于客户，业务员要先在系统里建好。期初欠款是启用系统前就欠的钱，多付的填负数。", CODES)
 
 
@@ -121,18 +121,18 @@ async def read_rows(request: Request, cols: list[str]) -> list[tuple[int, dict]]
             raise
         except Exception:
             raise Stop(415, "打不开这个文件，请用下载的模板填写，存成 .xlsx") from None
-        want = {c.rstrip("*"): c for c in cols}
+        want, must = {c.rstrip("*") for c in cols}, {c.rstrip("*") for c in cols if c.endswith("*")}
         head, out = None, []
         for n, row in enumerate(ws.iter_rows(values_only=True), 1):
             cells = ["" if v is None else str(int(v)) if isinstance(v, float) and v.is_integer() else str(v).strip() for v in row]
             if head is None:
                 names = [c.rstrip("*") for c in cells]
-                if sum(c in want for c in names) >= 2:
+                if must <= set(names) or sum(c in want for c in names) >= 2:
                     head = names
                 elif n > 10:
                     break
                 continue
-            if any(cells) and SAMPLE not in cells:
+            if any(cells) and not any(SAMPLE in c for c in cells):
                 cut = next((h for h, v in zip(head, row) if h in want and isinstance(v, (int, float)) and abs(v) >= 10**15), None)
                 if cut:      # 银行账号这类长号码存成数字时，后几位已经丢了，不能悄悄收下
                     raise Stop(422, f"第 {n} 行“{cut}”超过 15 位，Excel 会把后面的数字变成 0。请把这一列设成“文本”格式，再填一遍完整的号码")

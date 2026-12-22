@@ -235,6 +235,19 @@ class Purge(unittest.TestCase):
         asyncio.run(go())
         self.assertEqual(left(s.id), 0)
 
+    def test_hired_elsewhere_while_confirming(self):
+        """运维核对的工夫里，员工被别家加进去了：他的账号要留着。"""
+        gone, stay = self.filled("走的那家"), self.filled("新东家")
+        own = gone.staff("sales")
+        self.freeze(gone)
+
+        def slow(it):
+            self.assertEqual((it["accounts"], it["kept"]), (2, 0))
+            stay.post("/members", {"phone": own.phone, "name": "换了工作", "role": "sales"})
+            return True
+        self.assertEqual(run(close.purge, gone.id, "注销", slow)["accounts"], 1)
+        self.assertEqual([c["name"] for c in Client().login(own.phone).get("/me")["invites"]], ["新东家"])
+
     def test_the_console_after_closing(self):
         """运营后台：默认列表和概览不再算它，按“已注销”能找到；除了补登退款，什么都不能改。"""
         s, vendor = self.filled("后台里看"), make_ops_staff("admin")

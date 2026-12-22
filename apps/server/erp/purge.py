@@ -28,6 +28,16 @@ async def _forget(plat, accounts: list[int], reason: str):
         disabled = true, disabled_reason = $4, disabled_at = now() WHERE id = ANY($1)""", accounts, GONE, _DUMMY, reason)
 
 
+async def _staff(plat, company: int) -> tuple[list[int], int]:
+    """要跟着注销的登录账号，和留着的有几个。还在别家上班的、我们自己的人、名下还有别的企业的都留着。"""
+    people = await plat.fetch("""SELECT a.id, a.vendor OR EXISTS (SELECT 1 FROM staff s WHERE s.account = a.id)
+            OR EXISTS (SELECT 1 FROM membership o WHERE o.account = a.id AND o.company <> $1)
+            OR EXISTS (SELECT 1 FROM company c WHERE c.owner = a.id AND c.id <> $1 AND c.state <> 'closed') AS keep
+        FROM membership m JOIN account a ON a.id = m.account WHERE m.company = $1 ORDER BY a.id""", company)
+    only = [p["id"] for p in people if not p["keep"]]
+    return only, len(people) - len(only)
+
+
 async def _look(company: int, books: dict) -> tuple[dict, object]:
     """各业务库里还有多少行，网页上最近一次导出全部数据是什么时候。"""
     found, exported = {}, None
@@ -62,15 +72,11 @@ async def purge(plat, company: int, reason: str, agree) -> dict | None:
         done = await plat.fetchval("SELECT 1 FROM vendor_audit WHERE target_company = $1 AND action = 'company.purge'", company)
         if at["state"] == "closed" and done and not found and not files:
             return {}
-        # 还在别家上班的、我们自己的人、名下还有别的企业的，账号都留着
-        people = await plat.fetch("""SELECT a.id, a.vendor OR EXISTS (SELECT 1 FROM staff s WHERE s.account = a.id)
-                OR EXISTS (SELECT 1 FROM membership o WHERE o.account = a.id AND o.company <> $1)
-                OR EXISTS (SELECT 1 FROM company c WHERE c.owner = a.id AND c.id <> $1 AND c.state <> 'closed') AS keep
-            FROM membership m JOIN account a ON a.id = m.account WHERE m.company = $1 ORDER BY a.id""", company)
-        only = [p["id"] for p in people if not p["keep"]]
-        if not await asyncio.to_thread(agree, dict(at) | {"books": found, "files": files, "accounts": len(only), "kept": len(people) - len(only),
+        only, kept = await _staff(plat, company)
+        if not await asyncio.to_thread(agree, dict(at) | {"books": found, "files": files, "accounts": len(only), "kept": kept,
                                                           "exported": max(filter(None, (exported, last)), default=None)}):
             return None
+        only, _ = await _staff(plat, company)       # 核对的工夫里可能有人被别家加进去了，重新认一遍
         await plat.execute("DELETE FROM qr_login WHERE company = $1", company)
         await plat.execute("DELETE FROM session WHERE company = $1", company)
         await plat.execute("DELETE FROM membership WHERE company = $1", company)

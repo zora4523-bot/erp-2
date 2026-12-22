@@ -290,14 +290,36 @@ class Sheets(unittest.TestCase):
                 s.call("POST", path, content=raw)
             self.assertIn("没有数据", e.exception.body["error"])
             wb = load_workbook(io.BytesIO(raw))
-            note = next(c for r in wb.active.iter_rows() for c in r if c.value == SAMPLE)
-            note.value, out = "自己填的", io.BytesIO()
+            mark = next(c for r in wb.active.iter_rows() for c in r if SAMPLE in str(c.value))
+            mark.value, out = mark.value.split("（")[0], io.BytesIO()        # 在示例上直接改成自己的，名称一改就算数
             wb.save(out)
             s.call("POST", path, content=out.getvalue())
         c = s.get("/parties", kind="customer", q="王记")["rows"][0]
         self.assertEqual((D(c["balance"]), D(c["credit_limit"]), c["level"]), (1200, 5000, "trade"))
         self.assertEqual(D(s.get("/stock")["qty"]), 240)
         check(self, s.id)
+
+    def test_template_without_optional_columns(self):
+        """说明里让人把用不上的列整列删掉：删到只剩必填的，示例行仍然跳过，填上自己的照样能导。"""
+        s = Shop()
+        for path, sample in (("/products/import", "/products/template"), ("/parties/import?kind=customer", "/parties/template")):
+            wb = load_workbook(io.BytesIO(s.get(sample)))
+            ws = wb.active
+            for i in range(ws.max_column, 0, -1):
+                if not ws.cell(2, i).value.endswith("*"):
+                    ws.delete_cols(i)
+            for name, want in ((None, "没有数据"), ("自己的", None)):
+                with self.subTest(path=path, name=name):
+                    if name:
+                        ws.cell(3, 1).value = name
+                    out = io.BytesIO()
+                    wb.save(out)
+                    if want is None:
+                        self.assertEqual(s.call("POST", path, content=out.getvalue())["count"], 1)
+                        continue
+                    with self.assertRaises(Fail) as e:
+                        s.call("POST", path, content=out.getvalue())
+                    self.assertIn(want, e.exception.body["error"])
 
     def test_readable_attributes_and_statement_balances(self):
         s = Shop()
