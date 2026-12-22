@@ -45,7 +45,7 @@ function headers(json: boolean, scoped: boolean): Record<string, string> {
 const credentials: RequestCredentials = inApp ? 'omit' : 'same-origin'
 
 /** 不用登录就能调的接口 */
-const OPEN = new Set(['/login', '/login/device', '/signup', '/open'])
+const OPEN = new Set(['/login', '/login/device', '/signup', '/open', '/public/info'])
 
 /** 当前登录的人，Session 用 useGet('/me') 查，键就是这个 */
 export const ME = ['/me', null] as const
@@ -98,7 +98,7 @@ async function signedOut() {
   const clearing = credential.set(null)
   // /me 自己也可能正在返回 401。清掉旧身份的数据但保留它的观察者，避免反复重查。
   client.setQueryData(ME, null)
-  client.removeQueries({ predicate: (q) => q.queryKey[0] !== '/me' && q.queryKey[0] !== '/open' })
+  client.removeQueries({ predicate: (q) => q.queryKey[0] !== '/me' && q.queryKey[0] !== '/open' && q.queryKey[0] !== '/public/info' })
   await clearing
 }
 

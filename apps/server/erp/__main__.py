@@ -2,6 +2,7 @@
 import asyncio
 import getpass
 import os
+import re
 import secrets
 import select
 import sys
@@ -38,14 +39,41 @@ async def migrate():
             print(f"{name}：" + ("升级完成 " + "、".join(ran) if ran else "已经是最新"))
         finally:
             await conn.close()
+    await align_names()
+
+
+async def align_names():
+    """企业名在平台库和业务库各有一份，以客户自己改的业务库那份为准。以前改名没同步过来的，升级时一起补齐。"""
+    if "platform" not in config.DB_OWNER_URLS:
+        return
+    plat = await _platform_owner()
+    try:
+        for name, url in config.DB_OWNER_URLS.items():
+            if name == "platform":
+                continue
+            conn = await asyncpg.connect(url)
+            try:
+                rows = await conn.fetch("SELECT id, name FROM tenant")
+            finally:
+                await conn.close()
+            fixed = await plat.fetch("UPDATE company c SET name = t.name FROM unnest($1::bigint[], $2::text[]) t(id, name) WHERE c.id = t.id AND c.db = $3 AND c.name <> t.name RETURNING c.id",
+                                     [r["id"] for r in rows], [r["name"] for r in rows], name)
+            if fixed:
+                print(f"{name}：对齐了 {len(fixed)} 家企业的名称")
+    finally:
+        await plat.close()
 
 
 async def vendor(phone: str, name: str, role: str):
     """建或更新一个运营后台员工账号（使用 DB_OWNER_URLS），首次创建时打印一次 otpauth:// URI。"""
-    from .auth import make_password, set_password
+    from .auth import PHONE, make_password, set_password
     from .ops_auth import STAFF_ROLES, otpauth_uri, totp_secret
     from .ops_governance import log_audit
 
+    if not re.fullmatch(PHONE, phone):
+        sys.exit("手机号要填 11 位数字，中间不要有空格")
+    if not (name := name.strip()):
+        sys.exit("请填写姓名")
     if role not in STAFF_ROLES:
         sys.exit(f"角色必须是：{'、'.join(STAFF_ROLES)}")
     ops_key = config.ops_key_bytes()
@@ -57,10 +85,11 @@ async def vendor(phone: str, name: str, role: str):
     created_totp = False
     try:
         async with conn.transaction():
+            was = await conn.fetchval("SELECT disabled FROM account WHERE phone = $1", phone)
             account_id = await conn.fetchval(
                 """INSERT INTO account(phone, name, password, vendor)
                    VALUES ($1, $2, $3, true)
-                   ON CONFLICT (phone) DO UPDATE SET name = excluded.name, vendor = true
+                   ON CONFLICT (phone) DO UPDATE SET name = excluded.name, vendor = true, disabled = false, disabled_reason = '', disabled_at = NULL
                    RETURNING id""",
                 phone,
                 name,
@@ -85,8 +114,8 @@ async def vendor(phone: str, name: str, role: str):
                 None,
                 "staff.upsert",
                 target_account=account_id,
-                before_data={"role": existing["role"], "active": existing["active"]} if existing else None,
-                after_data={"role": role, "active": True, "created": created_totp},
+                before_data=None if was is None else {"disabled": was} | ({"role": existing["role"], "active": existing["active"]} if existing else {}),
+                after_data={"disabled": False, "role": role, "active": True, "created": created_totp},
                 reason="cli vendor",
             )
     finally:
@@ -127,7 +156,7 @@ async def vendor_disable(phone: str, reason: str = ""):
             )
     finally:
         await conn.close()
-    print(f"运营账号 {phone} 已停用并踢出所有运营会话")
+    print(f"运营账号 {phone} 已停用并踢出所有运营会话。客户主站仍能登录；员工离职请由管理员在后台“用户管理”里停用整个账号")
 
 
 async def vendor_reset_totp(phone: str, reason: str = ""):

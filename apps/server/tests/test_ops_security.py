@@ -124,7 +124,7 @@ class OpsSecurityTest(unittest.TestCase):
             perm = _route_ops_perm(r)
             if r.path == "/api/vendor/companies/{ref}/action":
                 # Dynamic per-action check verified separately via ACTION_PERMS
-                self.assertEqual(set(ACTION_PERMS.keys()), {"note", "renew", "seats", "plan", "sub_kind", "purpose", "freeze", "unfreeze"})
+                self.assertEqual(set(ACTION_PERMS.keys()), {"note", "renew", "seats", "plan", "sub_kind", "purpose", "freeze", "unfreeze", "adjust"})
                 continue
             self.assertIsNotNone(perm, f"Missing permission declaration on {sorted(r.methods)} {r.path}")
             self.assertIn(perm, ops_auth.PERMISSIONS, f"Unknown permission {perm} on {r.path}")
@@ -203,6 +203,8 @@ class OpsSecurityTest(unittest.TestCase):
             ("POST", f"/vendor/accounts/{target_shop.account}/revoke", {"reason": ""}, "account.manage"),
             ("POST", "/vendor/password", {"phone": "invalid", "password": "x", "reason": ""}, "account.manage"),
             ("POST", f"/vendor/accounts/{target_shop.account}/disable", {"disabled": True, "reason": ""}, "account.disable"),
+            ("POST", f"/vendor/accounts/{target_shop.account}/phone", {"phone": "x", "reason": ""}, "account.disable"),
+            ("POST", f"/vendor/companies/{target_shop.id}/open", None, "company.create"),
             ("GET", "/vendor/bundles", None, "bundle.manage"),
             ("POST", "/vendor/bundles", b"not-a-zip", "bundle.manage"),
             ("PUT", "/vendor/bundles/9.9.9", {"state": "draft"}, "bundle.manage"),
@@ -210,6 +212,8 @@ class OpsSecurityTest(unittest.TestCase):
             ("PUT", "/vendor/config/app_name", {"value": "x", "version": 999}, "config.manage"),
             ("GET", "/vendor/config/app_name/history", None, "config.manage"),
             ("GET", "/vendor/audit", None, "audit.read"),
+            ("GET", "/vendor/ledger", None, "company.billing"),
+            ("GET", "/vendor/ledger/export", None, "company.billing"),
         ]
         for action, perm in ACTION_PERMS.items():
             cases.append(("POST", f"/vendor/companies/{target_shop.id}/action", {"action": action, "version": 999}, perm))
@@ -325,7 +329,6 @@ class OpsSecurityTest(unittest.TestCase):
             ("POST", f"/vendor/accounts/{victim.account}/name", {"name": "改名", "reason": "test"}),
             ("POST", f"/vendor/accounts/{victim.account}/revoke", {"reason": "test"}),
             ("POST", f"/vendor/accounts/{victim.account}/unlock", {"reason": "test"}),
-            ("POST", f"/vendor/accounts/{victim.account}/disable", {"disabled": True, "reason": "test"}),
             ("POST", "/vendor/password", {"phone": victim.phone, "password": "newPassword1", "reason": "test"}),
         ):
             r = admin.http.request(method, path, json=body)
@@ -353,6 +356,13 @@ class OpsSecurityTest(unittest.TestCase):
     def test_12_staff_commands_run_for_real(self):
         """按部署手册走真实命令：开通、登录、重置动态码、停用，每一步都要落库并留审计。"""
         phone, password = _unique_phone(), secrets.token_urlsafe(12)
+
+        # 号码填错时当场拒绝，不建出永远登不进去的账号
+        for bad in (["1390", "坏号"], ["139 0000 0002", "坏号"], [phone, "  "]):
+            r = subprocess.run([sys.executable, "-B", "-m", "erp", "vendor", *bad, "admin"], cwd=Path(__file__).resolve().parents[1],
+                               env=os.environ | {"ERP_NEW_PASSWORD": password}, capture_output=True, text=True, timeout=30)
+            self.assertEqual((r.returncode, r.stdout), (1, ""), bad)
+            self.assertEqual(rows("SELECT count(*) AS n FROM account WHERE phone = $1", bad[0], db_name="platform")[0]["n"], 0)
 
         def _run(*args):
             r = subprocess.run(
@@ -446,6 +456,55 @@ class OpsSecurityTest(unittest.TestCase):
         self.assertIn("127.0.0.1", logs[0]["data"])
         for secret in (ghost, s.phone, off.phone, s.password, off.password, "wrong-password", code):
             self.assertNotIn(secret, text)
+
+    def test_14_offboard_staff_from_console(self):
+        """员工离职：管理员在后台停用后，后台和客户主站都进不去。后台不能解封员工账号，要用命令重新开通。"""
+        admin, gone, support = make_ops_staff(role="admin"), make_ops_staff(role="support"), make_ops_staff(role="support")
+        main = Client().login(gone.phone, gone.password)
+        path = f"/vendor/accounts/{gone.account}/disable"
+        self.assertEqual(support.http.post(path, json={"disabled": True, "reason": "越权"}).status_code, 403)
+        self.assertEqual(gone.http.get("/ops/me").status_code, 200)
+
+        self.assertEqual(admin.http.post(path, json={"disabled": True, "reason": "离职"}).status_code, 200)
+        self.assertEqual(gone.http.get("/ops/me").status_code, 401)
+        with self.assertRaises(Fail) as out:
+            main.get("/me")
+        self.assertEqual(out.exception.status, 401)
+
+        def _logins():
+            rows("UPDATE staff SET totp_step = 0 WHERE account = $1", gone.account, db_name="platform")
+            rows("DELETE FROM login_guard", db_name="platform")
+            code = ops_auth.totp_code(ops_auth.totp_secret(config.ops_key_bytes(), gone.account, gone.totp_nonce))
+            c = OpsClient()
+            ops = c.http.post("/ops/login", json={"phone": gone.phone, "password": gone.password, "code": code}).status_code
+            try:
+                Client().login(gone.phone, gone.password)
+                return ops, 200
+            except Fail as e:
+                return ops, e.status
+
+        ops, shop = _logins()
+        self.assertEqual(ops, 401)
+        self.assertNotEqual(shop, 200)
+        self.assertEqual(admin.http.post(path, json={"disabled": False, "reason": "停错了"}).status_code, 403)
+        self.assertEqual(_logins()[0], 401)
+
+        r = subprocess.run(
+            [sys.executable, "-B", "-m", "erp", "vendor", gone.phone, "返聘", "finance"], cwd=Path(__file__).resolve().parents[1],
+            env=os.environ | {"ERP_NEW_PASSWORD": gone.password}, capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr[-600:])
+        self.assertEqual(_logins(), (200, 200))
+
+        logs = rows(
+            """SELECT action, actor, reason, (before_data->>'disabled')::bool AS was, (after_data->>'disabled')::bool AS now
+               FROM vendor_audit WHERE target_account = $1 AND action IN ('account.disable', 'account.enable', 'staff.upsert') ORDER BY id""",
+            gone.account, db_name="platform",
+        )
+        self.assertEqual([tuple(r) for r in logs], [
+            ("account.disable", admin.account, "离职", False, True),
+            ("staff.upsert", None, "cli vendor", True, False),
+        ])
 
 
 if __name__ == "__main__":

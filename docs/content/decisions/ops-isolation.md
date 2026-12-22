@@ -16,10 +16,11 @@ type: docs
 
 ## 2. 独立会话（`staff` / `staff_session`）与 TOTP
 
-- 运营身份保存在平台库独立的 `staff` 和 `staff_session` 表中，与客户主站的 `account`、`session` 和 `erp_session` Cookie 完全隔离。即使客户侧账号凭证泄露，也无法直接访问运营后台。
+- 运营角色和会话保存在平台库独立的 `staff` 和 `staff_session` 表中，会话和 Cookie 与客户主站的 `session`、`erp_session` 隔离。手机号、密码和封禁状态仍用 `account` 里的同一份：员工在主站改密码，运营后台的密码也跟着变，已登录的后台会退出。密码泄露时靠动态码挡住，但应立即重设。
 - 登录强制校验密码加 TOTP 动态码（RFC 6238，纯标准库实现，不引入外部依赖）。TOTP 密钥由环境变量 `ERP_OPS_KEY` 与数据库里的 `totp_nonce` 通过 HMAC-SHA256 派生，单一数据库泄露无法伪造动态码；`totp_step` 用于拒绝同一时间步内的重放。
 - 运营 Cookie 在 HTTPS 下使用 `__Host-erp_ops` 前缀（强制 `Secure`、`HttpOnly`、`Path=/`、无 `Domain`），会话固定 8 小时且不自动续期。
-- `erp_app` 运行角色对 `staff` 表只有 `SELECT` 和 `UPDATE (totp_step)` 权限，不能增删运营员工或修改 `role`、`active`、`totp_nonce`。账号创建、停用和动态码重置只能在受控运维环境通过 `DB_OWNER_URLS` 执行 CLI 完成，并写入审计日志。
+- `erp_app` 运行角色对 `staff` 表只有 `SELECT` 和 `UPDATE (totp_step)` 权限，不能增删运营员工或修改 `role`、`active`、`totp_nonce`。开通员工、改角色、重新开通和重置动态码只能在受控运维环境通过 `DB_OWNER_URLS` 执行 CLI 完成，并写入审计日志。
+- 员工离职由另一位管理员在后台停用整个账号：改的是 `account.disabled`，不动 `staff` 表，运营后台和客户主站都立刻退出。后台不能解封员工账号。`vendor-disable` 命令只停后台权限，不能代替这一步。
 
 ## 3. 独立前端（`apps/ops`）
 

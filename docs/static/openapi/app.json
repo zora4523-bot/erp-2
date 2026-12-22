@@ -41,6 +41,27 @@
     "title": "AccountNameIn",
     "type": "object"
    },
+   "AccountPhoneIn": {
+    "properties": {
+     "phone": {
+      "pattern": "^1\\d{10}$",
+      "title": "Phone",
+      "type": "string"
+     },
+     "reason": {
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Reason",
+      "type": "string"
+     }
+    },
+    "required": [
+     "phone",
+     "reason"
+    ],
+    "title": "AccountPhoneIn",
+    "type": "object"
+   },
    "Ack": {
     "properties": {
      "company": {
@@ -659,7 +680,8 @@
        "note",
        "purpose",
        "sub_kind",
-       "plan"
+       "plan",
+       "adjust"
       ],
       "title": "Action",
       "type": "string"
@@ -667,7 +689,6 @@
      "amount": {
       "anyOf": [
        {
-        "minimum": 0.0,
         "type": "number"
        },
        {
@@ -742,6 +763,20 @@
       "maxLength": 100,
       "title": "Ref No",
       "type": "string"
+     },
+     "request": {
+      "anyOf": [
+       {
+        "maxLength": 64,
+        "minLength": 8,
+        "pattern": "^[A-Za-z0-9-]+$",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Request"
      },
      "seats": {
       "anyOf": [
@@ -2888,6 +2923,21 @@
    },
    "NewCompany": {
     "properties": {
+     "amount": {
+      "anyOf": [
+       {
+        "minimum": 0.0,
+        "type": "number"
+       },
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Amount"
+     },
      "existing": {
       "anyOf": [
        {
@@ -2959,6 +3009,26 @@
       "maxLength": 500,
       "title": "Reason",
       "type": "string"
+     },
+     "ref_no": {
+      "default": "",
+      "maxLength": 100,
+      "title": "Ref No",
+      "type": "string"
+     },
+     "request": {
+      "anyOf": [
+       {
+        "maxLength": 64,
+        "minLength": 8,
+        "pattern": "^[A-Za-z0-9-]+$",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Request"
      },
      "seats": {
       "maximum": 10000.0,
@@ -20541,6 +20611,7 @@
   },
   "/api/vendor/accounts/{ref}/disable": {
    "post": {
+    "description": "封禁后客户主站和运营后台都不能登录。员工离职也走这里；员工账号不能在这里解封，要用 vendor 命令重新开通，免得顺手把后台权限也放出来。",
     "operationId": "account_disable_api_vendor_accounts__ref__disable_post",
     "parameters": [
      {
@@ -20583,7 +20654,7 @@
       "description": "Validation Error"
      }
     },
-    "summary": "厂商后台：封禁或解封非厂商账号",
+    "summary": "厂商后台：停用账号（含离职员工）或解封客户账号",
     "tags": [
      "厂商后台"
     ]
@@ -20634,6 +20705,57 @@
      }
     },
     "summary": "厂商后台：修改平台账号姓名并审计",
+    "tags": [
+     "厂商后台"
+    ]
+   }
+  },
+  "/api/vendor/accounts/{ref}/phone": {
+   "post": {
+    "description": "开通时填错手机号，或者客户换了号码。手机号就是登录名，改了等于把账号交给另一个号码，所以只给管理员；旧登录和设备全部退出，密码不变。",
+    "operationId": "account_phone_api_vendor_accounts__ref__phone_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ref",
+      "required": true,
+      "schema": {
+       "title": "Ref",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AccountPhoneIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "厂商后台：更换客户的登录手机号并退出旧登录",
     "tags": [
      "厂商后台"
     ]
@@ -20793,6 +20915,40 @@
         }
        ],
        "title": "Account"
+      }
+     },
+     {
+      "in": "query",
+      "name": "since",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "format": "date",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Since"
+      }
+     },
+     {
+      "in": "query",
+      "name": "until",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "format": "date",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Until"
       }
      },
      {
@@ -20970,7 +21126,7 @@
   },
   "/api/vendor/companies": {
    "get": {
-    "description": "可以按完整手机号搜，但不管什么角色，返回的手机号都只有脱敏后的。",
+    "description": "可以按完整手机号搜，但不管什么角色，返回的手机号都只有脱敏后的。\nstatus 和概览的数字同一口径：正常使用、7 天内到期、已到期、已暂停、开通卡住。查 7 天内到期时先到期的排前面。",
     "operationId": "companies_api_vendor_companies_get",
     "parameters": [
      {
@@ -21023,6 +21179,29 @@
         }
        ],
        "title": "Sub Kind"
+      }
+     },
+     {
+      "in": "query",
+      "name": "status",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "active",
+          "expiring",
+          "expired",
+          "frozen",
+          "stuck"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Status"
       }
      },
      {
@@ -21197,7 +21376,7 @@
       "description": "Validation Error"
      }
     },
-    "summary": "厂商后台：按版本校验执行企业续期、改席位、暂停、恢复、改备注、改套餐或分类",
+    "summary": "厂商后台：按版本校验执行企业续期、改席位、暂停、恢复、改备注、改套餐、改分类或更正登记金额",
     "tags": [
      "厂商后台"
     ]
@@ -21261,6 +21440,47 @@
      }
     },
     "summary": "厂商后台：查看企业订阅与状态变更台账",
+    "tags": [
+     "厂商后台"
+    ]
+   }
+  },
+  "/api/vendor/companies/{ref}/open": {
+   "post": {
+    "description": "开通断在第二步的，接着开完。已经开好的不受影响。",
+    "operationId": "reopen_api_vendor_companies__ref__open_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ref",
+      "required": true,
+      "schema": {
+       "title": "Ref",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "厂商后台：补完没开好的企业",
     "tags": [
      "厂商后台"
     ]
@@ -21393,6 +21613,302 @@
      }
     },
     "summary": "厂商后台：查看软件配置变更历史",
+    "tags": [
+     "厂商后台"
+    ]
+   }
+  },
+  "/api/vendor/ledger": {
+   "get": {
+    "description": "所有企业的变更台账。summary 是当前筛选下的合计，不只是这一页。",
+    "operationId": "ledger_api_vendor_ledger_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "page",
+      "required": false,
+      "schema": {
+       "default": 1,
+       "minimum": 1,
+       "title": "Page",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "size",
+      "required": false,
+      "schema": {
+       "default": 30,
+       "maximum": 200,
+       "minimum": 1,
+       "title": "Size",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "q",
+      "required": false,
+      "schema": {
+       "default": "",
+       "maxLength": 100,
+       "title": "Q",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "kind",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "create",
+          "renew",
+          "seats",
+          "plan",
+          "sub_kind",
+          "purpose",
+          "freeze",
+          "unfreeze",
+          "adjust"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Kind"
+      }
+     },
+     {
+      "in": "query",
+      "name": "purpose",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "customer",
+          "test",
+          "demo"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Purpose"
+      }
+     },
+     {
+      "in": "query",
+      "name": "since",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "format": "date",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Since"
+      }
+     },
+     {
+      "in": "query",
+      "name": "until",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "format": "date",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Until"
+      }
+     },
+     {
+      "in": "query",
+      "name": "paid",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Paid",
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "厂商后台：跨企业变更台账与登记金额汇总",
+    "tags": [
+     "厂商后台"
+    ]
+   }
+  },
+  "/api/vendor/ledger/export": {
+   "get": {
+    "description": "按当前筛选导出全部行。导出会带走客户和金额，所以记审计。",
+    "operationId": "ledger_export_api_vendor_ledger_export_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "q",
+      "required": false,
+      "schema": {
+       "default": "",
+       "maxLength": 100,
+       "title": "Q",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "kind",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "create",
+          "renew",
+          "seats",
+          "plan",
+          "sub_kind",
+          "purpose",
+          "freeze",
+          "unfreeze",
+          "adjust"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Kind"
+      }
+     },
+     {
+      "in": "query",
+      "name": "purpose",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "customer",
+          "test",
+          "demo"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Purpose"
+      }
+     },
+     {
+      "in": "query",
+      "name": "since",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "format": "date",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Since"
+      }
+     },
+     {
+      "in": "query",
+      "name": "until",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "format": "date",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Until"
+      }
+     },
+     {
+      "in": "query",
+      "name": "paid",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Paid",
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+        "schema": {
+         "format": "binary",
+         "type": "string"
+        }
+       }
+      },
+      "description": "变更台账 Excel"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "厂商后台：按筛选导出变更台账 Excel 并记审计",
     "tags": [
      "厂商后台"
     ]

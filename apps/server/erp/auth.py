@@ -4,6 +4,7 @@ import datetime as dt
 import hashlib
 import hmac
 import inspect
+import logging
 import secrets
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
@@ -15,6 +16,8 @@ from pydantic import BaseModel, Field
 from . import config
 from .db import ZONE, Reply, Work, books, platform, pools, work
 from .rules import PERMS, ROLES, Stop, initials
+
+log = logging.getLogger("erp")
 
 router = APIRouter(prefix="/api")
 COOKIE = "erp_session"
@@ -163,6 +166,20 @@ async def companies_of(account: int) -> tuple[list[dict], list[dict]]:
     return [r for r in rows if r["joined"]], [{"id": r["id"], "name": r["name"]} for r in rows if not r["joined"]]
 
 
+async def landing(account: int) -> int | None:
+    """登录后直接进哪家：只有一家就进那家，不止一家由他自己选。开通断在第二步的顺手补上；补不上不能连累别的企业，照样让他登录。"""
+    mine, invites = await companies_of(account)
+    ready = True
+    for c in mine:
+        if c["state"] == "opening":
+            try:
+                await open_books(c["id"])
+            except Exception:
+                log.exception("企业 %s 开账没完成", c["id"])
+                ready = False
+    return mine[0]["id"] if ready and len(mine) == 1 and not invites else None
+
+
 async def guard(who: list[str], tip: str):
     """连续输错就先锁 10 分钟。同一个地方可能有很多人，按网络地址算时放宽一些。"""
     if await platform().fetchval("SELECT 1 FROM login_guard WHERE who = ANY($1) AND fails >= CASE WHEN who LIKE 'i:%' THEN 50 ELSE 5 END AND until > now()", who):
@@ -192,14 +209,11 @@ async def login(body: LoginIn, request: Request):
         raise Stop(403, "这个账号已被停用，请联系管理员")
     await plat.execute("DELETE FROM login_guard WHERE who = $1 OR until < now()", who[0])
     await plat.execute("DELETE FROM session WHERE account = $1 AND expires_at < now()", a["id"])
-    mine, invites = await companies_of(a["id"])
-    for c in mine:
-        if c["state"] == "opening":
-            await open_books(c["id"])
+    company = await landing(a["id"])
     async with plat.acquire() as c, c.transaction():
         if not await c.fetchval("SELECT 1 FROM account WHERE id=$1 AND password=$2 AND NOT disabled FOR SHARE", a["id"], a["password"]):
             raise Stop(401, "密码已变更或账号已停用，请重新登录")
-        return await open_session(a["id"], mine[0]["id"] if len(mine) == 1 and not invites else None, request, connection=c)
+        return await open_session(a["id"], company, request, connection=c)
 
 
 class ReminderIn(BaseModel):
@@ -276,17 +290,14 @@ async def login_device(body: DeviceLoginIn, request: Request):
         raise Stop(403, "这个账号已被停用，请联系管理员")
     await plat.execute("DELETE FROM login_guard WHERE who = $1 OR until < now()", who[0])
     await plat.execute("DELETE FROM session WHERE account = $1 AND expires_at < now()", d["account"])
-    mine, invites = await companies_of(d["account"])
-    for c in mine:
-        if c["state"] == "opening":
-            await open_books(c["id"])
+    company = await landing(d["account"])
     # 与账号停用、设备撤销和改密同步。最后一次核验和签发放在同一事务。
     async with plat.acquire() as c, c.transaction():
         if not await c.fetchval("SELECT 1 FROM account WHERE id = $1 AND NOT disabled FOR UPDATE", d["account"]):
             raise Stop(403, "这个账号已被停用，请联系管理员")
         if not await c.fetchval("UPDATE device SET used_at = now() WHERE id = $1 AND revoked_at IS NULL RETURNING id", body.id):
             raise Stop(401, "设备快捷登录已经失效，请用密码登录")
-        return await open_session(d["account"], mine[0]["id"] if len(mine) == 1 and not invites else None, request, connection=c)
+        return await open_session(d["account"], company, request, connection=c)
 
 
 @router.post("/logout")
@@ -351,6 +362,8 @@ class Choose(BaseModel):
 async def choose(body: Choose, request: Request, who: Annotated[Who, Depends(current)]):
     if not await platform().fetchval("SELECT 1 FROM membership WHERE account = $1 AND company = $2 AND code IS NULL", who.account, body.company):
         raise Stop(403, "你不在这家企业里")
+    if await platform().fetchval("SELECT state FROM company WHERE id = $1", body.company) == "opening":
+        await open_books(body.company)      # 开通时断在第二步的，进来就补上
     await platform().execute("UPDATE session SET company = $2, reminder = NULL WHERE token = $1", who.token, body.company)
     request.state.company = body.company    # 换了企业，答复里按新的这家告诉页面该用哪一版
     return Reply({"ok": True})
@@ -406,6 +419,12 @@ async def set_password(c, account: int, hashed: str, *, temp: bool, keep: bytes 
     await c.execute("DELETE FROM staff_session WHERE account = $1", account)
     await c.execute("UPDATE session SET reminder = NULL WHERE token = $1", keep)
     await c.execute("UPDATE device SET revoked_at = now() WHERE account = $1 AND revoked_at IS NULL", account)      # 设备快捷登录也一起作废，要用再重新开
+
+
+async def clear_guard(c, account: int, phone: str) -> int:
+    """清掉这个账号因为连续输错留下的锁定。"""
+    keys = [f"p:{phone}", f"j:{account}", f"change:{account}"] + [f"d:{d['id']}" for d in await c.fetch("SELECT id FROM device WHERE account = $1", account)]
+    return await c.fetchval("WITH d AS (DELETE FROM login_guard WHERE who = ANY($1) RETURNING 1) SELECT count(*)::int FROM d", keys)
 
 
 class PasswordIn(BaseModel):
@@ -500,12 +519,15 @@ async def create_company(
         if account is None:
             if existing not in ("keep", "reset"):
                 raise Stop(409, "这个手机号已经有账号，请核实后选择保留原密码还是重设密码", code="account_exists")
-            old = await c.fetchrow("SELECT a.id, a.vendor OR EXISTS(SELECT 1 FROM staff s WHERE s.account = a.id) AS ours FROM account a WHERE a.phone = $1", phone)
+            old = await c.fetchrow("SELECT a.id, a.disabled, a.vendor OR EXISTS(SELECT 1 FROM staff s WHERE s.account = a.id) AS ours FROM account a WHERE a.phone = $1", phone)
             account, used = old["id"], True
+            if old["disabled"]:
+                raise Stop(403, "这个手机号的账号已被封禁，请先由管理员解封再开通", code="account_disabled")
             if existing == "reset":
                 if old["ours"]:
                     raise Stop(403, "我们自己人的账号不能在这里改")
                 await set_password(c, account, hashed, temp=True)
+                await clear_guard(c, account, phone)
         company = await c.fetchval(
             "INSERT INTO company(name, db, owner, seats, expires, note, trial, plan, purpose, sub_kind) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
             name.strip(), biz, account, seats, expires, note, trial, plan, purpose, sub_kind,
@@ -513,7 +535,14 @@ async def create_company(
         await c.execute("INSERT INTO membership VALUES ($1, $2)", account, company)
         if on_created is not None:
             await on_created(c, account, company, purpose, sub_kind, trial, used)
-    await open_books(company)
+    if on_created is None:
+        await open_books(company)
+    else:
+        # 厂商代开：平台库已经登记，这时报“请重试”会开出两家。照样算成功，后台能看到开通卡住并补开
+        try:
+            await open_books(company)
+        except Exception:
+            log.exception("企业 %s 已登记，开账没完成", company)
     return account, company
 
 

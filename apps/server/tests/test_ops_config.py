@@ -248,6 +248,13 @@ class OpsConfigTest(unittest.TestCase):
             "https://example.com/has space",
             "https://example.com\\evil",
             "https://example.com/" + "a" * 500,
+            # 客户站认不出这几种，存进去也不显示
+            "https://user:pw@example.com/a",
+            "https://user@example.com/a",
+            "https://example.com:99999/x",
+            "https://example.com:abc/x",
+            "https://%zz",
+            "https://[abc",
         )
         try:
             for bad_url in bad_urls:
