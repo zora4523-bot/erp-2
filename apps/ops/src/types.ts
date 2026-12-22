@@ -2,6 +2,7 @@ export type OpsSection =
   | 'overview'
   | 'companies'
   | 'sandbox'
+  | 'ledger'
   | 'accounts'
   | 'bundles'
   | 'audit'
@@ -53,8 +54,12 @@ export type CompanyActionKind =
   | 'note'
   | 'purpose'
   | 'sub_kind'
+  | 'adjust'
 
 export type CompanyFilterScope = 'customer' | 'test' | 'demo' | 'trial' | 'all'
+
+/** 与概览数字同一口径，服务端 ops_config.COMPANY_STATUS 是唯一定义 */
+export type CompanyStatus = 'active' | 'expiring' | 'expired' | 'frozen' | 'stuck'
 
 export interface VendorOverview {
   today: string
@@ -97,8 +102,10 @@ export interface VendorCompany {
   sub_kind: CompanySubKind
   version: number
   created_at: string
-  opening_stuck?: boolean
-  opening_status?: string
+  /** opening 表示已登记、业务库还没开好 */
+  state: string
+  /** 超过 10 分钟还没开完账 */
+  opening_stuck: boolean
 }
 
 /** GET /vendor/companies/{ref} 返回的使用量统计（不包含企业基础元数据） */
@@ -118,14 +125,23 @@ export interface VendorCompanyCreatePayload {
   seats: number
   expires: string
   note: string
-  trial: boolean
   plan: string
   purpose: CompanyPurpose
   sub_kind: CompanySubKind
+  amount?: string
+  ref_no?: string
   /** 手机号已有账号时必填：保留原密码，或换成 password */
   existing?: ExistingAccountChoice
   /** existing 为 reset 时必填 */
   reason?: string
+  request: string
+}
+
+/** opening：已登记但开账没完成；repeated：同一次提交重试，没有再登记 */
+export interface VendorCompanyCreateResult {
+  id: number
+  opening: boolean
+  repeated?: boolean
 }
 
 export type ExistingAccountChoice = 'keep' | 'reset'
@@ -142,11 +158,14 @@ export interface VendorCompanyActionPayload {
   amount?: string
   ref_no?: string
   reason: string
+  /** 提交编号，断网重试时不变 */
+  request?: string
 }
 
 /** GET /vendor/companies/{ref}/ledger 单条台账记录 */
 export interface VendorLedgerEntry {
   id: number
+  actor_name: string | null
   kind: string
   delta_seats: number | null
   old_expires: string | null
@@ -155,6 +174,28 @@ export interface VendorLedgerEntry {
   ref_no: string | null
   note: string | null
   at: string
+}
+
+export type LedgerKind = 'create' | Exclude<CompanyActionKind, 'note'>
+
+/** GET /vendor/ledger 跨企业台账。summary 是当前筛选下的合计，不只是这一页 */
+export interface VendorLedgerResponse extends VendorPaged<VendorLedgerEntry & { company: number; company_name: string }> {
+  summary: {
+    amount: string
+    paid_count: number
+    kinds: { kind: LedgerKind; count: number; paid_count: number; amount: string }[]
+  }
+}
+
+export interface VendorLedgerParams {
+  q?: string
+  kind?: LedgerKind | ''
+  purpose?: CompanyPurpose | ''
+  since?: string
+  until?: string
+  paid?: boolean
+  page?: number
+  size?: number
 }
 
 /** GET /vendor/accounts 列表项 */
@@ -202,6 +243,7 @@ export interface VendorAccountDetail {
   session_count: number
   devices: VendorAccountDevice[]
   locked_until: string | null
+  today: string
 }
 
 export interface VendorPasswordResetPayload {
@@ -224,7 +266,9 @@ export interface VendorAuditRow {
   actor_name: string | null
   action: string
   target_company: number | null
+  company_name: string | null
   target_account: number | null
+  account_name: string | null
   before_data: AuditData | null
   after_data: AuditData | null
   reason: string | null
@@ -304,10 +348,17 @@ export interface VendorApiResponse {
   version?: number
 }
 
+/** POST /vendor/companies/{ref}/action 返回改后的企业字段 */
+export interface VendorCompanyActionResponse extends VendorApiResponse {
+  company: Partial<VendorCompany>
+  repeated?: boolean
+}
+
 export interface VendorCompanyListParams {
   q?: string
   purpose?: CompanyPurpose
   sub_kind?: CompanySubKind
+  status?: CompanyStatus
   page?: number
   size?: number
 }
@@ -324,6 +375,8 @@ export interface VendorAuditListParams {
   action?: string
   company?: string
   account?: string
+  since?: string
+  until?: string
   page?: number
   size?: number
 }

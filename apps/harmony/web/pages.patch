@@ -628,6 +628,20 @@ index 038f14f..71d1987 100644
  }
  
  /** 判断资金账户行是否处于可用状态。 */
+diff --git a/info.ts b/info.ts
+index eba1200..78058ac 100644
+--- a/info.ts
++++ b/info.ts
+@@ -26,9 +26,3 @@ export function safeLink(value: string): string {
+     return ''
+   }
+ }
+-
+-/** 能直接拨的才给拨号链接，“400-800-1234 转 2”和一次填了两个号码的只显示文字 */
+-export function phoneLink(phone: string): string {
+-  const digits = phone.replace(/\D/g, ''), abroad = phone.startsWith('+')
+-  return /^\+?[\d\s()-]{3,}$/.test(phone) && digits.length <= (abroad ? 15 : 13) ? `tel:${abroad ? '+' : ''}${digits}` : ''
+-}
 diff --git a/main.tsx b/main.tsx
 index 9a3f510..63d4f9c 100644
 --- a/main.tsx
@@ -1175,10 +1189,10 @@ index 81537fe..f8e4c8a 100644
          </div>
        </section>
 diff --git a/pages/login.tsx b/pages/login.tsx
-index c1140a7..52cd5df 100644
+index 2d0806e..52cd5df 100644
 --- a/pages/login.tsx
 +++ b/pages/login.tsx
-@@ -1,98 +1,36 @@
+@@ -1,104 +1,37 @@
 -import { FingerprintPattern, ScanFace } from 'lucide-react'
 -import { lazy, Suspense, useEffect, useState } from 'react'
 -import { ApiError, client, post, useGet } from '../api'
@@ -1190,6 +1204,7 @@ index c1140a7..52cd5df 100644
 +import { post, useGet } from '../api'
  import type { Me } from '../session'
 -import { changeCompany, leave } from '../shell'
+-import { Notice, Support, useInfo } from '../support'
 +import { leave } from '../shell'
  import { Field, Text, useSubmit } from '../ui'
  
@@ -1212,6 +1227,8 @@ index c1140a7..52cd5df 100644
 -  const [remember, setRemember] = useState(() => localStorage.getItem('login:autofill') !== 'off')
 -  const [join, setJoin] = useState(false), [f, setF] = useState({ phone: face.get()?.phone ?? '', password: '', name: '', company: '' }), [wrong, setWrong] = useState(''), [busy, setBusy] = useState(false)
 -  const [kind, setKind] = useState<FaceKind | null>(null), device = kind && !join ? face.get() : null
+-  const { name: app } = useInfo()
+-  useEffect(() => void (document.title = app), [app])
 -  const [address, setAddress] = useState(server()), [checked, setChecked] = useState(server())
 -  // 测试包改了服务器地址，就去新地址问一下开不开放注册
 -  const open = useGet(serverEditable && !checked ? null : '/open', serverEditable ? { at: checked } : undefined)
@@ -1238,7 +1255,7 @@ index c1140a7..52cd5df 100644
 -  // 刷脸登录：从钥匙串取出设备钥匙，换一个登录
 -  const byFace = async (kind: FaceKind) => {
 -    setWrong('')
--    const k = await face.unlock('登录进销存'), name = faceName(kind)
+-    const k = await face.unlock('登录' + app), name = faceName(kind)
 -    if (k === 'canceled') return
 -    if (k === 'missing') {
 -      await face.forget()
@@ -1269,7 +1286,8 @@ index c1140a7..52cd5df 100644
    return (
      <div className="login">
 -      <form onSubmit={go}>
--        <div className="logo"><img src="/icon.svg" alt="" /><div><h1>进销存</h1><span className="mute">{join ? '注册后可以免费试用' : '进货、销售、库存、收付款'}</span></div></div>
+-        <Notice />
+-        <div className="logo"><img src="/icon.svg" alt="" /><div><h1>{app}</h1><span className="mute">{join ? '注册后可以免费试用' : '进货、销售、库存、收付款'}</span></div></div>
 +      <form inert={!active} onSubmit={go}>
 +        <div className="logo"><img src="./icon.svg" alt="" /><div><h1>进销存</h1><span className="mute">{join ? '注册后可以免费试用' : '进货、销售、库存、收付款'}</span></div><About /></div>
          {join && <><Field label="企业名称"><Text value={f.company} onChange={set('company')} placeholder="例如：王记批发部" autoFocus required /></Field><Field label="你的名字"><Text value={f.name} onChange={set('name')} autoComplete="name" required /></Field></>}
@@ -1288,9 +1306,11 @@ index c1140a7..52cd5df 100644
 -        {kind && device && <button type="button" className="btn big" disabled={busy} onClick={() => byFace(kind)}>{kind === 'face' ? <ScanFace size={20} /> : <FingerprintPattern size={20} />}用{faceName(kind)} 登录</button>}
 +        {active && !join && <Access login />}
          {open.data?.signup && <p className="swap">{join ? '已经有账号？' : '还没有账号？'}<button type="button" className="link" onClick={() => (setJoin(!join), setWrong(''))}>{join ? '去登录' : '注册试用'}</button></p>}
+-        <Support />
        </form>
      </div>
-@@ -101,11 +39,11 @@ export function Login() {
+   )
+@@ -106,11 +39,11 @@ export function Login() {
  
  /** 一个手机号在几家企业上班时，先选一家；有新的企业添加了他，在这里填加入码 */
  export function Choose({ me }: { me: Me }) {
@@ -1304,7 +1324,7 @@ index c1140a7..52cd5df 100644
        {me.invites.map((c) => <Invite key={c.id} c={c} temp={me.account.temp} />)}
        {!me.companies.length && !me.invites.length && <p className="soft">这个账号还没有加入企业，请让老板在“员工和权限”里添加你的手机号。</p>}
        <button className="link" onClick={leave}>退出登录</button>
-@@ -115,7 +53,7 @@ export function Choose({ me }: { me: Me }) {
+@@ -120,7 +53,7 @@ export function Choose({ me }: { me: Me }) {
  
  function Invite({ c, temp }: { c: { id: number; name: string }; temp: boolean }) {
    const [code, setCode] = useState(''), [password, setPassword] = useState('')
@@ -1313,7 +1333,7 @@ index c1140a7..52cd5df 100644
    return (
      <form className="invite" onSubmit={(e) => (e.preventDefault(), go())}>
        <p><b>{c.name}</b> 邀请你加入</p>
-@@ -127,12 +65,11 @@ function Invite({ c, temp }: { c: { id: number; name: string }; temp: boolean })
+@@ -132,13 +65,11 @@ function Invite({ c, temp }: { c: { id: number; name: string }; temp: boolean })
  }
  
  export function Blocked({ me }: { me: Me }) {
@@ -1322,6 +1342,7 @@ index c1140a7..52cd5df 100644
      <div className="login"><div className="box">
        <h1>现在不能使用</h1>
        <p className="wrong">{me.blocked}</p>
+-      <Support />
 -      {(me.companies.length > 1 || me.invites.length > 0) && <a className="btn" href="/choose">换一家企业</a>}
 +      {(me.companies.length > 1 || me.invites.length > 0) && <Link className="btn" to="/choose">换一家企业</Link>}
        <button className="btn" onClick={leave}>退出登录</button>
@@ -1362,10 +1383,10 @@ index b9892f3..bd9be9a 100644
            {s.scoped && <p className="soft card-row">仅含授权范围内的记录。</p>}
            <div className="filters">
 diff --git a/pages/portal.tsx b/pages/portal.tsx
-index a2c5b43..fff847a 100644
+index 027dbca..baea177 100644
 --- a/pages/portal.tsx
 +++ b/pages/portal.tsx
-@@ -113,7 +113,6 @@ function mediaAddress(value?: string) {
+@@ -111,7 +111,6 @@ function mediaAddress(value?: string) {
  
  function Article({ item }: { item: Row }) {
    const url = mediaAddress(item.url)
@@ -1373,7 +1394,7 @@ index a2c5b43..fff847a 100644
    return (
      <article className="article wrap">
        {item.body
-@@ -130,17 +129,7 @@ function Article({ item }: { item: Row }) {
+@@ -128,17 +127,7 @@ function Article({ item }: { item: Row }) {
            ),
          )}
        {item.url && !url && <p className="bad">内容地址无效，请联系发布人。</p>}
@@ -1957,10 +1978,10 @@ index 0adc7ea..e7992b1 100644
  export function useMe() {
    const me = useContext(Box)!
 diff --git a/shell.tsx b/shell.tsx
-index 64459a6..9771903 100644
+index 399ade0..9771903 100644
 --- a/shell.tsx
 +++ b/shell.tsx
-@@ -1,16 +1,12 @@
+@@ -1,17 +1,12 @@
 -import { Bell, BookOpen, CalendarClock, ContactRound, FileCheck2, Layers3, MonitorCheck, PackageOpen, PanelsTopLeft, Printer, ScanBarcode, Tags, Wrench, ArrowLeftRight, Boxes, ChartColumn, ChevronDown, ClipboardCheck, HandCoins, History, House, KeyRound, LayoutGrid, LogOut, Package, PackageMinus, PackagePlus, Plus, ReceiptText, Settings, ShoppingCart, Store, TrendingUp, Truck, Undo2, UserCog, Users, Wallet, type LucideIcon } from 'lucide-react'
 -import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 -import type { ExitGuard } from './use-exit-guard'
@@ -1977,13 +1998,14 @@ index 64459a6..9771903 100644
 -import { appVersion, BACK, canGoBack, bars, face, faceName, nativeBars, setTabs, useBack, useTabClick, type FaceKind, type Tab } from './native'
  import { businessPages } from './features/business-pages'
  import { useMe } from './session'
+-import { Notice, Support, useInfo } from './support'
 -import { Badge, Field, FormSheet, Menu, Page, Sheet, Text, Toggle, toast, useNarrow } from './ui'
 -import { native } from './update'
 +import { Badge, Field, FormSheet, Menu, Page, Sheet, Text, toast, useNarrow } from './ui'
  
  type Item = { to: string; name: string; icon: LucideIcon; perm?: string[] }
  
-@@ -90,71 +86,42 @@ const CREATE: [string, string, LucideIcon, string][] = [
+@@ -91,73 +86,42 @@ const CREATE: [string, string, LucideIcon, string][] = [
  ]
  
  export async function leave() {
@@ -2029,7 +2051,8 @@ index 64459a6..9771903 100644
 -    <div className="shell" onClickCapture={(event) => {
 -      if (!guard.current || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
 -      const link = event.target instanceof Element && event.target.closest<HTMLAnchorElement>('a[href]')
--      if (!link || link.target === '_blank' || link.hasAttribute('download') || link.pathname === pathname) return
+-      // 打电话不会离开页面，不用拦
+-      if (!link || link.protocol === 'tel:' || link.target === '_blank' || link.hasAttribute('download') || link.pathname === pathname) return
 -      if (guard.current()) {
 -        event.preventDefault()
 -        event.stopPropagation()
@@ -2056,9 +2079,11 @@ index 64459a6..9771903 100644
          </aside>
        )}
        <div className="main">
-+        {small && pathname === '/' && <div className="h-identity"><span className="ell">{company.name}</span><small>{company.member.name} · {company.member.role_name}</small></div>}
-         {left <= 15 && <div className={`note-bar ${left <= 3 ? 'bad' : ''}`}>使用期到 {company.expires}，还剩 {left} 天，请联系客服续费。</div>}
+-        {left <= 15 && <div className={`note-bar ${left <= 3 ? 'bad' : ''}`}>使用期到 {company.expires}，还剩 {left} 天，请联系客服续费。<Support className="inline" brief /></div>}
+-        <Notice />
 -        <Outlet context={guard} key={pathname.startsWith('/docs/') || pathname.startsWith('/parties/') ? pathname : undefined} />
++        {small && pathname === '/' && <div className="h-identity"><span className="ell">{company.name}</span><small>{company.member.name} · {company.member.role_name}</small></div>}
++        {left <= 15 && <div className={`note-bar ${left <= 3 ? 'bad' : ''}`}>使用期到 {company.expires}，还剩 {left} 天，请联系客服续费。</div>}
 +        <Outlet key={pathname.startsWith('/docs/') || pathname.startsWith('/parties/') ? pathname : undefined} />
        </div>
 -      {small && !writing && (nativeBars ? <NativeTabs guard={guard} /> : <Tabs />)}
@@ -2066,7 +2091,7 @@ index 64459a6..9771903 100644
        {pass && <Password onClose={() => setPass(false)} />}
      </div>
    )
-@@ -174,62 +141,20 @@ function CreateMenu() {
+@@ -177,64 +141,22 @@ function CreateMenu() {
    return <Menu className="btn main block" button={<><Plus size={17} />开单</>}>{(close) => list.map(([t, name, Icon]) => <Link key={t} to={`/docs/${t}/new`} onClick={close}><Icon size={16} />{name}</Link>)}</Menu>
  }
  
@@ -2133,9 +2158,12 @@ index 64459a6..9771903 100644
 -/** 手机上的“更多”。最下面写着页面和 App 外壳的版本，客服问“用的哪一版”时看这里 */
 +/** 手机上的“更多” */
  export function More() {
-   const nav = useNav(), { company, companies, invites, account } = useMe()
+-  const nav = useNav(), { company, companies, invites, account } = useMe(), { name: app } = useInfo()
++  const nav = useNav(), { company, companies, invites, account } = useMe()
    const { data: h } = useGet('/home', undefined, { stale: 45_000 })
-@@ -244,49 +169,24 @@ export function More() {
+   const summary = (title: string) => {
+     if (title === '销售' && h?.month) return '本月销售 ' + money(h.month.amount)
+@@ -247,49 +169,24 @@ export function More() {
      <Page title="更多">
        <div className="card pad"><div className="line"><b>{company.name}</b><span className="soft">到期 {company.expires}</span></div><div className="line soft"><span>{company.member.name} · {company.member.role_name}</span><span>{account.phone}</span></div></div>
        {nav.filter((g) => g.title).map((g) => <section className="card" key={g.title}><h2 className="row">{g.title}<small className="soft">{summary(g.title!)}</small></h2><div className="more-grid">{g.items.map((x) => <Link key={x.to} to={x.to}><x.icon size={24} />{x.name}</Link>)}</div></section>)}
@@ -2151,7 +2179,7 @@ index 64459a6..9771903 100644
          <button onClick={leave}><LogOut size={24} />退出登录</button>
        </div></section>
 -      <FaceSwitch phone={account.phone} />
--      <p className="mute" style={{ textAlign: 'center', fontSize: 12.5, margin: '16px 0 4px' }}>版本 页面 {appVersion}{native > 0 && ` · 外壳 ${native}`}</p>
+-      <p className="mute" style={{ textAlign: 'center', fontSize: 12.5, margin: '16px 0 4px' }}>{app} · 版本 页面 {appVersion}{native > 0 && ` · 外壳 ${native}`}</p>
        {pass && <Password onClose={() => setPass(false)} />}
      </Page>
    )
@@ -2191,10 +2219,10 @@ index 64459a6..9771903 100644
      }}>
        <Field label="原密码" wide><Text type="password" autoComplete="current-password" value={old} onChange={setOld} autoFocus /></Field>
 diff --git a/style.css b/style.css
-index df03166..ae41149 100644
+index 97bd338..c4d81d3 100644
 --- a/style.css
 +++ b/style.css
-@@ -428,34 +428,6 @@ a.stat:hover { border-color: #aab3c0; }
+@@ -440,34 +440,6 @@ a.stat:hover { border-color: #aab3c0; }
    .paper { box-shadow: none; padding: 0 !important; width: auto !important; zoom: 1 !important; }
  }
  

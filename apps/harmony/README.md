@@ -7,7 +7,7 @@
 | 联调包 | ERP 2 联调，`com.erp2.harmony.integration.lab`，回环 18084 |
 | 平台 | Stage、ArkTS、ArkUI、ArkWeb、API 18 起，DevEco 编译目标 API 24。只执行 HAP 自带的页面和脚本 |
 | 业务 | 与手机网页相同的菜单，老板 50 项。包括账套切换、批次与串码、组装拆卸、凭证与核销、储值、积分、套餐、开票登记和云打印盒子 |
-| 服务 | `docs/static/openapi/app.json` 220 项，全部列入 `core/Routes.ets`，与接口说明不一致时测试失败。页面用不到的列为 `internal`，桥会拒绝 |
+| 服务 | `docs/static/openapi/app.json` 224 项，全部列入 `core/Routes.ets`，与接口说明不一致时测试失败。页面用不到的列为 `internal`，桥会拒绝 |
 | 运营后台 | 单独部署的 `apps/ops`，鸿蒙包没有入口，也不带厂商接口 |
 | 只在电脑或其他端可用 | 首页布局自定义、标签版式设计、页面内播放视频和打开外部网页文章、直连蓝牙标签机、把打印内容转成图片分享 |
 | 打印默认值 | 只在本次登录内记住，退出后回到企业默认 |

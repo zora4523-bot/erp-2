@@ -342,6 +342,77 @@ export function Pick({
   )
 }
 
+function DateBox({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+  const [text, setText] = useState(value)
+  const [bad, setBad] = useState(false)
+  const [restored, setRestored] = useState(false)
+  useEffect(() => {
+    setText(value)
+    setBad(false)
+  }, [value])
+  return (
+    <input
+      type="date"
+      className="input"
+      aria-label={label}
+      aria-invalid={bad || undefined}
+      data-filter-pending={bad || restored || undefined}
+      title={bad ? '日期不完整或不存在，还没按它筛选' : undefined}
+      max="2999-12-31"
+      value={text}
+      onChange={(e) => {
+        const v = e.target.value
+        // 6 月 31 日这种不存在的日期，浏览器给的也是空值，不能当成清空
+        const wrong = v === '' ? e.target.validity.badInput : v < '2000-01-01' || v > '2999-12-31'
+        setText(v)
+        setBad(wrong)
+        if (!wrong) onChange(v)
+      }}
+      onBlur={(e) => {
+        if (!bad) return
+        e.target.value = value // 框里显示的和真正生效的保持一致
+        setText(value)
+        setBad(false)
+        // 直接从日期框点到“导出”时，点击紧跟在离开之后，拦下这一次，免得按旧日期导出还不知道
+        setRestored(true)
+        setTimeout(() => setRestored(false), 1500)
+        toast('日期不完整、不存在或早于 2000 年，已恢复原来的日期', 'bad')
+      }}
+    />
+  )
+}
+
+/** 起止日期，两天都算在内。日期没填完或不存在时先不查，离开输入框就恢复成原来的 */
+export function DateRange({
+  since,
+  until,
+  onChange,
+}: {
+  since: string
+  until: string
+  onChange: (since: string, until: string) => void
+}) {
+  return (
+    <span className="v-dates">
+      <DateBox label="开始日期" value={since} onChange={(v) => onChange(v, until)} />
+      <span className="soft">至</span>
+      <DateBox label="结束日期" value={until} onChange={(v) => onChange(since, v)} />
+    </span>
+  )
+}
+
+/** 最后一页的内容处理完以后退回还有内容的那一页，不然会显示“没有符合条件的” */
+export function useLastPage(
+  d: { rows: unknown[]; page: number; size: number; count: number } | undefined,
+  setPage: (n: number) => void,
+) {
+  const back = d && !d.rows.length && d.count > 0 && d.page > 1 ? Math.ceil(d.count / d.size) : 0
+  useEffect(() => {
+    if (back) setPage(back)
+  }, [back]) // eslint-disable-line react-hooks/exhaustive-deps
+  return back > 0
+}
+
 export function Toggle({
   on,
   onChange,

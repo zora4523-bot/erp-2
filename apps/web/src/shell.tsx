@@ -9,6 +9,7 @@ import { Reminders } from './mobile'
 import { appVersion, BACK, canGoBack, bars, face, faceName, nativeBars, setTabs, useBack, useTabClick, type FaceKind, type Tab } from './native'
 import { businessPages } from './features/business-pages'
 import { useMe } from './session'
+import { Notice, Support, useInfo } from './support'
 import { Badge, Field, FormSheet, Menu, Page, Sheet, Text, Toggle, toast, useNarrow } from './ui'
 import { native } from './update'
 
@@ -128,7 +129,8 @@ export function Shell() {
     <div className="shell" onClickCapture={(event) => {
       if (!guard.current || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
       const link = event.target instanceof Element && event.target.closest<HTMLAnchorElement>('a[href]')
-      if (!link || link.target === '_blank' || link.hasAttribute('download') || link.pathname === pathname) return
+      // 打电话不会离开页面，不用拦
+      if (!link || link.protocol === 'tel:' || link.target === '_blank' || link.hasAttribute('download') || link.pathname === pathname) return
       if (guard.current()) {
         event.preventDefault()
         event.stopPropagation()
@@ -151,7 +153,8 @@ export function Shell() {
         </aside>
       )}
       <div className="main">
-        {left <= 15 && <div className={`note-bar ${left <= 3 ? 'bad' : ''}`}>使用期到 {company.expires}，还剩 {left} 天，请联系客服续费。</div>}
+        {left <= 15 && <div className={`note-bar ${left <= 3 ? 'bad' : ''}`}>使用期到 {company.expires}，还剩 {left} 天，请联系客服续费。<Support className="inline" brief /></div>}
+        <Notice />
         <Outlet context={guard} key={pathname.startsWith('/docs/') || pathname.startsWith('/parties/') ? pathname : undefined} />
       </div>
       {small && !writing && (nativeBars ? <NativeTabs guard={guard} /> : <Tabs />)}
@@ -231,7 +234,7 @@ function NativeTabs({ guard }: { guard: ExitGuard }) {
 
 /** 手机上的“更多”。最下面写着页面和 App 外壳的版本，客服问“用的哪一版”时看这里 */
 export function More() {
-  const nav = useNav(), { company, companies, invites, account } = useMe()
+  const nav = useNav(), { company, companies, invites, account } = useMe(), { name: app } = useInfo()
   const { data: h } = useGet('/home', undefined, { stale: 45_000 })
   const summary = (title: string) => {
     if (title === '销售' && h?.month) return '本月销售 ' + money(h.month.amount)
@@ -252,7 +255,7 @@ export function More() {
         <button onClick={leave}><LogOut size={24} />退出登录</button>
       </div></section>
       <FaceSwitch phone={account.phone} />
-      <p className="mute" style={{ textAlign: 'center', fontSize: 12.5, margin: '16px 0 4px' }}>版本 页面 {appVersion}{native > 0 && ` · 外壳 ${native}`}</p>
+      <p className="mute" style={{ textAlign: 'center', fontSize: 12.5, margin: '16px 0 4px' }}>{app} · 版本 页面 {appVersion}{native > 0 && ` · 外壳 ${native}`}</p>
       {pass && <Password onClose={() => setPass(false)} />}
     </Page>
   )

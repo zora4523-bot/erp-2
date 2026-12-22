@@ -5,6 +5,7 @@ import { left, offerFace } from '../face'
 import { face, faceName, noBars, platform, rememberPassword, server, serverEditable, setServer, type FaceKind } from '../native'
 import type { Me } from '../session'
 import { changeCompany, leave } from '../shell'
+import { Notice, Support, useInfo } from '../support'
 import { Field, Text, useSubmit } from '../ui'
 
 const ComputerLogin = lazy(() => import('./computer-login'))
@@ -26,6 +27,8 @@ export function Login() {
   const [remember, setRemember] = useState(() => localStorage.getItem('login:autofill') !== 'off')
   const [join, setJoin] = useState(false), [f, setF] = useState({ phone: face.get()?.phone ?? '', password: '', name: '', company: '' }), [wrong, setWrong] = useState(''), [busy, setBusy] = useState(false)
   const [kind, setKind] = useState<FaceKind | null>(null), device = kind && !join ? face.get() : null
+  const { name: app } = useInfo()
+  useEffect(() => void (document.title = app), [app])
   const [address, setAddress] = useState(server()), [checked, setChecked] = useState(server())
   // 测试包改了服务器地址，就去新地址问一下开不开放注册
   const open = useGet(serverEditable && !checked ? null : '/open', serverEditable ? { at: checked } : undefined)
@@ -49,7 +52,7 @@ export function Login() {
   // 刷脸登录：从钥匙串取出设备钥匙，换一个登录
   const byFace = async (kind: FaceKind) => {
     setWrong('')
-    const k = await face.unlock('登录进销存'), name = faceName(kind)
+    const k = await face.unlock('登录' + app), name = faceName(kind)
     if (k === 'canceled') return
     if (k === 'missing') {
       await face.forget()
@@ -80,7 +83,8 @@ export function Login() {
   return (
     <div className="login">
       <form onSubmit={go}>
-        <div className="logo"><img src="/icon.svg" alt="" /><div><h1>进销存</h1><span className="mute">{join ? '注册后可以免费试用' : '进货、销售、库存、收付款'}</span></div></div>
+        <Notice />
+        <div className="logo"><img src="/icon.svg" alt="" /><div><h1>{app}</h1><span className="mute">{join ? '注册后可以免费试用' : '进货、销售、库存、收付款'}</span></div></div>
         {join && <><Field label="企业名称"><Text value={f.company} onChange={set('company')} placeholder="例如：王记批发部" autoFocus required /></Field><Field label="你的名字"><Text value={f.name} onChange={set('name')} autoComplete="name" required /></Field></>}
         {serverEditable && <Field label="服务器地址" hint={platform === 'ios' ? '请输入 HTTPS 地址，模拟器调试可用 http://127.0.0.1:8000' : platform === 'android' ? '本机调试用 http://127.0.0.1:8000' : '测试用，例如 http://192.168.1.5:8000'}><Text value={address} onChange={(v) => (setAddress(v), setWrong(''))} onBlur={check} disabled={busy} inputMode="url" autoCapitalize="none" autoCorrect="off" required /></Field>}
         <Field label="手机号"><Text value={f.phone} onChange={(v) => set('phone')(v.replace(/\D/g, '').slice(0, 11))} inputMode="numeric" name="username" autoComplete={join || remember ? 'username' : 'off'} autoFocus={!join && platform !== 'ios' && platform !== 'android'} required /></Field>
@@ -94,6 +98,7 @@ export function Login() {
         {!join && platform === 'web' && <button type="button" className="btn" disabled={busy} onClick={() => setQr(true)}>手机扫码登录</button>}
         {kind && device && <button type="button" className="btn big" disabled={busy} onClick={() => byFace(kind)}>{kind === 'face' ? <ScanFace size={20} /> : <FingerprintPattern size={20} />}用{faceName(kind)} 登录</button>}
         {open.data?.signup && <p className="swap">{join ? '已经有账号？' : '还没有账号？'}<button type="button" className="link" onClick={() => (setJoin(!join), setWrong(''))}>{join ? '去登录' : '注册试用'}</button></p>}
+        <Support />
       </form>
     </div>
   )
@@ -132,6 +137,7 @@ export function Blocked({ me }: { me: Me }) {
     <div className="login"><div className="box">
       <h1>现在不能使用</h1>
       <p className="wrong">{me.blocked}</p>
+      <Support />
       {(me.companies.length > 1 || me.invites.length > 0) && <a className="btn" href="/choose">换一家企业</a>}
       <button className="btn" onClick={leave}>退出登录</button>
     </div></div>

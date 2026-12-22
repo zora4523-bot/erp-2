@@ -1,4 +1,5 @@
 """示例企业按最近 45 天生成，星期几不同，单子就不同。每一种开始日期都要能建完，账也要对得上。"""
+import datetime as dt
 import os
 import subprocess
 import sys
@@ -27,9 +28,9 @@ asyncio.run(go())
 class Demo(unittest.TestCase):
     def test_every_weekday_builds_complete_company_within_credit(self):
         today = rows("SELECT current_date AS d", db_name="platform")[0]["d"]
-        for back in range(7):
-            day = today.fromordinal(today.toordinal() - back)
-            with self.subTest(weekday=day.isoweekday()):
+        # 2026-12-19 这天的随机单子以前会让客户超过赊账额度，造到一半中断，新装的环境起不来
+        for back, day in enumerate([today - dt.timedelta(days=n) for n in range(7)] + [dt.date(2026, 12, 19)]):
+            with self.subTest(day=day.isoformat(), weekday=day.isoweekday()):
                 r = subprocess.run([sys.executable, "-B", "-c", RUN, day.isoformat()], cwd=SERVER, env=os.environ.copy(), capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, r.stderr[-1500:])
                 made = rows("SELECT c.id, c.note FROM company c JOIN account a ON a.id = c.owner WHERE a.phone = '13800000000'", db_name="platform")

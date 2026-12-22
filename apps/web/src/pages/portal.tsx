@@ -5,6 +5,8 @@ import { device } from '../android'
 import { post, refresh, useGet, type Row } from '../api'
 import { time } from '../format'
 import { useMe } from '../session'
+import { safeLink } from '../info'
+import { Support } from '../support'
 import { ask, Badge, Empty, Field, FormSheet, Loading, Page, Pager, Pick, Sheet, Text, toast, useSubmit } from '../ui'
 
 export default function Portal() {
@@ -102,13 +104,9 @@ const guides = [
   },
 ]
 function mediaAddress(value?: string) {
-  if (!value || !/^https:\/\//i.test(value) || /[\s\\\x00-\x1f\x7f]/.test(value)) return
-  try {
-    const target = new URL(value)
-    if (target.protocol === 'https:' && !target.username && !target.password) return target
-  } catch {
-    // 旧文章里可能存有浏览器无法解析的网址，保留正文。
-  }
+  // 旧文章里可能存有浏览器无法解析的网址，保留正文。
+  const safe = safeLink(value ?? '')
+  return safe ? new URL(safe) : undefined
 }
 
 function Article({ item }: { item: Row }) {
@@ -188,6 +186,7 @@ function Messages() {
         </>
       }
     >
+      <Support className="card pad" />
       <div className="card">
         <div className="filters">
           {Object.entries(CONTENT).map(([k, name]) => (
@@ -287,6 +286,7 @@ function Service() {
             <b>剩余 {data.remaining} 天</b>
           </div>
           <p className="soft">调整套餐、增购账号或续期，请联系服务商。续期后重新进入企业查看生效日期。</p>
+          <Support />
           <Link to="/members">查看员工和权限</Link>
         </section>
       )}

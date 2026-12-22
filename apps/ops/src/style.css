@@ -279,6 +279,7 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 13px;
   word-break: break-all;
+  white-space: pre-wrap;
 }
 
 .v-config-actions {
@@ -393,4 +394,28 @@
     color: var(--main-d);
     font-weight: 600;
   }
+}
+
+.v-dates {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.v-dates .input {
+  width: 140px;
+}
+
+.v-table-wrap td.v-long {
+  min-width: 220px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.v-table-wrap td.v-long.pre {
+  white-space: pre-wrap;
+}
+
+.input[aria-invalid] {
+  border-color: var(--bad, #c62828);
 }

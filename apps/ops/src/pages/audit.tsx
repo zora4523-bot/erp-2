@@ -1,10 +1,10 @@
 import { RefreshCw, RotateCcw } from 'lucide-react'
 import { useState } from 'react'
 import { useGet } from '../api'
-import { time } from '../format'
+import { stamp } from '../format'
 import type { VendorAuditRow, VendorPaged } from '../types'
-import { Badge, Empty, Loading, Page, Pager, Search, Text } from '../ui'
-import { DEFAULT_PAGE_SIZE, describeAuditChange, vendorAuditPath } from '../vendorApi'
+import { Badge, DateRange, Empty, Loading, Page, Pager, Pick, Search, Text } from '../ui'
+import { AUDIT_ACTION_LABELS, DEFAULT_PAGE_SIZE, describeAuditChange, vendorAuditPath } from '../vendorApi'
 
 function formatAuditDetail(row: VendorAuditRow): string {
   const parts: string[] = []
@@ -20,9 +20,11 @@ export function AuditPage() {
   const [action, setAction] = useState('')
   const [company, setCompany] = useState('')
   const [account, setAccount] = useState('')
+  const [since, setSince] = useState('')
+  const [until, setUntil] = useState('')
   const [page, setPage] = useState(1)
 
-  const path = vendorAuditPath({ q, action, company, account, page, size: DEFAULT_PAGE_SIZE })
+  const path = vendorAuditPath({ q, action, company, account, since, until, page, size: DEFAULT_PAGE_SIZE })
   const data = useGet<VendorPaged<VendorAuditRow>>(path)
 
   const clearFilters = () => {
@@ -30,6 +32,8 @@ export function AuditPage() {
     setAction('')
     setCompany('')
     setAccount('')
+    setSince('')
+    setUntil('')
     setPage(1)
   }
 
@@ -58,18 +62,27 @@ export function AuditPage() {
               setQ(next)
               setPage(1)
             }}
-            placeholder="搜关键词、原因或目标"
+            placeholder="搜原因、单号、操作人、企业、账号姓名"
           />
-          <div style={{ width: 150 }}>
-            <Text
-              value={action}
-              placeholder="动作标识 (action)"
-              onChange={(next) => {
-                setAction(next)
-                setPage(1)
-              }}
-            />
-          </div>
+          <Pick
+            aria-label="动作"
+            value={action}
+            empty="全部动作"
+            options={Object.entries(AUDIT_ACTION_LABELS)}
+            onChange={(next) => {
+              setAction(next)
+              setPage(1)
+            }}
+          />
+          <DateRange
+            since={since}
+            until={until}
+            onChange={(from, to) => {
+              setSince(from)
+              setUntil(to)
+              setPage(1)
+            }}
+          />
           <div style={{ width: 130 }}>
             <Text
               value={company}
@@ -122,22 +135,24 @@ export function AuditPage() {
                   {data.data.rows.map((r) => (
                     <tr key={r.id}>
                       <td className="soft" style={{ whiteSpace: 'nowrap' }}>
-                        {time(r.at)}
+                        {stamp(r.at)}
                       </td>
                       <td>
                         {r.actor_name || (r.action === 'staff.login_failed' ? '未登录' : '系统')}
                         {r.actor != null && <span className="v-sub">ID {r.actor}</span>}
                       </td>
                       <td>
-                        <Badge>{r.action}</Badge>
+                        <Badge>{AUDIT_ACTION_LABELS[r.action] ?? r.action}</Badge>
                       </td>
                       <td>
-                        {r.target_company != null ? `企业 #${r.target_company}` : '—'}
+                        {r.target_company != null ? r.company_name || '—' : '—'}
+                        {r.target_company != null && <span className="v-sub">编号 {r.target_company}</span>}
                       </td>
                       <td>
-                        {r.target_account != null ? `账号 #${r.target_account}` : '—'}
+                        {r.target_account != null ? r.account_name || '—' : '—'}
+                        {r.target_account != null && <span className="v-sub">ID {r.target_account}</span>}
                       </td>
-                      <td className="soft">
+                      <td className="soft v-long">
                         {formatAuditDetail(r)}
                       </td>
                     </tr>

@@ -1,5 +1,6 @@
 """运行时软件配置与轻量平台运营概览：仅访问平台库，不遍历业务库。"""
 import datetime as dt
+import re
 from typing import Annotated
 from urllib.parse import urlsplit
 
@@ -12,6 +13,16 @@ from .rules import Stop
 
 public_router = APIRouter(prefix="/api")
 router = APIRouter(prefix="/api")
+
+# 企业状态的判定条件：概览的数字和企业列表的筛选共用这一份，点进去的家数才对得上。c 是 company，{today} 换成日期参数。
+# 几项可以同时成立：正常使用里包含 7 天内到期的，卡住的也可能快到期。
+COMPANY_STATUS = {
+    "active": "c.state = 'active' AND NOT c.frozen AND c.expires >= {today}",
+    "expiring": "NOT c.frozen AND c.expires BETWEEN {today} AND {today}::date + 7",
+    "expired": "NOT c.frozen AND c.expires < {today}",
+    "frozen": "c.frozen",
+    "stuck": "c.state = 'opening' AND c.created_at < now() - interval '10 minutes'",
+}
 
 CONFIG_KEYS = ("app_name", "support_phone", "support_note", "notice", "help_url")
 MAX_LENGTHS = {
@@ -31,9 +42,14 @@ def _validate_value(key: str, raw: str) -> str:
             raise Stop(422, "帮助链接不能包含控制字符、空白或反斜杠")
         if len(raw) > MAX_LENGTHS[key]:
             raise Stop(422, f"帮助链接不能超过 {MAX_LENGTHS[key]} 个字符")
-        parts = urlsplit(raw)
-        if parts.scheme != "https" or not raw.startswith("https://") or not parts.hostname:
-            raise Stop(422, "帮助链接必须是有效的 https:// 网址")
+        # 客户站（info.ts 的 safeLink）认不出的网址不收，不然保存成功了客户却看不到
+        try:
+            parts = urlsplit(raw)
+            ok = parts.scheme == "https" and raw.startswith("https://") and re.fullmatch(r"[\w.-]+|\[[0-9A-Fa-f:.]+\]", parts.netloc.removesuffix(f":{parts.port}")) and parts.hostname
+        except ValueError:
+            ok = False
+        if not ok:
+            raise Stop(422, "帮助链接必须是有效的 https:// 网址，不能带账号密码")
         return raw
 
     value = raw.strip()
@@ -153,9 +169,9 @@ async def config_history(
 async def overview(who: Annotated[StaffWho, require_staff("company.read")]):
     """只查平台库，严禁遍历各业务库。"""
     today = dt.datetime.now(ZONE).date()
-    soon = today + dt.timedelta(days=7)
+    is_ = {k: v.replace("{today}", "$1") for k, v in COMPANY_STATUS.items()}
     row = await platform().fetchrow(
-        """SELECT
+        f"""SELECT
                (SELECT count(*) FROM account) AS total_accounts,
                (SELECT count(*) FROM account WHERE vendor) AS vendor_accounts,
                (SELECT count(*) FROM account WHERE disabled) AS disabled_accounts,
@@ -163,14 +179,13 @@ async def overview(who: Annotated[StaffWho, require_staff("company.read")]):
                (SELECT count(*) FROM company WHERE purpose = 'customer') AS customer_companies,
                (SELECT count(*) FROM company WHERE purpose = 'test') AS test_companies,
                (SELECT count(*) FROM company WHERE purpose = 'demo') AS demo_companies,
-               (SELECT count(*) FROM company WHERE purpose = 'customer' AND state = 'active' AND NOT frozen AND expires >= $1) AS active_companies,
+               (SELECT count(*) FROM company c WHERE purpose = 'customer' AND {is_['active']}) AS active_companies,
                (SELECT count(*) FROM company WHERE purpose = 'customer' AND (trial OR sub_kind = 'trial') AND NOT frozen AND expires >= $1) AS trial_companies,
-               (SELECT count(*) FROM company WHERE purpose = 'customer' AND NOT frozen AND expires >= $1 AND expires <= $2) AS expiring_7d,
-               (SELECT count(*) FROM company WHERE purpose = 'customer' AND NOT frozen AND expires < $1) AS expired_companies,
-               (SELECT count(*) FROM company WHERE purpose = 'customer' AND frozen) AS frozen_companies,
-               (SELECT count(*) FROM company WHERE purpose = 'customer' AND state = 'opening' AND created_at < now() - interval '10 minutes') AS opening_stuck,
+               (SELECT count(*) FROM company c WHERE purpose = 'customer' AND {is_['expiring']}) AS expiring_7d,
+               (SELECT count(*) FROM company c WHERE purpose = 'customer' AND {is_['expired']}) AS expired_companies,
+               (SELECT count(*) FROM company c WHERE purpose = 'customer' AND {is_['frozen']}) AS frozen_companies,
+               (SELECT count(*) FROM company c WHERE purpose = 'customer' AND {is_['stuck']}) AS opening_stuck,
                (SELECT count(*) FROM session WHERE expires_at > now()) AS active_sessions""",
         today,
-        soon,
     )
     return Reply({"today": today, **dict(row)})

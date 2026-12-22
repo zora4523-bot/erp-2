@@ -264,12 +264,11 @@ class OpsGovernanceTest(unittest.TestCase):
         self.assertEqual(r3.status_code, 200)
         self.assertIsNone(r3.json()["locked_until"])
 
-    def test_05_disable_vendor_forbidden(self):
-        r = self.vendor.post(
-            f"/vendor/accounts/{_DATA['other_vendor_id']}/disable",
-            json={"disabled": True, "reason": "误操作"},
-        )
-        self.assertEqual(r.status_code, 403, r.text)
+    def test_05_cannot_disable_self(self):
+        for disabled in (True, False):
+            r = self.vendor.post(f"/vendor/accounts/{_DATA['vendor_id']}/disable", json={"disabled": disabled, "reason": "误操作"})
+            self.assertEqual(r.status_code, 403, r.text)
+        self.assertEqual(self.vendor.get("/vendor/audit").status_code, 200)
 
     def test_06_disable_customer_revokes_sessions_and_devices(self):
         aid = _DATA["cust_id"]
