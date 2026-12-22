@@ -16,12 +16,14 @@ sys.path.insert(0, str(ROOT / "apps/server"))
 from erp.main import app  # noqa: E402
 
 NAMES = {
+    "DELETE /api/reminders": "用旧的只读待办凭据撤销自身",
+    "POST /api/reminders": "启用或撤销仅能查本企业待办数量的凭据",
     "GET /api/health": "检查程序和数据库是否正常",
     "POST /api/login": "手机号和密码登录",
     "POST /api/logout": "退出登录",
-    "POST /api/login/device": "面容 ID 登录：用设备钥匙换一个新的登录",
-    "POST /api/devices": "打开这台设备的面容 ID 登录，得到设备钥匙",
-    "DELETE /api/devices/{ref}": "关掉这台设备的面容 ID 登录",
+    "POST /api/login/device": "设备快捷登录：用设备钥匙换一个新的登录",
+    "POST /api/devices": "开启本机快捷登录，领取设备钥匙",
+    "DELETE /api/devices/{ref}": "关闭本机快捷登录",
     "GET /api/me": "当前账号、企业、岗位和权限",
     "POST /api/choose": "在几家企业之间切换",
     "POST /api/join": "填加入码，加入别家企业",

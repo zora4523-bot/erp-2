@@ -52,9 +52,16 @@ _DUMMY = "scrypt$16384$" + "00" * 16 + "$" + "00" * 32
 
 async def current(request: Request) -> Who:
     head = request.headers.get("authorization", "")
-    if head.startswith("Bearer "):
+    reminder = head.startswith("Reminder ")
+    if reminder:
+        if request.method != "GET" or request.url.path != "/api/home/reminders" or not request.headers.get("x-erp-company"):
+            raise Stop(401, "待办凭据仅可读取当前企业的待办数量")
+        token = head[9:]
+    elif head.startswith("Bearer "):
         token = head[7:]
     else:
+        if request.headers.get("x-erp-platform") == "harmony":
+            raise Stop(401, "请先登录")
         token = request.cookies.get(COOKIE, "")
         # 网页靠 Cookie 登录，改数据时必须带自定义请求头，别的网站伪造不出来
         if token and request.method not in ("GET", "HEAD") and request.headers.get("x-erp") != "1":
@@ -62,13 +69,20 @@ async def current(request: Request) -> Who:
     if not token:
         raise Stop(401, "请先登录")
     digest = hashlib.sha256(token.encode()).digest()
-    r = await platform().fetchrow("SELECT s.account, s.company, s.client, c.db, c.seats, c.expires, c.frozen FROM session s LEFT JOIN company c ON c.id = s.company WHERE s.token = $1 AND s.expires_at > now()", digest)
+    field = "reminder" if reminder else "token"
+    r = await platform().fetchrow(f"SELECT s.account, s.company, s.client, c.db, c.seats, c.expires, c.frozen FROM session s LEFT JOIN company c ON c.id = s.company WHERE s.{field} = $1 AND s.expires_at > now()", digest)
     if r is None:
         raise Stop(401, "登录已过期，请重新登录")
+    # 客户端只能核对原会话的企业，绝不据此选库。已在途的旧店请求不能在新店执行。
+    expected = request.headers.get("x-erp-company")
+    account_path = request.url.path in {"/api/me", "/api/choose", "/api/join", "/api/logout", "/api/password", "/api/devices"} or request.url.path.startswith(("/api/vendor/", "/api/devices/"))
+    required = request.headers.get("x-erp-platform") == "harmony"
+    if not account_path and (required or expected is not None) and expected != str(r["company"] or 0):
+        raise Stop(409, "当前企业已经变化，请重新进入", code="scope")
     request.state.company = r["company"]        # 接口答完以后，按这家企业告诉页面该用哪一版
-    if version := request.headers.get("x-erp-version"):
+    if not reminder and (version := request.headers.get("x-erp-version")):
         # 记下这个登录在用哪个平台、哪一版页面、哪一级外壳，厂商后台数在用人数。变了才写
-        client = " ".join(x.replace(" ", "")[:20] for x in (request.headers.get("x-erp-app") or "web", version, request.headers.get("x-erp-native") or "0"))
+        client = " ".join(x.replace(" ", "")[:20] for x in ("harmony" if required else request.headers.get("x-erp-app") or "web", version, request.headers.get("x-erp-native") or "0"))
         if client != r["client"]:
             await platform().execute("UPDATE session SET client = $2 WHERE token = $1", digest, client)
     return Who(r["account"], r["company"], digest, r if r["company"] else None)
@@ -102,13 +116,14 @@ def route(router: APIRouter, method: str, path: str, perm: str | None = None, **
 
 # ---------- 登录 ----------
 
-async def open_session(account: int, company: int | None, request: Request) -> Response:
+async def open_session(account: int, company: int | None, request: Request, *, connection=None) -> Response:
     token = secrets.token_urlsafe(32)
-    await platform().execute("INSERT INTO session(token, account, company, agent, expires_at) VALUES ($1, $2, $3, $4, now() + $5)",
+    await (connection or platform()).execute("INSERT INTO session(token, account, company, agent, expires_at) VALUES ($1, $2, $3, $4, now() + $5)",
                              hashlib.sha256(token.encode()).digest(), account, company, request.headers.get("user-agent", "")[:200], dt.timedelta(days=config.SESSION_DAYS))
     request.state.company = company         # 登录的答复就告诉页面这家该用哪一版
     r = Reply({"ok": True, "token": token if request.headers.get("x-erp-app") else None})      # App 带着自己的平台名，自己保管凭证；网页只用 Cookie
-    r.set_cookie(COOKIE, token, max_age=config.SESSION_DAYS * 86400, httponly=True, samesite="lax", secure=config.HTTPS, path="/")
+    if request.headers.get("x-erp-platform") != "harmony":
+        r.set_cookie(COOKIE, token, max_age=config.SESSION_DAYS * 86400, httponly=True, samesite="lax", secure=config.HTTPS, path="/")
     return r
 
 
@@ -152,6 +167,32 @@ async def login(body: LoginIn, request: Request):
     return await open_session(a["id"], mine[0]["id"] if len(mine) == 1 and not invites else None, request)
 
 
+class ReminderIn(BaseModel):
+    enabled: bool
+
+
+@router.post("/reminders")
+async def set_reminders(body: ReminderIn, who: Annotated[Who, Depends(current)]):
+    """另发只允许查待办数量的随机凭据。登录凭据不交给后台任务。"""
+    if who.company is None:
+        raise Stop(409, "请先选择企业", code="choose")
+    token = secrets.token_urlsafe(32) if body.enabled else None
+    digest = hashlib.sha256(token.encode()).digest() if token else None
+    if not await platform().fetchval("UPDATE session SET reminder = $1 WHERE token = $2 AND company = $3 AND expires_at > now() RETURNING 1", digest, who.token, who.company):
+        raise Stop(409, "当前企业已经变化，请重新进入", code="scope")
+    return Reply({"token": token})
+
+
+@router.delete("/reminders")
+async def revoke_reminder(request: Request):
+    """进程重启后已没有旧登录，允许待办凭据仅撤销自身。重复执行也安全。"""
+    head = request.headers.get("authorization", "")
+    if not head.startswith("Reminder ") or not head[9:]:
+        raise Stop(401, "需要原待办凭据")
+    await platform().execute("UPDATE session SET reminder = NULL WHERE reminder = $1", hashlib.sha256(head[9:].encode()).digest())
+    return Reply({"ok": True})
+
+
 class DeviceIn(BaseModel):
     name: str = Field(default="", max_length=40)
 
@@ -163,9 +204,12 @@ class DeviceLoginIn(BaseModel):
 
 @router.post("/devices")
 async def add_device(body: DeviceIn, who: Annotated[Who, Depends(current)]):
-    """打开面容 ID 登录：给这台设备发一把钥匙。钥匙只在这里给一次，服务器只留摘要。一个人最多留 5 台，多了把最早的作废"""
+    """打开设备快捷登录：给这台设备发一把钥匙。钥匙只在这里给一次，服务器只留摘要。一个人最多留 5 台，多了把最早的作废"""
     secret = secrets.token_urlsafe(32)
     async with platform().acquire() as c, c.transaction():
+        await c.execute("SELECT id FROM account WHERE id = $1 FOR UPDATE", who.account)
+        if not await c.fetchval("SELECT 1 FROM session WHERE token = $1 AND expires_at > now()", who.token):
+            raise Stop(401, "请重新登录")
         ref = await c.fetchval("INSERT INTO device(account, name, secret) VALUES ($1, $2, $3) RETURNING id", who.account, body.name.strip(), hashlib.sha256(secret.encode()).digest())
         await c.execute("""UPDATE device SET revoked_at = now() WHERE account = $1 AND revoked_at IS NULL
             AND id NOT IN (SELECT id FROM device WHERE account = $1 AND revoked_at IS NULL ORDER BY id DESC LIMIT 5)""", who.account)
@@ -173,38 +217,43 @@ async def add_device(body: DeviceIn, who: Annotated[Who, Depends(current)]):
 
 
 @router.delete("/devices/{ref}")
-async def drop_device(ref: int, who: Annotated[Who, Depends(current)]):
-    """关掉这台设备的面容 ID 登录。只能关自己的"""
+async def drop_device(ref: int, request: Request, who: Annotated[Who, Depends(current)]):
+    """关掉这台设备的设备快捷登录。只能关自己的"""
     if await platform().fetchval("UPDATE device SET revoked_at = now() WHERE id = $1 AND account = $2 AND revoked_at IS NULL RETURNING id", ref, who.account) is None:
-        raise Stop(404, "这台设备没有开面容 ID 登录")
+        raise Stop(404, "这台设备没有开通快捷登录" if request.headers.get("x-erp-platform") == "harmony" else "这台设备没有开面容 ID 登录")
     return Reply({"ok": True})
 
 
 @router.post("/login/device")
 async def login_device(body: DeviceLoginIn, request: Request):
-    """面容 ID 登录：App 刷脸后从钥匙串取出设备钥匙，来换一个新的登录。钥匙不对也算输错，和密码一样连错会锁"""
+    """设备快捷登录：App 完成系统认证后从安全存储取出设备钥匙，来换一个新的登录。钥匙不对也算输错，和密码一样连错会锁"""
     plat = platform()
     who = [f"d:{body.id}", f"i:{request.client.host if request.client else ''}"]
-    await guard(who, "面容 ID 登录")
+    await guard(who, "设备快捷登录")
     d = await plat.fetchrow("SELECT account, secret FROM device WHERE id = $1 AND revoked_at IS NULL", body.id)
     if d is None or not hmac.compare_digest(d["secret"], hashlib.sha256(body.secret.encode()).digest()):
         await missed(who)
-        raise Stop(401, "面容 ID 登录已经失效，请用密码登录")
-    await plat.execute("UPDATE device SET used_at = now() WHERE id = $1", body.id)
+        raise Stop(401, "设备快捷登录已经失效，请用密码登录")
     await plat.execute("DELETE FROM login_guard WHERE who = $1 OR until < now()", who[0])
     await plat.execute("DELETE FROM session WHERE account = $1 AND expires_at < now()", d["account"])
     mine, invites = await companies_of(d["account"])
     for c in mine:
         if c["state"] == "opening":
             await open_books(c["id"])
-    return await open_session(d["account"], mine[0]["id"] if len(mine) == 1 and not invites else None, request)
+    # 与设备撤销、改密同步。最后一次核验和签发置于同一事务。
+    async with plat.acquire() as conn, conn.transaction():
+        await conn.execute("SELECT id FROM account WHERE id = $1 FOR UPDATE", d["account"])
+        if not await conn.fetchval("UPDATE device SET used_at = now() WHERE id = $1 AND revoked_at IS NULL RETURNING id", body.id):
+            raise Stop(401, "设备快捷登录已经失效，请用密码登录")
+        return await open_session(d["account"], mine[0]["id"] if len(mine) == 1 and not invites else None, request, connection=conn)
 
 
 @router.post("/logout")
-async def logout(who: Annotated[Who, Depends(current)]):
+async def logout(request: Request, who: Annotated[Who, Depends(current)]):
     await platform().execute("DELETE FROM session WHERE token = $1", who.token)
     r = Reply({"ok": True})
-    r.delete_cookie(COOKIE, path="/")
+    if request.headers.get("x-erp-platform") != "harmony":
+        r.delete_cookie(COOKIE, path="/")
     return r
 
 
@@ -237,7 +286,7 @@ class Choose(BaseModel):
 async def choose(body: Choose, request: Request, who: Annotated[Who, Depends(current)]):
     if not await platform().fetchval("SELECT 1 FROM membership WHERE account = $1 AND company = $2 AND code IS NULL", who.account, body.company):
         raise Stop(403, "你不在这家企业里")
-    await platform().execute("UPDATE session SET company = $2 WHERE token = $1", who.token, body.company)
+    await platform().execute("UPDATE session SET company = $2, reminder = NULL WHERE token = $1", who.token, body.company)
     request.state.company = body.company    # 换了企业，答复里按新的这家告诉页面该用哪一版
     return Reply({"ok": True})
 
@@ -267,7 +316,7 @@ async def join(body: JoinIn, request: Request, who: Annotated[Who, Depends(curre
         if hashed:
             await set_password(c, who.account, hashed, temp=False, keep=who.token)
         await c.execute("UPDATE membership SET code = NULL WHERE account = $1 AND company = $2", who.account, body.company)
-        await c.execute("UPDATE session SET company = $2 WHERE token = $1", who.token, body.company)
+        await c.execute("UPDATE session SET company = $2, reminder = NULL WHERE token = $1", who.token, body.company)
         await c.execute("DELETE FROM login_guard WHERE who = $1", mark[0])
     request.state.company = body.company
     return Reply({"ok": True})
@@ -277,7 +326,8 @@ async def set_password(c, account: int, hashed: str, *, temp: bool, keep: bytes 
     """改密码，其他地方全部退出。temp 表示是别人替他设的。"""
     await c.execute("UPDATE account SET password = $2, temp = $3 WHERE id = $1", account, hashed, temp)
     await c.execute("DELETE FROM session WHERE account = $1 AND token <> $2", account, keep)
-    await c.execute("UPDATE device SET revoked_at = now() WHERE account = $1 AND revoked_at IS NULL", account)      # 面容 ID 登录也一起作废，要用再重新开
+    await c.execute("UPDATE session SET reminder = NULL WHERE token = $1", keep)
+    await c.execute("UPDATE device SET revoked_at = now() WHERE account = $1 AND revoked_at IS NULL", account)      # 设备快捷登录也一起作废，要用再重新开
 
 
 class PasswordIn(BaseModel):
@@ -306,8 +356,11 @@ class SignupIn(BaseModel):
 
 
 @router.get("/open")
-async def open_info():
-    return Reply({"signup": config.OPEN_SIGNUP})
+async def open_info(request: Request):
+    info = {"signup": config.OPEN_SIGNUP}
+    if request.headers.get("x-erp-platform") == "harmony":
+        info["harmony"] = 1
+    return Reply(info)
 
 
 @router.post("/signup")

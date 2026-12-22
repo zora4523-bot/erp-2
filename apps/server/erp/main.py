@@ -1,6 +1,7 @@
 """程序入口：接口、网页文件和统一的错误提示。"""
 import hashlib
 import logging
+import re
 from contextlib import asynccontextmanager
 
 import asyncpg
@@ -36,6 +37,13 @@ HEADERS = {
 }
 
 
+def version(text: str) -> tuple[int, ...]:
+    if not re.fullmatch(r"[0-9]{1,8}(?:\.[0-9]{1,8}){0,3}", text):
+        return ()
+    parts = list(map(int, text.split(".")))
+    return tuple(parts + [0] * (4 - len(parts)))
+
+
 def older(have: str, need: str) -> bool:
     """版本号按段比大小：1.10.0 比 1.9.3 新。看不懂的版本号当作最旧。"""
     def parts(v):
@@ -51,6 +59,15 @@ async def versions(request: Request, call_next):
     """页面都带着自己的版本号来。被撤回的请它重新加载，太旧的请用户升级，免得用旧页面提交新接口不认识的内容。
     答复里带上 X-ERP-Bundle：这个人现在该用哪一版页面，页面自己在后台换。/api/app/ 下是换版本用的，不拦。"""
     have, path = request.headers.get("x-erp-version"), request.url.path
+    if request.headers.get("x-erp-platform") == "harmony":
+        # The HAP has a fixed offline bundle. Its version belongs to the app, not a remotely distributed web revision.
+        if path.startswith("/api/") and path != "/api/logout" and not (request.method == "DELETE" and path == "/api/reminders"):
+            need = config.MIN_HARMONY_VERSION
+            if need and not version(need):
+                return JSONResponse({"error": "最低版本配置无效，请联系管理员", "code": "version_config"}, 503)
+            if not version(have or "") or version(have or "") < version(need):
+                return JSONResponse({"error": "请升级到最新版再用", "code": "upgrade", "need": need}, 426)
+        return await call_next(request)
     if have is None or not path.startswith("/api/") or path.startswith("/api/app/"):
         return await call_next(request)
     await bundles.refresh()

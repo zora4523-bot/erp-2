@@ -37,9 +37,11 @@ def build(title: str, head: list[str], rows: list[list], note: str = "") -> byte
     top = ws.max_row
     for c in ws[top]:
         c.font, c.fill = Font(bold=True), PatternFill("solid", fgColor="E8EEF7")
-    for r in rows:
+    for row_no, r in enumerate(rows, top + 1):
         ws.append([float(x) if isinstance(x, Decimal) else x.replace(tzinfo=None) if isinstance(x, dt.datetime) else x for x in r])
-        for c in ws[ws.max_row]:
+        # 只取刚写入的单元格，避免逐行重新扫描整张表来查行列上限。
+        for col in range(1, len(r) + 1):
+            c = ws.cell(row_no, col)
             if isinstance(c.value, str):      # 名字里写了等号也只当文字，不会变成公式
                 c.data_type = "s"
     for i, h in enumerate(head, 1):
@@ -230,7 +232,8 @@ async def import_parties(w: Work, request: Request, kind: Literal["customer", "s
 
 @route(router, "GET", "/export/products")
 async def export_products(w: Work, q: str = "", category: int | None = None):
-    rows = await everything(lambda page: catalog.products(w, q=q, category=category, page=page, size=500))
+    # 导出沿用商品可见性和总量限制，减少大表重复跳过前页的开销。
+    rows = await everything(lambda page: catalog.products(w, q=q, category=category, page=page, size=5000))
     cost = w.cost
     head = ["商品编号", "商品名称", "规格", "分类", "品牌", "基本单位", "条码"] + (["进价", "平均成本"] if cost else []) + ["批发价", "零售价", "最低售价", "库存下限", "当前库存", "备注"]
     return await sheet("商品", head, [[x["code"], x["name"], x["spec"], x["category_name"], x["brand"], x["unit"], x["barcode"], *([x["buy_price"], x["cost"]] if cost else []), x["trade_price"], x["retail_price"], x["min_price"], x["low_stock"], x["stock"], x["note"]] for x in rows])

@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';base-uri 'none';style-src 'unsafe-inline';script-src 'unsafe-inline';form-action 'none';connect-src 'none'">
+<title>鸿蒙功能与权限对照 · ERP 2</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#152e34;--muted:#54676a;--line:#dce5e4;--green:#086c60;--mint:#e4f4ef;color:var(--ink);font:15px/1.6 system-ui,'PingFang SC','Microsoft YaHei',sans-serif;font-variant-numeric:tabular-nums}
+body,h1,h2,p{margin:0}body{background:#fff}button,input,select{font:inherit;color:inherit}
+button,select{cursor:pointer}button{background:none;border:none;padding:0}
+button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid #278e80;outline-offset:3px}
+header,.bar,.bar>div,nav a,.filter,.search,.bar button,header strong,.toolbar{display:flex;align-items:center}
+header{padding:0 32px;height:68px;gap:18px;border-bottom:1px solid var(--line)}
+header svg{width:32px;height:32px;margin-right:10px}
+header strong{font-size:18px;white-space:nowrap}
+header span{color:var(--muted);padding-left:18px;border-left:1px solid var(--line)}
+header small{margin-left:auto;color:var(--muted)}
+main{display:grid;grid-template-columns:226px minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:calc(100vh - 68px);height:calc(100dvh - 68px)}
+nav{overflow:auto;padding:4px 17px 24px;background:#f6f9f8;border-right:1px solid var(--line)}
+nav h2{font-size:13px;font-weight:500;color:var(--muted);padding:22px 12px 6px}
+nav a{padding:8px 12px;border-radius:6px;text-decoration:none;color:var(--ink);line-height:1.6;justify-content:space-between}
+nav a span{font-size:13px;color:var(--muted)}
+nav a:hover,.bar button:hover{background:#edf3f2}
+nav a[aria-current]{font-weight:650;background:#dbefe8;color:#05584e}
+nav a[aria-current] span{color:var(--green)}
+article{min-width:0;min-height:0;padding:27px clamp(20px,3.2vw,62px) 0;display:flex;flex-direction:column}
+.bar,.toolbar{justify-content:space-between;gap:12px}
+.bar>div{gap:14px}.bar button,select,.search{padding:7px 12px;border:1px solid #c7d6d4;border-radius:7px;background:#fff;font-size:14px;min-height:40px}
+.bar button{gap:7px;white-space:nowrap}
+h1{font-size:27px;letter-spacing:.02em;font-weight:650;line-height:1.3}
+#hint{font-size:14px;color:var(--muted);margin-top:9px;max-width:72em}
+.toolbar{margin:23px 0 17px;flex-wrap:wrap}
+.search{flex:1;max-width:380px;gap:10px;color:var(--muted);min-width:250px}
+.search input{width:100%;background:none;border:0;color:var(--ink);padding:0;outline:0;min-width:0}
+.search:focus-within{border-color:var(--green);box-shadow:0 0 0 3px var(--mint)}
+.filter[hidden]{display:none}
+.filter{gap:6px;flex-wrap:wrap}
+.filter button{font-size:14px;border-radius:7px;min-height:40px;padding:6px 11px;color:var(--muted)}
+.filter button[aria-pressed=true]{background:var(--mint);color:#065a4e;font-weight:650}
+.filter button:hover{box-shadow:inset 0 0 0 1px #accfc3}
+.filter small{font-size:13px;margin-left:7px}
+.dot{display:inline-block;background:#228875;width:8px;height:8px;border-radius:50%;margin-right:6px}
+.dot.partial{background:#ca8519}.dot.missing{background:#b34950}
+#status{font-size:13px;color:var(--muted);white-space:nowrap}
+.table{position:relative;overflow:auto;min-height:0;border:1px solid var(--line);border-radius:10px 10px 0 0;border-bottom:none}
+table{width:100%;border-spacing:0;font-size:14px;table-layout:fixed;line-height:1.65}
+th,td{text-align:left;vertical-align:top;padding:14px 12px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+th{position:sticky;top:0;z-index:1;background:#f2f6f5;font-size:13px;color:#3f5659;vertical-align:middle;padding:12px;font-weight:600}
+tbody tr:hover{background:#f7fbf9}
+td:first-child,td.strong{font-weight:560}td:last-child{color:#405458}
+td.mono,.link{font:13px/1.65 ui-monospace,'SFMono-Regular',Consolas,monospace}
+.link{color:#00685a;text-decoration:underline;text-decoration-color:#90c1b8;text-underline-offset:4px}
+.tag{display:inline-flex;align-items:center;white-space:nowrap;font-size:13px;border-radius:5px;padding:2px 7px;color:#066454;background:#e6f5ef}
+.tag.partial{color:#88500a;background:#fff2d9}
+.tag.missing{color:#9f3845;background:#ffebec}
+#empty{text-align:center;color:var(--muted);padding:48px 12px}
+#clear{margin-left:6px;color:var(--green);font-weight:600}
+#picker{display:none}svg.icon{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+@media(max-width:1100px){main{grid-template-columns:180px minmax(0,1fr)}nav{padding-inline:9px}article{padding:20px 18px 0}th,td{padding:11px 8px}.toolbar{margin-top:16px}}
+@media screen and (min-width:941px){main{min-height:405px}.table{flex:1 1 auto}table.wide{min-width:1040px}table.wide th,table.wide td{padding-inline:9px}table.wide td:first-child{position:sticky;left:0;background:white;box-shadow:1px 0 var(--line)}table.wide th:first-child{left:0;z-index:2}}
+@media screen and (max-width:940px){
+  main{display:block;height:auto}nav,header small,#print{display:none}
+  header{height:58px;padding:0 18px;font-size:14px;gap:13px}header svg{width:27px;height:27px}header span{padding-left:13px}
+  article{padding:18px 16px}.bar{flex-wrap:wrap}h1{font-size:23px}
+  #picker{display:block;min-width:0;max-width:57vw;min-height:42px;background:#f7faf9}
+  .toolbar{gap:10px}.search{min-width:100%;max-width:none;order:-1}.search input{font-size:16px}
+  .filter{gap:3px}.filter button{padding:6px 9px}.filter small{margin-left:4px}.filter select{max-width:85vw}
+  .table{overflow:visible;border:none}table,tbody,td{display:block}thead,colgroup{display:none}
+  tr{display:grid;grid-template-columns:1fr;gap:6px;border:1px solid var(--line);border-radius:10px;margin:0 0 13px;padding:12px}
+  td{display:grid;align-items:baseline;grid-template-columns:minmax(72px,24%) minmax(0,1fr);border:0;gap:11px;padding:0 2px;font-size:14px}
+  td:first-child{border-bottom:1px solid var(--line);padding-bottom:8px;margin-bottom:3px}
+  td::before{content:attr(data-key);font:13px/1.6 system-ui,sans-serif;color:var(--muted)}
+  td span{justify-self:start}td span:empty::after{content:'—';color:#829390}
+}
+@media screen and (max-width:380px){header{gap:9px;font-size:13px}h1{font-size:20px}.bar{gap:8px}#picker{max-width:52vw}}
+@media print{header{height:auto;padding:0 0 10px}main,article{display:block;height:auto;padding:0}nav,#print,#picker,.filter,.search{display:none}
+  .table{overflow:visible;border:0}th,td{position:static;font-size:10px;padding:5px}tr{break-inside:avoid}.toolbar{margin:8px 0}h1{margin-top:12px}}
+</style>
+</head>
+<body>
+<header><strong>__ERP_LOGO__ ERP 2</strong><span>鸿蒙功能与权限对照</span><small>测试机 2　/　HarmonyOS 6.1.1</small></header>
+<main>
+  <nav id="nav" aria-label="对照清单"></nav>
+  <article>
+    <div class="bar">
+      <h1 id="title">功能分组</h1>
+      <select id="picker" aria-label="切换对照清单"></select>
+      <button id="print"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6M6 17H3V9h18v8h-3m-12-4h12v8H6zM17 11h1"/></svg>打印当前结果</button>
+    </div>
+    <p id="hint"></p>
+    <div class="toolbar">
+      <div id="filter" class="filter" role="group" aria-label="筛选"></div>
+      <label class="search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
+        <input type="search" aria-label="查询本表" placeholder="搜索本表，多个关键词用空格分开" autocomplete="off"></label>
+      <div id="status" role="status"></div>
+    </div>
+    <div class="table" tabindex="0" aria-label="对照结果">
+      <table aria-labelledby="title"><colgroup></colgroup><thead></thead><tbody></tbody></table>
+      <p id="empty" hidden>没有匹配的记录。<button id="clear">清除筛选</button></p>
+    </div>
+    <noscript>请在允许本地脚本的浏览器中打开或在文档站查阅各表的 CSV 文件。</noscript>
+  </article>
+</main>
+<script type="application/json" id="data">__LOOKUP_TABLES__</script>
+<script>
+'use strict'
+const $ = id => document.querySelector(id)
+const tables = JSON.parse($('#data').textContent)
+const widths = {
+  functions:[6,15,12,9,13,16,29],pages:[7,16,7,9,15,18,28],actions:[8,13,14,18,15,32],documents:[10,10,11,10,10,12,11,11,15],
+  roles:[9,10,15,14,9,14,29],menus:[10,12,8,10,18,42],permissions:[12,28,60],architecture:[24,76],platforms:[8,16,20,25,31],
+  routes:[28,30,15,27],contracts:[25,9,9,10,8,26,13],endpoints:[27,27,14,15,17],parity:[8,10,22,8,9,12,8,23],
+  sdk:[16,19,12,19,7,27],sources:[28,12,60],
+  'expanded-functions':[5,10,8,7,7,9,10,16,11,17],'expanded-contracts':[21,19,8,8,15,14,7,8],
+  'expanded-operations':[12,45,22,21],'expanded-routes':[100],'expanded-roles':[14,15,44,12,15],
+  'expanded-menus':[10,12,8,10,18,42],'expanded-parity':[9,6,6,17,7,24,14,17],'expanded-sheets':[65,35]
+}
+const badge = {'对应':'','部分':'partial','缺项':'missing'}
+function make(tag, label='', className=''){
+  const el=document.createElement(tag)
+  el.textContent=label
+  el.className=className
+  return el
+}
+const nav=$('#nav'), select=$('#picker'), filter=$('#filter'), input=$('input')
+let prev='', group, current, active=''
+for(const table of tables){
+  if(prev!==table.section){
+    nav.append(make('h2',table.section))
+    group=make('optgroup')
+    group.label=prev=table.section
+    select.append(group)
+  }
+  const item=make('a',table.title)
+  item.append(make('span',table.rows.length))
+  item.href='#'+table.key
+  nav.append(item)
+  const option=make('option',table.title+' · '+table.rows.length)
+  option.value=table.key
+  group.append(option)
+}
+function jump(key){location.hash=key}
+function cell(text,i){
+  const label=current.labels[i]
+  const td=make('td')
+  td.dataset.key=label
+  if(label==='参考功能'||label==='参考入口')td.className='strong'
+  if(/SHA|路径|标识|接口或字段/.test(label))td.className='mono'
+  const value=make('span')
+  if(label.endsWith('关系') && Object.hasOwn(badge,text)){
+    value.className='tag '+badge[text]
+    value.append(make('i','','dot '+badge[text]),text)
+  }else if(/^F\d\d$/.test(text)){
+    const link=make('a',text,'link')
+    link.href=current.key==='functions'?'#pages/'+text:'#functions/'+text
+    link.title=current.key==='functions'?'查看这一组的页面':'查看功能范围'
+    value.append(link)
+  }else if(current.key==='documents'&&label==='规则'&&/^A\d{3}(–A\d{3})?$/.test(text)){
+    const link=make('a',text,'link')
+    link.href='#actions/'+text
+    value.append(link)
+  }else value.textContent=text
+  td.append(value)
+  return td
+}
+const normalize=s=>s.toLocaleLowerCase().trim()
+function render(){
+  const query=normalize(input.value)
+  const range=/^a(\d{3})–a(\d{3})$/.exec(query)
+  const terms=query.split(/\s+/)
+  const results=current.rows.filter(row=>{
+    if(active && active!==row[current.column])return false
+    if(range&&current.key==='actions'){
+      const n=Number(row[0].slice(1))
+      return n>=Number(range[1])&&n<=Number(range[2])
+    }
+    const line=normalize(row.join(' '))
+    return terms.every(term=>line.includes(term))
+  })
+  const body=$('tbody')
+  const fragment=document.createDocumentFragment()
+  for(const row of results){
+    const tr=make('tr')
+    row.forEach((text,i)=>tr.append(cell(text,i)))
+    fragment.append(tr)
+  }
+  body.replaceChildren(fragment)
+  $('#empty').hidden=!!results.length
+  $('#status').textContent=results.length+' / '+current.rows.length+' 条'
+  $('.table').scrollTop=0
+  $('.table').scrollLeft=0
+}
+function selectTable(){
+  const [key,term='']=location.hash.slice(1).split('/')
+  current=tables.find(table=>table.key===key)||tables[0]
+  select.value=current.key
+  $('table').classList.toggle('wide', ['expanded-functions','expanded-contracts','expanded-parity'].includes(current.key))
+  for(const link of nav.querySelectorAll('a')){
+    if(link.hash==='#'+current.key)link.setAttribute('aria-current','page')
+    else link.removeAttribute('aria-current')
+  }
+  const selected=nav.querySelector('[aria-current]')
+  if(selected && nav.offsetWidth){
+    const entry=selected.getBoundingClientRect(), frame=nav.getBoundingClientRect()
+    if(entry.top<frame.top+12 || entry.bottom>frame.bottom-12)nav.scrollTop+=entry.top-frame.top-frame.height/2
+  }
+  active=''
+  input.value=''
+  try{input.value=decodeURIComponent(term).slice(0,60)}catch{}
+  $('#title').textContent=current.title
+  $('#hint').textContent=current.hint
+  document.title=current.title+' · ERP 2 鸿蒙对照'
+  const head=make('tr')
+  const cols=[]
+  current.labels.forEach((label,i)=>{
+    const col=make('col')
+    col.style.width=widths[current.key][i]+'%'
+    cols.push(col)
+    const th=make('th',label)
+    th.scope='col'
+    head.append(th)
+  })
+  $('thead').replaceChildren(head)
+  $('colgroup').replaceChildren(...cols)
+  filter.replaceChildren()
+  if(current.labels[current.column]?.endsWith('关系')){
+    for(const option of ['',...Object.keys(badge)]){
+      const b=make('button')
+      if(option)b.append(make('i','','dot '+badge[option]))
+      b.append(option||'全部',make('small',current.rows.filter(row=>!option||row[current.column]===option).length))
+      b.setAttribute('aria-pressed',String(!option))
+      b.onclick=()=>{
+        active=option
+        for(const item of filter.children)item.setAttribute('aria-pressed',String(item===b))
+        render()
+      }
+      filter.append(b)
+    }
+  }else if(current.column!==null){
+    const chooser=make('select')
+    const title=current.labels[current.column]
+    chooser.setAttribute('aria-label','筛选'+title)
+    const options=Array.from(new Set(current.rows.map(row=>row[current.column]))).sort((a,b)=>a.localeCompare(b,'zh-CN',{numeric:true}))
+    for(const value of ['',...options.filter(Boolean)]){
+      const opt=make('option',value||'全部'+title)
+      opt.value=value
+      chooser.append(opt)
+    }
+    chooser.onchange=()=>{active=chooser.value;render()}
+    filter.append(chooser)
+  }
+  filter.hidden=!filter.children.length
+  input.placeholder='在'+current.title+'中搜索'
+  render()
+  window.scrollTo(0,0)
+}
+select.onchange=()=>jump(select.value)
+$('#clear').onclick=()=>{selectTable();input.value='';render();input.focus()}
+$('#print').onclick=()=>window.print()
+input.oninput=render
+window.addEventListener('hashchange',selectTable)
+selectTable()
+</script>
+</body>
+</html>

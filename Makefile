@@ -41,6 +41,22 @@ app:
 web:
 	cd apps/web && npm run build
 
+.PHONY: harmony-check harmony-lab
+harmony-check:
+	"$(abspath $(APP_PY))" -B apps/harmony/tests/check_emulator.py
+	"$(abspath $(APP_PY))" -B apps/harmony/tests/check_export.py
+	"$(abspath $(APP_PY))" -B apps/harmony/tests/check_import.py
+	"$(abspath $(APP_PY))" -B apps/harmony/tests/check_menu.py
+	"$(abspath $(APP_PY))" -B apps/harmony/tests/check_rewards.py
+	"$(abspath $(APP_PY))" -B apps/harmony/tests/check_terminal.py
+	"$(abspath $(APP_PY))" -B apps/harmony/tests/check_history.py
+	"$(abspath $(APP_PY))" -B apps/harmony/tests/check_order_replies.py
+	"$(abspath $(APP_PY))" -B apps/harmony/tests/check_lab.py
+	ERP_PYTHON="$(abspath $(APP_PY))" bash apps/harmony/tools/verify.sh local
+
+harmony-lab:
+	ERP_PYTHON="$(abspath $(APP_PY))" bash apps/harmony/tools/verify.sh lab
+
 ios:
 	cd apps/web && VITE_SERVER_EDITABLE=1 npm run build
 	cd apps/mobile && ./node_modules/.bin/cap sync ios && ./node_modules/.bin/cap open ios

@@ -48,6 +48,99 @@ class People(unittest.TestCase):
         sales.post("/logout", {})
         self.refused(401, "登录", sales.get, "/home/reminders")
 
+    def test_reminder_grant_is_scoped_and_revocable(self):
+        a, b, task = Shop(), Shop(), Client()
+        invite = b.post("/members", {"phone": a.phone, "role": "sales", "name": "兼任"})["code"]
+        def grant():
+            token = a.post("/reminders", {"enabled": True})["token"]
+            task.http.headers.update({"Authorization": "Reminder " + token, "X-ERP-Company": str(a.id)})
+            self.assertEqual(task.get("/home/reminders")["scope"], f"{a.account}:{a.id}")
+            return token
+        grant()
+        new = Client().login(a.phone)
+        self.assertIsNone(new.get("/me")["company"])
+        self.refused(401, "待办", new.call, "DELETE", "/reminders")
+        task.call("DELETE", "/reminders")
+        task.call("DELETE", "/reminders")
+        self.refused(401, "过期", task.get, "/home/reminders")
+        token = grant()
+        self.refused(401, "待办", task.get, "/me")
+        self.refused(401, "待办", task.post, "/logout")
+        task.http.headers["Authorization"] = "Bearer " + token
+        self.refused(401, "过期", task.get, "/home")
+        task.http.headers["Authorization"] = "Reminder " + token
+        task.http.headers["X-ERP-Company"] = str(b.id)
+        self.refused(409, "企业", task.get, "/home/reminders")
+        a.post("/join", {"company": b.id, "code": invite})
+        self.refused(401, "过期", task.get, "/home/reminders")
+        a.post("/choose", {"company": a.id})
+        for action, body in (("/reminders", {"enabled": False}), ("/password", {"old": "test1234", "new": "better123"}),
+                             ("/choose", {"company": a.id}), ("/logout", {})):
+            grant()
+            a.post(action, body)
+            self.refused(401, "过期", task.get, "/home/reminders")
+
+    def test_harmony_session_scope_and_upgrade(self):
+        from erp import config
+        a, b = Shop("甲"), Shop("乙")
+        code = b.post("/members", {"phone": a.phone, "role": "sales", "name": "同一人"})["code"]
+        self.assertEqual(a.get("/open"), {"signup": True})
+        app = Client()
+        app.http.headers.update({"X-ERP-App": "1", "X-ERP-Version": "1.0.0", "X-ERP-Platform": "harmony"})
+        self.assertEqual(app.get("/open")["harmony"], 1)
+        a.http.headers["X-ERP-Platform"] = "harmony"
+        self.refused(426, "升级", a.get, "/me")
+        a.http.headers["X-ERP-Version"] = "1.0.0"
+        self.refused(401, "登录", a.get, "/me")
+        del a.http.headers["X-ERP-Platform"], a.http.headers["X-ERP-Version"]
+        self.assertEqual(a.get("/me")["account"]["id"], a.account)
+        token = app.post("/login", {"phone": a.phone, "password": "test1234"})["token"]
+        self.assertNotIn("erp_session", app.http.cookies)
+        app.http.headers["Authorization"] = "Bearer " + token
+        self.assertIsNone(app.get("/me")["company"])
+        app.post("/choose", {"company": a.id})
+        for path in ("/home", "/export/products", "/files/1"):
+            self.refused(409, "企业", app.get, path)
+        app.http.headers["X-ERP-Company"] = "0"
+        self.assertEqual(app.get("/me")["company"]["id"], a.id)
+        app.http.headers["X-ERP-Company"] = str(a.id)
+        self.assertEqual(app.get("/me")["company"]["id"], a.id)
+        app.post("/join", {"company": b.id, "code": code})
+        for method, path in (("GET", "/home/reminders"), ("GET", "/export/products"), ("POST", "/categories")):
+            r = app.http.request(method, path, json={"name": "不应写入"})
+            self.assertEqual((r.status_code, r.json()["code"]), (409, "scope"))
+        app.http.headers["X-ERP-Company"] = str(b.id)
+        self.assertEqual(app.get("/me")["company"]["id"], b.id)
+        self.refused(403, "权限", app.post, "/categories", {"name": "越权"})
+        self.assertEqual(b.get("/categories")["rows"], [])
+        old = config.MIN_APP_VERSION, config.MIN_HARMONY_VERSION
+        try:
+            config.MIN_APP_VERSION = "99.0.0"
+            self.assertEqual(app.get("/open")["harmony"], 1)
+            self.assertEqual(a.get("/open"), {"signup": True})
+            for minimum in ("v2.0.0", "2.0.0-rc1", "1.2.3.4.5", "123456789", " 1"):
+                config.MIN_HARMONY_VERSION = minimum
+                result = app.http.get("/open")
+                self.assertEqual((result.status_code, result.json()["code"]), (503, "version_config"))
+                self.assertEqual(a.get("/open"), {"signup": True})
+            config.MIN_HARMONY_VERSION = "1.2.0"
+            config.MIN_APP_VERSION = ""
+            del app.http.headers["X-ERP-Version"]
+            self.refused(426, "升级", app.get, "/open")
+            for v in ["1.0.9", "1.1", "invalid", "1.2.3.0.0", "2.0.0-rc1"]:
+                app.http.headers["X-ERP-Version"] = v
+                self.refused(426, "升级", app.get, "/products")
+            for v in ["1.2", "1.2.0", "1.2.0.0", "1.10.0"]:
+                app.http.headers["X-ERP-Version"] = v
+                self.assertEqual(app.get("/products")["count"], 0)
+            self.assertEqual(a.get("/products")["count"], 0)
+            app.http.headers["X-ERP-Version"] = "1.0.0"
+            result = app.http.post("/logout")
+            self.assertEqual(result.status_code, 200)
+            self.assertNotIn("set-cookie", result.headers)
+        finally:
+            config.MIN_APP_VERSION, config.MIN_HARMONY_VERSION = old
+
     def test_seller_never_sees_cost(self):
         """销售员不管点哪里，都看不到进价、成本和利润。"""
         s = self.filled()

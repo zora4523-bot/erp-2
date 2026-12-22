@@ -93,6 +93,11 @@ async def make():
                 total = sum(x.qty * x.price for x in lines).quantize(D("0.01"))
                 cut = total % 1 if r.random() < 0.3 and not retail else D(0)
                 pay = total if retail else r.choice([D(0), D(0), total - cut, D(100) if total > 150 else D(0)])
+                # 示例销量随星期和月初费用变化。赊销会超额度时改为当场结清，仍走原销售员的审核与收款流程。
+                if not retail and pay < total - cut:
+                    available = await w.db.fetchval("SELECT credit_limit - balance FROM party WHERE id = $1", customers[who])
+                    if available is not None and total - cut - pay > available:
+                        pay = total - cut
                 made = await docs.create(w, docs.DocIn(key=key(), type="sale", date=day, party=walkin if retail else customers[who], warehouse=main, lines=lines, discount=cut, paid=pay, paid_fund=fund[r.choice(["微信", "微信", "现金", "支付宝"])], approve=True))
                 if r.random() < 0.05 and not retail and back:
                     x = lines[0]

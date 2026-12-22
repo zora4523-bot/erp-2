@@ -1,5 +1,7 @@
 # ERP 2
 
+本副本用于[鸿蒙扩展联调](apps/harmony/README.md)，四端基准为 `54bb35a`，使用独立包名、端口和临时数据库。
+
 给中小企业用的在线进销存。一家企业买回去，可以给员工开多个账号，电脑和手机用浏览器打开就能用，也可以安装[安卓测试版](docs/content/docs/android.md)。很多家企业共用一套程序，各家的数据互相看不到。
 
 **现行架构**采用 React 和 TypeScript 网页、FastAPI 和 asyncpg 服务端、Pigsty 4.7.0 管理的 PostgreSQL 18。平台库记录企业路由，业务库按企业编号启用行级安全（RLS）。本机开发直接运行 PostgreSQL。云上试用从一台数据库主机开始，收费前首组须通过三节点验收，之后按组扩容。详见[部署手册](docs/content/docs/pigsty.md)和[单企业恢复](docs/content/decisions/tenant.md)。

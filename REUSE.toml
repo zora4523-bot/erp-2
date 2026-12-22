@@ -1,19 +1,19 @@
 version = 1
 
 [[annotations]]
-path = ["apps/server/**", "ops/pigsty/*.yml", "tools/**", "Makefile", ".gitattributes", ".gitignore"]
+path = ["apps/server/**", "apps/harmony/tests/**", "apps/harmony/tools/**", "ops/pigsty/*.yml", "tools/**", "Makefile", ".gitattributes", ".gitignore"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 ERP 2 contributors"
 SPDX-License-Identifier = "AGPL-3.0-only"
 
 [[annotations]]
-path = ["apps/web/**", "apps/mobile/**", "docs/static/openapi/**"]
+path = ["apps/web/**", "apps/harmony/.gitignore", "apps/harmony/AppScope/**", "apps/harmony/entry/**", "apps/harmony/hvigor/**", "apps/harmony/*.json5", "apps/harmony/hvigorfile.ts", "apps/harmony/web/**", "apps/mobile/**", "docs/static/openapi/**"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 ERP 2 contributors"
 SPDX-License-Identifier = "Apache-2.0"
 
 [[annotations]]
-path = ["README.md", "AGENTS.md", "LICENSE.md", "CONTRIBUTING.md", "NOTICE.md", "ops/pigsty/*.md", "docs/content/**", "docs/assets/**", "docs/data/**", "docs/static/images/**", "docs/static/favicon.svg", "docs/hugo.yml", "docs/go.mod", "docs/go.sum"]
+path = ["README.md", "apps/harmony/README.md", "AGENTS.md", "LICENSE.md", "CONTRIBUTING.md", "NOTICE.md", "ops/pigsty/*.md", "docs/content/**", "docs/assets/**", "docs/data/**", "docs/static/images/**", "docs/static/favicon.svg", "docs/hugo.yml", "docs/go.mod", "docs/go.sum"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 ERP 2 contributors"
 SPDX-License-Identifier = "CC-BY-4.0"

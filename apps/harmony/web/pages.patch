@@ -1,0 +1,2173 @@
+--- a/features/line-import/index.tsx
++++ b/features/line-import/index.tsx
+@@ -1,6 +1,6 @@
+ import { Download, FileSpreadsheet, Upload } from 'lucide-react'
+ import { useEffect, useRef, useState } from 'react'
+-import { api, download, query } from '../../api'
++import { ApiError, device, download, query } from '../../api'
+ import { packed, price as showPrice, qty as showQty } from '../../format'
+ import { KINDS } from '../../kinds'
+ import { useMe } from '../../session'
+@@ -12,7 +12,6 @@
+   clampRemaining,
+   previewHint,
+   toImportRows,
+-  validateFile,
+   type ImportContext,
+   type ImportRow,
+   type PreviewResult,
+@@ -37,7 +36,6 @@
+   const [preview, setPreview] = useState<PreviewResult | null>(null)
+   const [previewCtx, setPreviewCtx] = useState<ImportContext | null>(null)
+   const [uploadError, setUploadError] = useState<string | null>(null)
+-  const fileInput = useRef<HTMLInputElement>(null)
+   const reqSeq = useRef(0)
+
+   const cap = clampRemaining(remaining)
+@@ -73,33 +71,26 @@
+     await download('/line-import/template', { type })
+   })
+
+-  const [upload, uploading] = useSubmit(async (file: File) => {
++  const [upload, uploading] = useSubmit(async () => {
+     if (disabled || !warehouse) return
+     if (cap <= 0) {
+       setUploadError('当前单据已达 500 行上限，无法继续导入')
+       return
+     }
+-    const invalid = validateFile(file)
+-    if (invalid) {
+-      setFileName(file.name)
+-      setPreview(null)
+-      setPreviewCtx(null)
+-      setUploadError(invalid)
+-      return
+-    }
+     const seq = ++reqSeq.current
+     const snap: ImportContext = { type, warehouse, party }
+-    setFileName(file.name)
+-    setUploadError(null)
+-    setPreview(null)
+-    setPreviewCtx(null)
++    // Cancel keeps the previous result. A failed replacement invalidates it.
+     try {
+-      const res = await api<PreviewResult>('POST', '/line-import/preview' + query(buildPreviewParams(snap, remaining)), file)
++      const res: PreviewResult = await device('import', '', '/line-import/preview' + query(buildPreviewParams(snap, remaining)), 'POST')
+       if (seq !== reqSeq.current) return
++      setUploadError(null)
++      setFileName('已选择工作簿')
+       setPreview(res)
+       setPreviewCtx(snap)
+     } catch (e) {
+       if (seq !== reqSeq.current) return
++      if (e instanceof ApiError && e.status === 499) return
++      reset()
+       setUploadError(e instanceof Error ? e.message : '核对失败，请稍后重试')
+       throw e
+     }
+@@ -168,23 +159,12 @@
+                 type="button"
+                 className="btn main tiny"
+                 disabled={!!disabled || busy || !warehouse || cap <= 0}
+-                onClick={() => fileInput.current?.click()}
++                onClick={() => upload()}
+               >
+                 <Upload size={14} />
+                 {uploading ? '正在核对…' : fileName ? '重新选择 .xlsx' : '选择 .xlsx 文件'}
+               </button>
+               {fileName && <span className="li-file ell">{fileName}</span>}
+-              <input
+-                ref={fileInput}
+-                hidden
+-                type="file"
+-                accept=".xlsx"
+-                onChange={(e) => {
+-                  const file = e.target.files?.[0]
+-                  e.target.value = ''
+-                  if (file) void upload(file)
+-                }}
+-              />
+             </div>
+
+             <p className="li-hint">
+--- a/features/retail/PosPreferences.tsx
++++ b/features/retail/PosPreferences.tsx
+@@ -108,7 +108,7 @@
+       const outcome = await guard.current.run(() => onSave(check.value))
+       if (!outcome.ran) return
+       if (outcome.value === false) {
+-        const msg = '当前浏览器无法保存本机偏好，请检查隐私模式或存储设置'
++        const msg = '本机保存失败，请核对登录状态和设备存储空间'
+         setErr(msg)
+         toast(msg, 'bad')
+         return
+@@ -152,7 +152,7 @@
+         }}
+       >
+         <p className="soft" style={{ fontSize: 13 }}>
+-          仅保存在当前浏览器的本账号下，不影响系统设置、企业权限、积分比例、打印策略或记账规则。
++          仅保存在这台设备的当前账号与企业下，不影响系统设置、企业权限、积分比例、打印策略或记账规则。
+         </p>
+
+         {err && (
+--- a/features/retail/PosWorkspace.tsx
++++ b/features/retail/PosWorkspace.tsx
+@@ -1,5 +1,4 @@
+-import { Scan } from '../../mobile'
+-import { inApp, scope as serverScope, server } from '../../native'
++import { Scan } from '../../harmony'
+ import { Link } from 'react-router'
+ import { useIsFetching } from '@tanstack/react-query'
+ import { Barcode, Check, Gift, Minus, Pause, Play, Plus, Printer, Trash2, X } from 'lucide-react'
+@@ -32,8 +31,8 @@
+
+ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: Props) {
+   const me = useMe(), small = useNarrow()
+-  const book = `${serverScope()}${me.company.edition ?? 0}:${me.company.generation ?? 0}`
+-  const scope = { server: server() || undefined, companyId: me.company.id, accountId: me.account.id }
++  const book = `${me.company.edition ?? 0}:${me.company.generation ?? 0}`
++  const scope = { server: 'packaged', companyId: me.company.id, accountId: me.account.id }
+   const [prefs, setPrefs] = useState(() => readPreferences(scope))
+   const [showPrefs, setShowPrefs] = useState(false)
+   const [printOffer, setPrintOffer] = useState(false)
+@@ -249,7 +248,7 @@
+
+   const persistHolds = (next: HeldTicket[]) => {
+     if (!saveHolds(me.company.id, me.account.id, book, next)) {
+-      toast('此标签页无法保存挂单，请检查浏览器的存储设置', 'bad')
++      toast('暂时无法挂单，请保留当前购物栏', 'bad')
+       return false
+     }
+     setHolds(next)
+@@ -276,7 +275,7 @@
+     }
+     if (!persistHolds([entry, ...holds])) return
+     clearCart()
+-    toast('已在本标签页挂单，关闭标签页前请完成结账')
++    toast('已临时挂单。切换账号、企业或关闭应用前请结清')
+   }
+
+   const [resumeHold, resuming] = useSubmit(async (h: HeldTicket) => {
+@@ -752,7 +751,7 @@
+           </span>
+           <span className="push" />
+           <button type="button" className="btn tiny" onClick={() => setViewDoc({ id: receipt.id, points: receipt.points })}>查看明细</button>
+-          <Link className="btn tiny" to={`/print/doc/${receipt.id}`} target={inApp ? undefined : '_blank'} rel="noreferrer"><Printer size={14} />打印小票</Link>
++          <Link className="btn tiny" to={`/print/doc/${receipt.id}`}><Printer size={14} />打印小票</Link>
+           <button type="button" className="icon-btn" aria-label="关闭提示" onClick={() => setReceipt(null)}><X size={16} /></button>
+         </div>
+       )}
+@@ -762,8 +761,8 @@
+           value={prefs}
+           funds={fundsQ.data.rows}
+           onClose={() => setShowPrefs(false)}
+-          onSave={(next) => {
+-            if (!savePreferences(scope, next)) return false
++          onSave={async (next) => {
++            if (!await savePreferences(scope, next)) return false
+             setPrefs(next)
+             if (!lines.length && !note && !discount && !scanDirty) setPaidFund(resolveFund(activeFunds, next))
+             toast('已保存本机偏好')
+@@ -812,7 +811,7 @@
+                   void scan(v)
+                 }}
+               />
+-              <Scan compact disabled={updating || scanDirty} onCode={scan} />
++              <Scan compact disabled={updating || scanDirty} accept={scan} />
+               {scanText && <button type="button" aria-label="清空条码" onClick={() => setScanText('')}><X size={14} /></button>}
+             </span>
+             <Combo
+@@ -997,7 +996,7 @@
+           onClose={() => setHoldsOpen(false)}
+           foot={holds.length ? (
+             <>
+-              <button className="btn warn-line" onClick={async () => (await ask({ title: '清理全部挂单？', body: '本标签页当前账套的挂单都会清除。', ok: '全部清理', danger: true })) && persistHolds([]) && toast('已清理全部挂单')}>清理全部</button>
++              <button className="btn warn-line" onClick={async () => (await ask({ title: '清理全部挂单？', body: '本次登录、当前账套的挂单都会清除。', ok: '全部清理', danger: true })) && persistHolds([]) && toast('已清理全部挂单')}>清理全部</button>
+               <span className="push" />
+               <button className="btn" onClick={() => setHoldsOpen(false)}>关闭</button>
+             </>
+--- a/features/retail/ReturnImport.tsx
++++ b/features/retail/ReturnImport.tsx
+@@ -1,6 +1,6 @@
+ import { Download, FileSpreadsheet, Upload } from 'lucide-react'
+ import { useEffect, useRef, useState } from 'react'
+-import { api, ApiError, download, query } from '../../api'
++import { device, ApiError, download, query } from '../../api'
+ import { plain, qty as showQty } from '../../format'
+ import { ask, Badge, Sheet, toast, useSubmit } from '../../ui'
+ import './return-import.css'
+@@ -9,7 +9,6 @@
+   countExistingReturnInputs,
+   getReturnImportApplyBlock,
+   needsReplaceConfirm,
+-  validateReturnImportFile,
+   type ApplyImportResult,
+   type ReturnImportContext,
+   type ReturnImportPreview,
+@@ -55,7 +54,6 @@
+   const [uploadError, setUploadError] = useState<string | null>(null)
+   const [confirming, setConfirming] = useState(false)
+
+-  const fileInput = useRef<HTMLInputElement>(null)
+   const reqSeq = useRef(0)
+   const confirmingRef = useRef(false)
+   const onBusyRef = useRef(onBusyChange)
+@@ -101,25 +99,16 @@
+     }
+   })
+
+-  const [uploadFile, uploading] = useSubmit(async (file: File) => {
++  const [uploadFile, uploading] = useSubmit(async () => {
+     if (liveRef.current.disabled || !src) return
+-    const invalid = validateReturnImportFile(file)
+-    if (invalid) {
+-      setFileName(file.name)
+-      setPreview(null)
+-      setPreviewCtx(null)
+-      setUploadError(invalid)
+-      return
+-    }
+     const seq = ++reqSeq.current
+     const snap: ReturnImportContext = { ...liveRef.current.ctx }
+-    setFileName(file.name)
+-    setUploadError(null)
+-    setPreview(null)
+-    setPreviewCtx(null)
++    // Cancel keeps the previous result. A failed replacement invalidates it.
+     try {
+-      const res = await api<ReturnImportPreview>('POST', '/return-import/preview' + query({ src: snap.src }), file)
++      const res: ReturnImportPreview = await device('import', '', '/return-import/preview' + query({ src: snap.src }), 'POST')
+       if (seq !== reqSeq.current) return
++      setUploadError(null)
++      setFileName('已选择工作簿')
+       setPreview(res)
+       setPreviewCtx(snap)
+       if (snap.docVersion !== undefined && res.doc_version !== snap.docVersion) {
+@@ -127,6 +116,8 @@
+       }
+     } catch (e) {
+       if (seq !== reqSeq.current) return
++      if (e instanceof ApiError && e.status === 499) return
++      reset()
+       setUploadError(e instanceof Error ? e.message : '核对失败，请稍后重试')
+       if (e instanceof ApiError && e.status === 409) liveRef.current.onStaleDoc?.()
+       throw e
+@@ -291,23 +282,12 @@
+                 type="button"
+                 className="btn main tiny"
+                 disabled={disabled || busy || !src}
+-                onClick={() => fileInput.current?.click()}
++                onClick={() => uploadFile()}
+               >
+                 <Upload size={14} />
+                 {uploading ? '正在核对…' : fileName ? '重新选择 .xlsx' : '选择 .xlsx 文件'}
+               </button>
+               {fileName && <span className="ri-file ell">{fileName}</span>}
+-              <input
+-                ref={fileInput}
+-                hidden
+-                type="file"
+-                accept=".xlsx"
+-                onChange={(e) => {
+-                  const file = e.target.files?.[0]
+-                  e.target.value = ''
+-                  if (file) void uploadFile(file)
+-                }}
+-              />
+             </div>
+
+             <p className="ri-hint">
+--- a/features/retail/ReturnModal.tsx
++++ b/features/retail/ReturnModal.tsx
+@@ -1,5 +1,4 @@
+ import { Link } from 'react-router'
+-import { inApp } from '../../native'
+ import { Check, Minus, Plus, Printer, RotateCcw } from 'lucide-react'
+ import { useEffect, useRef, useState } from 'react'
+ import { ApiError, newKey, post, refresh, useGet, type Row } from '../../api'
+@@ -354,7 +353,7 @@
+
+   const foot = done ? (
+     <>
+-      <Link className="btn" to={`/print/doc/${done.id}`} target={inApp ? undefined : '_blank'} rel="noreferrer"><Printer size={15} />打印退货单</Link>
++      <Link className="btn" to={`/print/doc/${done.id}`}><Printer size={15} />打印退货单</Link>
+       <button className="btn main" onClick={onClose}>完成</button>
+     </>
+   ) : guard.editable ? (
+--- a/features/retail/ReturnScan.tsx
++++ b/features/retail/ReturnScan.tsx
+@@ -1,5 +1,5 @@
+ import { Barcode, Check, CircleAlert, X } from 'lucide-react'
+-import { Scan } from '../../mobile'
++import { Scan } from '../../harmony'
+ import { useState, type RefObject } from 'react'
+ import { big, plain, price, qty } from '../../format'
+ import { Badge } from '../../ui'
+@@ -68,7 +68,7 @@
+               submitCurrent()
+             }}
+           />
+-          <Scan compact disabled={disabled || !!text.trim()} onCode={onScan} />
++          <Scan compact disabled={disabled || !!text.trim()} accept={onScan} />
+           {text && (
+             <button
+               type="button"
+--- a/features/retail/TicketDetail.tsx
++++ b/features/retail/TicketDetail.tsx
+@@ -1,5 +1,4 @@
+ import { Link } from 'react-router'
+-import { inApp } from '../../native'
+ import { Ban, Printer, RotateCcw } from 'lucide-react'
+ import { post, refresh, useGet, type Row } from '../../api'
+ import { big, money, price, qty, time } from '../../format'
+@@ -41,7 +40,7 @@
+         </button>
+       )}
+       <span className="push" />
+-      <Link className="btn" to={`/print/doc/${id}`} target={inApp ? undefined : '_blank'} rel="noreferrer"><Printer size={15} />打印</Link>
++      <Link className="btn" to={`/print/doc/${id}`}><Printer size={15} />打印</Link>
+       {canRet && <button className="btn main" onClick={() => (onClose(), onReturn!(id))}><RotateCcw size={15} />办理退货</button>}
+     </>
+   ) : undefined
+--- a/features/retail/model.ts
++++ b/features/retail/model.ts
+@@ -1,3 +1,4 @@
++import { drafts } from '../../host'
+ import Big from 'big.js'
+ import type { KitTag } from '../KitPicker'
+ import type { Row } from '../../api'
+@@ -95,7 +96,7 @@
+   return me.can('sale.view') && me.can('sale.edit') && (me.can('sale.approve') || automatic)
+ }
+
+-// ---------- sessionStorage 挂单（仅存最小字段，不存客户个人信息与余额） ----------
++// ---------- 当前登录会话的挂单（仅存最小字段，不存客户个人信息与余额） ----------
+
+ export type HeldLine = {
+   product: number
+@@ -127,7 +128,7 @@
+
+ export function loadHolds(companyId: number, accountId: number, book: string): HeldTicket[] {
+   try {
+-    const raw = sessionStorage.getItem(holdsKey(companyId, accountId, book))
++    const raw = drafts.get(holdsKey(companyId, accountId, book))
+     if (!raw) return []
+     const parsed = JSON.parse(raw)
+     if (!Array.isArray(parsed)) return []
+@@ -174,8 +175,8 @@
+   const key = holdsKey(companyId, accountId, book)
+   const clean = list.filter((x) => x.companyId === companyId && x.accountId === accountId && x.lines.length > 0).slice(0, MAX_HOLDS)
+   try {
+-    if (clean.length) sessionStorage.setItem(key, JSON.stringify(clean))
+-    else sessionStorage.removeItem(key)
++    if (clean.length) drafts.set(key, JSON.stringify(clean))
++    else drafts.delete(key)
+   } catch {
+     return false
+   }
+--- a/features/retail/pos-preferences.ts
++++ b/features/retail/pos-preferences.ts
+@@ -1,3 +1,5 @@
++import { drafts, epoch, stale } from '../../host'
++import { device } from '../../api'
+ import type { Row } from '../../api'
+
+ export const POS_PREFERENCES_VERSION = 1
+@@ -13,7 +15,7 @@
+ }
+
+ /**
+- * 零售收银本机偏好（仅保存在当前浏览器，与企业权限、系统参数、积分比例、打印策略及记账无关）。
++ * 零售收银本机偏好（仅保存在当前设备，与企业权限、系统参数、积分比例、打印策略及记账无关）。
+  * 严禁包含商品、金额、客户或凭据等业务与敏感信息。
+  */
+ export type PosPreferencesData = {
+@@ -53,23 +55,6 @@
+   }
+ }
+
+-function getDefaultStorage(): StorageLike | null {
+-  try {
+-    const store = globalThis.localStorage
+-    if (
+-      store
+-      && typeof store.getItem === 'function'
+-      && typeof store.setItem === 'function'
+-      && typeof store.removeItem === 'function'
+-    ) {
+-      return store
+-    }
+-    return null
+-  } catch {
+-    return null
+-  }
+-}
+-
+ export function defaultPreferences(): PosPreferencesData {
+   return { ...DEFAULT_POS_PREFERENCES }
+ }
+@@ -160,12 +145,11 @@
+ ): PosPreferencesData {
+   const key = preferencesKey(scope)
+   if (!key) return defaultPreferences()
+-  const store = storage === undefined ? getDefaultStorage() : storage
+-  if (!store) return defaultPreferences()
++  if (storage === null) return defaultPreferences()
+   const server = normalizeServer(scope.server)
+
+   try {
+-    const raw = store.getItem(key)
++    const raw = storage ? storage.getItem(key) : drafts.get('pos')
+     if (!raw) return defaultPreferences()
+     const parsed: unknown = JSON.parse(raw)
+     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return defaultPreferences()
+@@ -185,57 +169,29 @@
+   }
+ }
+
+-/** 保存本机偏好；仅持久化白名单字段，恢复默认值时自动清理键，异常时返回 false。 */
+-export function savePreferences(
+-  scope: PosPreferenceScope,
+-  prefs: Partial<PosPreferencesData> | PosPreferencesData,
+-  storage?: StorageLike | null,
+-): boolean {
+-  const key = preferencesKey(scope)
+-  if (!key) return false
+-  const store = storage === undefined ? getDefaultStorage() : storage
+-  if (!store) return false
+-  const server = normalizeServer(scope.server)
++// 服务器来源和身份以原生会话为准。写入确认前保留原状态，跨会话的回执不得进入新页面。
++export async function savePreferences(scope: PosPreferenceScope, prefs: PosPreferencesData): Promise<boolean> {
++  if (!preferencesKey(scope)) return false
++  const id = epoch()
+   const clean = sanitizePreferences(prefs)
+-
++  const value = isDefaultPreferences(clean) ? '' : JSON.stringify({
++    v: POS_PREFERENCES_VERSION,
++    scope: { server: 'packaged', accountId: scope.accountId, companyId: scope.companyId },
++    title: clean.title,
++    defaultFundId: clean.defaultFundId,
++    promptPrint: clean.promptPrint,
++    autoFocusScan: clean.autoFocusScan,
++  })
+   try {
+-    if (isDefaultPreferences(clean)) {
+-      store.removeItem(key)
+-      return true
+-    }
+-    const payload = {
+-      v: POS_PREFERENCES_VERSION,
+-      scope: {
+-        server,
+-        companyId: scope.companyId,
+-        accountId: scope.accountId,
+-      },
+-      title: clean.title,
+-      defaultFundId: clean.defaultFundId,
+-      promptPrint: clean.promptPrint,
+-      autoFocusScan: clean.autoFocusScan,
+-    }
+-    store.setItem(key, JSON.stringify(payload))
+-    return true
++    await device('remember', JSON.stringify({ kind: 'pos', value }))
+   } catch {
+-    return false
+-  }
+-}
+-
+-export function clearPreferences(
+-  scope: PosPreferenceScope,
+-  storage?: StorageLike | null,
+-): boolean {
+-  const key = preferencesKey(scope)
+-  if (!key) return false
+-  const store = storage === undefined ? getDefaultStorage() : storage
+-  if (!store) return false
+-  try {
+-    store.removeItem(key)
+-    return true
+-  } catch {
+-    return false
+-  }
++    if (epoch() === id) return false
++    throw stale()
++  }
++  if (id !== epoch()) throw stale()
++  if (value) drafts.set('pos', value)
++  else drafts.delete('pos')
++  return true
+ }
+
+ /** 判断资金账户行是否处于可用状态。 */
+--- a/main.tsx
++++ b/main.tsx
+@@ -1,113 +1,77 @@
++import { businessPages, BusinessScreen } from './features/business-pages'
+ import { QueryClientProvider } from '@tanstack/react-query'
+-import { lazy, StrictMode, Suspense, useEffect } from 'react'
++import { Harmony } from './harmony'
+ import { createRoot } from 'react-dom/client'
+-import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
++import { useLocation, Navigate, Route, Routes } from 'react-router'
+ import { client } from './api'
+-import { businessPages, BusinessScreen } from './features/business-pages'
+ import { Cash, Funds } from './pages/cash'
++import { DocEdit } from './pages/doc-edit'
+ import { DocView } from './pages/doc-view'
+ import { Docs } from './pages/docs'
+ import { Home } from './pages/home'
+ import { Blocked, Choose, Login } from './pages/login'
++import { Logs, Members, Settings } from './pages/manage'
+ import { Parties, Party } from './pages/parties'
+ import { PrintDoc, PrintStatement } from './pages/print'
+ import { Products } from './pages/products'
+-import { changeServer, inApp, restoreSession, noBars, serverEditable, useUpgrade } from './native'
+-import { Session, type Me } from './session'
++import { Flow, Profit, Trade } from './pages/reports'
++import { Moves, Stock } from './pages/stock'
++import { Vendor } from './pages/vendor'
++import { Session } from './session'
+ import { More, Shell } from './shell'
+ import './style.css'
+-import { boot, Shown, Updates } from './update'
+-import { Empty, Loading, Overlays } from './ui'
+-
+-const Vendor = lazy(() => import('./pages/vendor').then(({ Vendor }) => ({ default: Vendor })))
+-const Trade = lazy(() => import('./pages/reports').then(({ Trade }) => ({ default: Trade })))
+-const Profit = lazy(() => import('./pages/reports').then(({ Profit }) => ({ default: Profit })))
+-const Flow = lazy(() => import('./pages/reports').then(({ Flow }) => ({ default: Flow })))
+-// 切换业务时只加载所需的页面，保留导航和当前登录状态。
+-function screenPage(load: () => Promise<{ default: () => React.JSX.Element }>) {
+-  const Page = lazy(load)
+-  return function DeferredPage() {
+-    return <Suspense fallback={<Loading />}><Page /></Suspense>
+-  }
+-}
+-const Moves = screenPage(() => import('./pages/stock').then(m => ({ default: m.Moves })))
+-const Stock = screenPage(() => import('./pages/stock').then(m => ({ default: m.Stock })))
+-const Logs = screenPage(() => import('./pages/manage').then(m => ({ default: m.Logs })))
+-const Members = screenPage(() => import('./pages/manage').then(m => ({ default: m.Members })))
+-const Settings = screenPage(() => import('./pages/manage').then(m => ({ default: m.Settings })))
+-const DocEdit = screenPage(() => import('./pages/doc-edit').then(m => ({ default: m.DocEdit })))
++import { Empty, Overlays } from './ui'
+
+ function App() {
+-  const need = useUpgrade()
+-  if (need !== null) return <Upgrade need={need} />
+-  // Shown 和真正的那一页一起画：正在试的新页面一画就崩，就不会记住它
+-  return <Session>{(me) => <><Shown />{screen(me)}</>}</Session>
+-}
+-
+-/** 登录状态定下来以后画哪一页 */
+-function screen(me: Me | null) {
+-  if (!me) return <Login />
+-  if (me.account.vendor && (!me.company || location.pathname.startsWith('/vendor'))) return <Routes><Route path="/vendor" element={<Suspense fallback={<Loading />}><Vendor me={me} /></Suspense>} /><Route path="*" element={<Navigate to="/vendor" replace />} /></Routes>
+-  if (location.pathname === '/choose') return <Choose me={me} />
+-  if (me.blocked) return <Blocked me={me} />
+-  if (!me.company) return <Choose me={me} />
++  const { pathname } = useLocation()
+   return (
+-    <Routes>
+-      <Route path="/print/doc/:id" element={<PrintDoc />} />
+-      <Route path="/print/statement/:id" element={<PrintStatement />} />
+-      <Route element={<Shell />}>
+-        <Route index element={<Home />} />
+-        <Route path="/docs/:type" element={<Docs />} />
+-        <Route path="/docs/:type/new" element={<DocEdit />} />
+-        <Route path="/doc/:id" element={<DocView />} />
+-        <Route path="/doc/:id/edit" element={<DocEdit />} />
+-        <Route path="/products" element={<Products />} />
+-        <Route path="/parties/:kind" element={<Parties />} />
+-        <Route path="/party/:id" element={<Party />} />
+-        <Route path="/stock" element={<Stock />} />
+-        <Route path="/stock/moves" element={<Moves />} />
+-        <Route path="/cash" element={<Cash />} />
+-        <Route path="/funds" element={<Funds />} />
+-        <Route path="/reports/sales" element={<Suspense fallback={<Loading />}><Trade side="sales" /></Suspense>} />
+-        <Route path="/reports/purchases" element={<Suspense fallback={<Loading />}><Trade side="purchases" /></Suspense>} />
+-        <Route path="/reports/profit" element={<Suspense fallback={<Loading />}><Profit /></Suspense>} />
+-        <Route path="/reports/flow" element={<Suspense fallback={<Loading />}><Flow /></Suspense>} />
+-        <Route path="/members" element={<Members />} />
+-        <Route path="/settings" element={<Settings />} />
+-        <Route path="/logs" element={<Logs />} />
+-        {businessPages.map(page => <Route key={page.to} path={page.to} element={<BusinessScreen page={page} />} />)}
+-        <Route path="/more" element={<More />} />
+-        <Route path="*" element={<Empty text="没有这个页面" />} />
+-      </Route>
+-    </Routes>
++    <Session>
++      {(me) => {
++        if (!me) return <Login />
++        if (pathname === '/choose') return <Choose me={me} />
++        if (me.account.vendor && (!me.company || pathname.startsWith('/vendor'))) return <Routes><Route path="/vendor" element={<Vendor me={me} />} /><Route path="*" element={<Navigate to="/vendor" replace />} /></Routes>
++        if (me.blocked) return <Blocked me={me} />
++        if (!me.company) return <Choose me={me} />
++        return (
++          <Routes>
++            <Route path="/print/doc/:id" element={<PrintDoc />} />
++            <Route path="/print/statement/:id" element={<PrintStatement />} />
++            <Route element={<Shell />}>
++              <Route index element={<Home />} />
++              <Route path="/docs/:type" element={<Docs />} />
++              <Route path="/docs/:type/new" element={<DocEdit />} />
++              <Route path="/doc/:id" element={<DocView />} />
++              <Route path="/doc/:id/edit" element={<DocEdit />} />
++              <Route path="/products" element={<Products />} />
++              <Route path="/parties/:kind" element={<Parties />} />
++              <Route path="/party/:id" element={<Party />} />
++              <Route path="/stock" element={<Stock />} />
++              <Route path="/stock/moves" element={<Moves />} />
++              <Route path="/cash" element={<Cash />} />
++              <Route path="/funds" element={<Funds />} />
++              <Route path="/reports/sales" element={<Trade side="sales" />} />
++              <Route path="/reports/purchases" element={<Trade side="purchases" />} />
++              <Route path="/reports/profit" element={<Profit />} />
++              <Route path="/reports/flow" element={<Flow />} />
++              <Route path="/members" element={<Members />} />
++              <Route path="/settings" element={<Settings />} />
++              <Route path="/logs" element={<Logs />} />
++              {businessPages.map(page => <Route key={page.to} path={page.to} element={<BusinessScreen page={page} />} />)}
++              <Route path="/more" element={<More />} />
++              <Route path="*" element={<Empty text="没有这个页面" />} />
++            </Route>
++          </Routes>
++        )
++      }}
++    </Session>
+   )
+ }
+
+-/** App 版本太旧，服务器不让用了。网页没有商店可去，重新打开就是服务器上最新的页面 */
+-function Upgrade({ need }: { need: string }) {
+-  useEffect(noBars, [])
+-  if (!inApp) return <div className="login"><div className="box"><h1>页面已更新</h1><p>请刷新后再用。</p><button className="btn main" onClick={() => location.reload()}>刷新</button></div></div>
+-  return (
+-    <div className="login"><div className="box">
+-      <h1>请升级 App</h1>
+-      <p>这个版本太旧了，请到应用商店升级到{need ? ` ${need} 或更新的版本` : '最新版'}，再接着用。数据都在服务器上，升级不会丢。</p>
+-      {serverEditable && <button className="btn" onClick={changeServer}>换服务器</button>}
+-    </div></div>
+-  )
+-}
+-
+-const root = createRoot(document.getElementById('root')!)
+-// 下载好了新页面的 App 先换过去再画
+-restoreSession().then(boot).then((go) => go && root.render(
+-  <StrictMode>
++createRoot(document.getElementById('root')!).render(
+     <QueryClientProvider client={client}>
+-      <BrowserRouter>
++      <Harmony>
+         <App />
+         <Overlays />
+-        <Updates />
+-      </BrowserRouter>
+-    </QueryClientProvider>
+-  </StrictMode>,
+-)).catch(() => {
+-  root.render(<div className="center-page"><p>无法初始化设备或服务器配置，请重试或联系管理员。</p><button className="btn" onClick={() => location.reload()}>重试</button></div>)
+-})
++      </Harmony>
++    </QueryClientProvider>,
++)
+--- a/pages/customer-prices.tsx
++++ b/pages/customer-prices.tsx
+@@ -590,29 +590,47 @@
+ }
+
+ function AssignCustomerSheet({ tier, onClose }: { tier: Row; onClose: () => void }) {
+-  const [picked, setPicked] = useState<Row | null>(null)
++  const [selected, setSelected] = useState<Row[]>([])
++  const add = (customer: Row) => {
++    if (selected.some(r => r.id === customer.id)) return toast('已选择该客户')
++    if (selected.length >= 200) return toast('一次最多分配 200 位客户', 'bad')
++    setSelected(current => [...current, customer])
++  }
+   const save = async () => {
+-    if (!picked) throw new Error('请选择要分配的客户')
+-    await put(`/customer-prices/customers/${picked.id}`, { tier: tier.id })
+-    toast(`已将“${picked.name}”分配到 ${tier.name}`)
++    if (!selected.length) throw new Error('请选择要分配的客户')
++    if (selected.length === 1) {
++      await put(`/customer-prices/customers/${selected[0].id}`, { tier: tier.id })
++      toast(`已将“${selected[0].name}”分配到 ${tier.name}`)
++    } else {
++      const result = await post('/customer-prices/customers/batch', { tier: tier.id, parties: selected.map(r => r.id) })
++      toast(`已将 ${result.count} 位客户分配到 ${tier.name}`)
++    }
+   }
+   return (
+     <FormSheet title={`分配客户到“${tier.name}”`} onClose={onClose} onSave={save} save="确定分配">
+       <Field label="选择客户" must wide hint="每个客户最多属于一个定价等级，如已在其他等级会自动转移过来">
+         <Combo
+-          text={picked?.name ?? ''}
++          keep
++          title={`选择客户（已选 ${selected.length} 位）`}
++          text=""
+           placeholder="搜索客户名称、拼音首字母、电话"
+           load={(q, more) => ['/parties', { kind: 'customer', q, size: more.size }]}
+           show={(r) => (
+             <span className="opt">
+               <span>{r.name}<small>{r.phone}</small></span>
+-              <span className="side-info">{r.level === 'retail' ? '零售价' : '批发价'}</span>
++              <span className="side-info">{selected.some(item => item.id === r.id) ? '已选' : r.level === 'retail' ? '零售价' : '批发价'}</span>
+             </span>
+           )}
+-          onPick={setPicked}
+-          onClear={() => setPicked(null)}
++          onPick={add}
+         />
+       </Field>
++      <div className="wide stack">
++        <span className="soft">已选 {selected.length} 位，可继续添加。确认后将转入“{tier.name}”。</span>
++        {selected.map(r => <div key={r.id} className="line">
++          <span className="ell">{r.name} <small className="soft">{r.phone}</small></span>
++          <button type="button" className="btn tiny" aria-label={`移出 ${r.name}`} onClick={() => setSelected(rows => rows.filter(x => x.id !== r.id))}>移出</button>
++        </div>)}
++      </div>
+     </FormSheet>
+   )
+ }
+--- a/pages/doc-edit.tsx
++++ b/pages/doc-edit.tsx
+@@ -1,9 +1,10 @@
++import { LeaveGuard, Scan, remember, useRecovery } from '../harmony'
++import { drafts } from '../host'
++import { LineOptions } from '../line'
+ import { Gift, MessageSquare, Minus, Plus, Trash2 } from 'lucide-react'
+ import { useEffect, useMemo, useRef, useState } from 'react'
+ import { useNavigate, useParams, useSearchParams } from 'react-router'
+ import { api, ApiError, newKey, post, put, query, refresh, useGet, type Row } from '../api'
+-import { Scan } from '../mobile'
+-import { BACK, inApp, scope, useBack } from '../native'
+ import { amount, big, half, money, packed, plain, price as showPrice, qty as showQty } from '../format'
+ import LineImport, { type ImportRow } from '../features/line-import'
+ import { useScanQueue } from '../features/useScanQueue'
+@@ -71,6 +72,7 @@
+ function Open() {
+   const { type: t, id } = useParams(), [search] = useSearchParams(), me = useMe(), opened = useRef<React.ReactNode>(null)
+   const src = search.get('src'), copy = search.get('copy'), party = search.get('party'), fresh = { fresh: true }
++  const ready = useRecovery(t && !id && !copy && !src && !party ? `draft:${me.company.id}:${me.account.id}:${t}` : '')
+   const homes = useGet('/warehouses', { all: t === 'transfer' || !!id }), funds = useGet('/funds')
+   const doc = useGet(id ? `/docs/${id}` : copy ? `/docs/${copy}` : src ? `/docs/${src}/turn` : null, src ? { to: t } : undefined, fresh)
+   const root = useGet(id && doc.data?.src && doc.data.status === 'draft' ? `/docs/${doc.data.src}/turn` : null, { to: doc.data?.type }, fresh)      // 改转来的草稿：原单还剩多少。查不到也照样能改
+@@ -79,7 +81,7 @@
+   const bad = [homes, funds].find((q) => q.error) ?? [doc, who].find((q) => q.isError)
+   if (bad) return <Empty text={bad.error?.message ?? '网络不通，请检查网络后再试'}><button className="btn" onClick={() => bad.refetch()}>重试</button></Empty>
+   // 单据要等这次取回来的，不能用几分钟前看过的：别人可能已经改过，或者又交了一部分
+-  if (!homes.data || !funds.data || old(doc) || old(root) || old(who)) return <Loading />
++  if (!ready || !homes.data || !funds.data || old(doc) || old(root) || old(who)) return <Loading />
+   const type = id ? doc.data.type : t!, k = KINDS[type]
+   if (!k || type === 'debt') return <Empty text="没有这种单据" />
+   if (!me.can(k.module + '.edit')) return <Empty text={`你没有开${k.name}的权限`} />
+@@ -91,7 +93,7 @@
+     date: null, party: p?.id ?? null, party_name: p?.name ?? '', level: p?.level ?? 'trade', walkin: !!p?.is_default, warehouse: (mine.find((w: Row) => w.is_default) ?? mine[0])?.id, to_warehouse: null,
+     salesman: null, discount: '', fee: '', paid: '', full: !!p?.is_default && !!k.owe, paid_fund: null, reason: Object.keys(REASONS[type] ?? {}).at(type === 'stock_in' ? -1 : 0) ?? '', address: '', note: '',
+   }
+-  const store = `draft:${scope()}${me.company.id}:${me.account.id}:${type}` + (me.company.generation ? `:${me.company.generation}` : "")
++  const store = `draft:${me.company.id}:${me.account.id}:${type}`
+   let start: Start = { key: newKey(), head: blank, lines: [] }
+   if (id || copy || src) {
+     const o: Row | undefined = src ? d : root.data, from = o && { no: o.src_no, lines: o.lines, discount: o.discount ?? '0', worth: o.worth ?? '0', open: o.open ?? '0', deposit: o.deposit ?? '0' }, walkin = !!(d.walkin ?? d.party_default)
+@@ -109,7 +111,7 @@
+     }
+   } else if (!party) {
+     try {      // 上次没保存就关掉了，接着写
+-      const old = JSON.parse(localStorage.getItem(store) ?? 'null')
++      const old = JSON.parse(drafts.get(store) ?? 'null')
+       if (old?.lines?.length && mine.some((w: Row) => w.id === old.head.warehouse)) start = { ...old, head: { ...blank, ...old.head }, restored: true }
+     } catch { /* 坏了就当没有 */ }
+   }
+@@ -119,6 +121,7 @@
+
+ /** start 是打开那一刻的内容和版本，一直不变，不然别人的修改会被悄悄盖住 */
+ function Editor({ type, id, start, store, homes, mine, funds }: { type: string; id?: number; start: Start; store: string | null; homes: Row[]; mine: Row[]; funds: Row[] }) {
++  const [preview, setPreview] = useState(false)
+   const done = useRef(false), k = KINDS[type], { can, cost, settings, today, account } = useMe(), small = useNarrow(), go = useNavigate(), from = start.from
+   const [head, setHead] = useState(start.head), [lines, show] = useState(start.lines), [key, setKey] = useState(start.key), [restored, setRestored] = useState(!!start.restored)
+   const [short, setShort] = useState<number[]>([]), [fresh, setFresh] = useState<{ what: 'party' | 'product'; name: string } | null>(null)
+@@ -149,14 +152,11 @@
+   useEffect(() => {
+     if (!store) return
+     const persist = () => {
+-      if (done.current) return
+-      if (lines.length) localStorage.setItem(store, JSON.stringify({ key, head, lines }))
+-      else localStorage.removeItem(store)
++      if (!done.current) void (lines.length ? remember(store, JSON.stringify({ key, head, lines })) : remember(store))
+     }
+     const t = setTimeout(persist, 300)
+-    // 切到相机或退到后台时，最后一次修改可能还在等防抖计时器。
+     const hide = () => { if (document.hidden) { clearTimeout(t); persist() } }
+-    if (inApp) document.addEventListener('visibilitychange', hide)
++    document.addEventListener('visibilitychange', hide)
+     return () => { clearTimeout(t); document.removeEventListener('visibilitychange', hide) }
+   }, [store, key, head, lines])
+
+@@ -234,12 +234,26 @@
+     const r = await api('GET', '/products' + query({ code, size: 2, ...ctx })).catch((e: Error) => (toast(`${code} 没加上：${e.message}`, 'bad'), null))
+     if (!r) return true
+     if (allowKit && !r.rows.length && await scanKit(code, { warehouse: head.warehouse, mode: kitMode, add: addKit })) return true
++    if (r.rows.length > 1 || r.count > 1) {
++      toast('条码对应多种商品，请手工选择', 'bad')
++      return true
++    }
+     if (r.rows.length !== 1) {
+       if (sure) toast(`没有条码是 ${code} 的商品`, 'bad')
+       return sure
+     }
+     const p: Row = r.rows[0]
+-    add(p, { unit: p.units.find((u: Row) => u.barcode === code)?.name ?? p.unit })
++    const matches = p.units.filter((u: Row) => u.barcode === code)
++    if (matches.length + Number(p.barcode === code || p.code === code) > 1) {
++      toast('条码对应多个单位，请手工选择', 'bad')
++      return true
++    }
++    const unit = matches[0]?.name ?? p.unit
++    const line = count && live.current.find(l => l.product === p.id)
++    if (line && line.unit !== unit) {
++      const each = big(line.qty).times(sizeOf(p, line.unit)).plus(sizeOf(p, unit)).toString()
++      edit(line.uid, { unit: p.unit, qty: each, at: Date.now(), book: p.stock })
++    } else add(p, { unit })
+     return true
+   }
+   /** 数量、单价格子：回车跳到下一格。光标停在格子里就扫了码，也当成扫码，格子里的数不变。
+@@ -300,39 +314,21 @@
+     }))
+     const finish = async (ref: number) => {
+       done.current = true
+-      if (store) localStorage.removeItem(store)
++      if (store) await remember(store)
+       await refresh()
+-      go(`/doc/${ref}${approve ? '?saved=1' : ''}`, { replace: true })
++      await go(`/doc/${ref}${approve ? '?saved=1' : ''}`, { replace: true })
++      if (print) await go(`/print/doc/${ref}`)
+     }
+     try {
+       const r = id ? await put(`/docs/${id}`, body) : await post('/docs', body)
+-      if (print && !inApp && !window.open(`/print/doc/${r.id}`, '_blank')) toast('浏览器拦住了打印窗口，请点“打印”', 'bad')
+       if (r.repeated) toast('这张单刚才已经保存成功了')
+       await finish(r.id)
+-      if (print && inApp) go(`/print/doc/${r.id}`)          // App 里没有新窗口：存好后到打印页，打完点“关闭”回到这张单
+     } catch (e) {
+       if (e instanceof ApiError && e.body.products) setShort(e.body.products)
+       if (!(e instanceof ApiError) || e.body.code !== 'repeated') throw e
+       toast(e.message, 'bad')      // 上次点保存其实存好了，只是没收到回复，后来又改了内容：带他去看存好的那张
+       await finish(e.body.id)
+     }
+-  })
+-
+-  // 新开的单写了一半就要离开（点返回或右滑）：先问一句，存成草稿、不要了，还是继续写。手机上那份自动保存只管意外退出
+-  const away = useBack(BACK.guard, () => {
+-    if (busy) return true
+-    if (done.current || (id && head === start.head && lines === start.lines)) return false
+-    if (!id && !lines.length && head === start.head) return false
+-    void (async () => {
+-      const pick = await ask({ title: '这张单还没保存', body: lines.length ? '存成草稿以后，在电脑上也能接着改。' : '还没添加商品，离开将丢失未保存的内容。', ok: lines.length ? '存成草稿' : '不要了', no: '继续写', other: lines.length ? '不要了' : undefined })
+-      if (pick === true && lines.length) save(false)
+-      else if (pick === 'other' || pick === true) {
+-        done.current = true
+-        if (store) localStorage.removeItem(store)
+-        away()
+-      }
+-    })()
+-    return true
+   })
+   const again = () => (setHead({ ...start.head, date: null, party: null, party_name: '', walkin: false, discount: '', fee: '', paid: '', full: false, note: '', address: '' }), setLines([]), setKey(newKey()), setRestored(false))
+   const choose = (p: Row) => (set({ party: p.id, party_name: p.name, level: p.level, walkin: p.is_default, full: p.is_default && !!k.owe && sale, address: sale ? p.address : '' }), [0, 60].forEach((ms) => setTimeout(() => !live.current.length && find.current?.focus(), ms)))
+@@ -363,8 +359,10 @@
+   const bar = (name: React.ReactNode, value: React.ReactNode, tone = '') => <div className="sum-line"><span>{name}</span><span className={`n ${tone}`}>{value}</span></div>
+
+   return (
+-    <Page title={id ? `修改${k.name}` : `新开${k.name}`} back sub={start.src ? <Badge tone="main">来自 {start.src_no}</Badge> : undefined}>
++    <Page title={id ? `修改${k.name}` : `新开${k.name}`} back actions={<Scan disabled={busy || scanning} accept={code => scan(code, true)} />} sub={start.src ? <Badge tone="main">来自 {start.src_no}</Badge> : undefined}>
+       <div className="editor">
++        <LeaveGuard dirty={head !== start.head || lines !== start.lines || restored} done={done} busy={busy || scanning} save={() => save(false)}
++          discard={() => { done.current = true; if (store) void remember(store) }} />
+         {restored && <div className="restored"><span>已恢复上次没保存的内容。</span><button className="link" disabled={scanning} onClick={again}>重新开一张</button></div>}
+         <div className="card">
+           <div className="head-grid">
+@@ -394,6 +392,8 @@
+                 {gifts && !l.kit && <button type="button" className="icon-btn" aria-label="赠品" style={l.gift ? { color: 'var(--main)' } : undefined} onClick={() => edit(l.uid, { gift: !l.gift })}><Gift size={18} /></button>}
+                 <button type="button" className="icon-btn" aria-label={l.kit ? "移除整套" : "删除"} onClick={() => setLines(withoutItem(lines, l))}><Trash2 size={18} /></button>
+               </div>
++              <LineOptions rate={priced && k.party && !l.gift ? l.rate : undefined} note={l.note}
++                locked={l.gift || locked(l)} onRate={rate => edit(l.uid, { rate })} onNote={note => edit(l.uid, { note })} />
+             </div>
+           )) : lines.length > 0 && (
+             <div className="table-box"><table className="lines">
+@@ -417,7 +417,6 @@
+             </table></div>
+           )}
+           <div className="add-line">{picker}
+-            <Scan onCode={(code) => scan(code, true)} />
+             {allowImport && <LineImport
+               type={type} warehouse={head.warehouse} party={head.party}
+               disabled={busy || scanning || fill[1]} remaining={500 - lines.length} onApply={importRows}
+@@ -447,13 +446,15 @@
+             </>}
+           </div>}
+         </div></div>
++        {small && approve && k.party && <label className="check h-preview"><input type="checkbox" checked={preview} onChange={e => setPreview(e.target.checked)} />保存后打开打印预览</label>}
+       </div>
+       <div className="save-bar">
+         {scanning && <span className="soft" role="status">扫码中…</span>}
+         {priced && <span className="amount">{small ? '' : '合计 '}¥{money(total.toString())}</span>}
+-        <span className="push" />
+-        {approve ? <><button className="btn" disabled={busy || scanning} onClick={() => save(false)}>存草稿</button>{!small && k.party && <button className="btn" disabled={busy || scanning} onClick={() => save(true, true)}>保存并打印</button>}<button className="btn main" disabled={busy || scanning} onClick={() => save(true)}>{busy ? '保存中…' : k.verb}</button></>
++        <div className="h-actions">
++        {approve ? <><button className="btn" disabled={busy || scanning} onClick={() => save(false)}>存草稿</button>{!small && k.party && <button className="btn" disabled={busy || scanning} onClick={() => save(true, true)}>保存并打印</button>}<button className="btn main" disabled={busy || scanning} onClick={() => save(true, small && preview)}>{busy ? '保存中…' : k.verb}</button></>
+           : <button className="btn main" disabled={busy || scanning} onClick={() => save(false)}>{busy ? '保存中…' : '保存，等待审核'}</button>}
++        </div>
+       </div>
+       {fresh?.what === 'party' && <PartyForm kind={k.party!} name={fresh.name} onClose={() => setFresh(null)} onDone={async (ref) => choose(await api('GET', `/parties/${ref}`))} />}
+       {fresh?.what === 'product' && <ProductForm name={fresh.name} onClose={() => setFresh(null)} onDone={async (ref) => {
+--- a/pages/doc-view.tsx
++++ b/pages/doc-view.tsx
+@@ -4,7 +4,6 @@
+ import { post, refresh, useGet, type Row } from '../api'
+ import { big, money, packed, price, qty, time } from '../format'
+ import { KINDS, REASONS, STATUS } from '../kinds'
+-import { inApp } from '../native'
+ import { useMe } from '../session'
+ import { ask, Badge, Empty, Loading, Menu, Page, toast, useNarrow, useSubmit } from '../ui'
+ import { CashForm } from './cash'
+@@ -38,7 +37,7 @@
+         {d.can.retail_return && <Link className="btn main" to={`/retail/returns?src=${id}`}>零售退货</Link>}
+         {d.can.exchange && <Link className="btn main" to={`/exchange?open=${id}`}>查看兑换单</Link>}
+         {d.can.edit && <Link className="btn" to={`/doc/${id}/edit`}><Pencil size={15} />修改</Link>}
+-        {d.type !== 'debt' && <Link className="btn" to={`/print/doc/${id}`} target={inApp ? undefined : '_blank'} rel="noreferrer"><Printer size={16} />打印</Link>}
++        {d.type !== 'debt' && <Link className="btn" to={`/print/doc/${id}`}><Printer size={16} />打印</Link>}
+         {d.type !== 'debt' && (!d.ticket_kind || d.can.void) && <Menu button={<>更多<ChevronDown size={15} /></>}>{(close) => <>
+           {!d.ticket_kind && can(k.module + '.edit') && !['count'].includes(d.type) && <Link to={`/docs/${d.type}/new?copy=${id}`}><Copy size={16} />照这张再开一张</Link>}
+           {d.can.unapprove && <button onClick={() => (close(), risky('unapprove', '反审核这张单？', '库存、欠款和当场收付的钱都会退回到开单前，改好后可以重新审核。', '反审核', '已退回草稿'))}><Undo2 size={16} />反审核</button>}
+@@ -66,7 +65,8 @@
+       </div>
+       {d.lines.length > 0 && <div className="card">
+         {small ? <div className="cards">{d.lines.map((x: Row) => <div className="card-row" key={x.n}><div className="line"><span>{line(x)}</span>{prices && <span className="amount">{money(x.amount)}</span>}</div>
+-          <div className="line soft"><span>{qty(x.qty)} {x.unit}{prices && ` × ${price(x.price)}`}{prices && !big(x.rate).eq(100) && ` × ${qty(x.rate)}%`}</span>{d.type === 'count' ? <Diff x={x} /> : order && d.status === 'done' && <small>已交 {qty(x.done)} / {qty(x.base)}</small>}</div></div>)}</div>
++          <div className="line soft"><span>{qty(x.qty)} {x.unit}{prices && ` × ${price(x.price)}`}{prices && !big(x.rate).eq(100) && ` × ${qty(x.rate)}%`}</span>{d.type === 'count' ? <Diff x={x} /> : d.cost !== undefined && d.type === 'sale' && d.status === 'done' ?
++            <small>毛利 {money(big(x.net).minus(x.cost).toString())}</small> : order && d.status === 'done' && <small>已交 {qty(x.done)} / {qty(x.base)}</small>}</div></div>)}</div>
+           : <div className="table-box"><table>
+             <thead><tr><th style={{ width: 44 }}>#</th><th>商品</th><th className="r">{d.type === 'count' ? '实际数量' : '数量'}</th>{d.type === 'count' && <><th className="r">账面</th><th className="r">差异</th></>}{prices && <><th className="r">单价</th>{cut && <th className="r">折扣</th>}<th className="r">金额</th></>}{order && <th className="r">已交 / 总数</th>}{d.cost !== undefined && d.type === 'sale' && d.status === 'done' && <th className="r">毛利</th>}</tr></thead>
+             <tbody>{d.lines.map((x: Row) => <tr key={x.n}><td className="mute">{x.n}</td><td>{line(x)}</td><td className="r">{many(x)}</td>{d.type === 'count' && <><td className="r">{packed(x.book, x.base_unit)}</td><td className="r"><Diff x={x} /></td></>}
+--- a/pages/docs.tsx
++++ b/pages/docs.tsx
+@@ -48,8 +48,8 @@
+   ]
+   const kinds = Object.entries(KINDS).filter(([t, x]) => t !== 'debt' && can(x.module + '.view'))
+   return (
+-    <Page navTitle="单据" title={small ? <Pick className="title-pick" aria-label="单据种类" value={type} onChange={(v) => go(`/docs/${v}`)} options={kinds.map(([t, x]) => [t, x.name] as const)} /> : k.name}
+-      actions={<><button className="btn" onClick={() => save()} disabled={saving || !d?.count}><Download size={16} />{!small && '导出'}</button>{can(k.module + '.edit') && <Link className="btn main" to={`/docs/${type}/new`}><Plus size={16} />{small ? '新开' : `新开${k.name}`}</Link>}</>}>
++    <Page title={small ? <Pick className="title-pick" aria-label="单据种类" value={type} onChange={(v) => go(`/docs/${v}`)} options={kinds.map(([t, x]) => [t, x.name] as const)} /> : k.name}
++      actions={<><button className="btn" aria-label="导出" onClick={() => save()} disabled={saving || !d?.count}><Download size={16} />{!small && '导出'}</button>{can(k.module + '.edit') && <Link className="btn main" to={`/docs/${type}/new`}><Plus size={16} />{small ? '新开' : `新开${k.name}`}</Link>}</>}>
+       <div className="card">
+         <div className="filters">
+           <Search value={f.q} onChange={(q) => set({ q })} placeholder={k.party ? `搜单号、${k.party === 'customer' ? '客户' : '供应商'}、商品、备注` : '搜单号、商品、备注'} />
+--- a/pages/exchange.tsx
++++ b/pages/exchange.tsx
+@@ -1,7 +1,7 @@
+ import { Ban, Barcode, Check, Copy, Download, Plus, Trash2, Undo2, X } from 'lucide-react'
+ import { useEffect, useMemo, useRef, useState } from 'react'
+ import { Link } from 'react-router'
+-import { Scan } from '../mobile'
++import { Scan } from '../harmony'
+ import { api, ApiError, download, newKey, post, query, refresh, useGet, type Row } from '../api'
+ import {
+   buildCopyPlan,
+@@ -599,7 +599,7 @@
+               </button>
+             )}
+           </span>
+-          <Scan disabled={busy || !whId || !!scanText.trim() || pendingScans > 0} onCode={code => scanBarcode(code)} />
++          <Scan disabled={busy || !whId || !!scanText.trim() || pendingScans > 0} accept={code => scanBarcode(code)} />
+           <Combo text="" keep placeholder="搜索商品添加（基本单位）" load={(q, more) => ['/products', { q, warehouse: whId || undefined, size: more.size, hot: true }]}
+             show={(r) => <span className="opt"><span>{r.name}{r.spec && <small>{r.spec}</small>}</span><span className="side-info">库存 {qty(r.stock)} {r.unit}</span></span>}
+             onPick={addProduct}
+--- a/pages/home.tsx
++++ b/pages/home.tsx
+@@ -8,13 +8,13 @@
+ import { Empty, Loading, Page, Stat, useNarrow } from '../ui'
+
+ export function Home() {
+-  const { can, company } = useMe(), small = useNarrow(), { data: d, error } = useGet<Row>('/home')
++  const { can } = useMe(), small = useNarrow(), { data: d, error } = useGet<Row>('/home')
+   if (error) return <Empty text={error.message} />
+   if (!d) return <Loading />
+   const fresh = !d.ready.docs && can('product.edit') && can('sale.edit'), sale = !!d.day
+   const gain = (x: Row) => `${x.docs} 张单${x.profit !== undefined ? `，毛利 ${short(x.profit)}` : ''}`
+   return (
+-    <Page title={small ? company.name : '首页'} sub={<span className="soft">{d.today}</span>}
++    <Page title={small ? '经营概览' : '首页'} sub={<span className="soft">{d.today}</span>}
+       actions={!small && <>{CREATE.filter(([t, , , p]) => ['sale', 'purchase'].includes(t) && can(p)).map(([t, name, Icon]) => <Link key={t} className="btn" to={`/docs/${t}/new`}><Icon size={16} />开{name}</Link>)}{can('cash.edit') && <Link className="btn" to="/cash?new=receive">收款</Link>}</>}>
+       {fresh && <section className="card pad" style={{ marginBottom: 16 }}><h2 style={{ marginBottom: 12 }}>三步开始使用</h2><div className="steps">
+         <Link to="/products?open=new" className={d.ready.products ? 'over' : ''}><span>录入商品<small>可以一个个建，也可以在“商品”里从 Excel 导入。手上有多少货填在“期初库存”。</small></span></Link>
+--- a/pages/login.tsx
++++ b/pages/login.tsx
+@@ -1,89 +1,36 @@
+-import { FingerprintPattern, ScanFace } from 'lucide-react'
+-import { useEffect, useState } from 'react'
+-import { ApiError, client, post, useGet } from '../api'
+-import { left, offerFace } from '../face'
+-import { face, faceName, noBars, platform, rememberPassword, server, serverEditable, setServer, type FaceKind } from '../native'
++import { Link } from 'react-router'
++import { Access, About, useFirstFrame } from '../harmony'
++import { useState } from 'react'
++import { post, useGet } from '../api'
+ import type { Me } from '../session'
+-import { changeCompany, leave } from '../shell'
++import { leave } from '../shell'
+ import { Field, Text, useSubmit } from '../ui'
+
+-/**
+- * 登录后整页重新打开，不在登录页里跳：服务器上有新页面时，网页直接拿到新的（服务器按这家企业给），
+- * App 打开时也会换上已下载好的新页面。登录前只知道全部发布的版本，登录后才知道这家企业在不在试点里
+- */
+-const enter = async () => {
+-  left.clear()
+-  client.clear()
+-  location.href = '/'
+-}
+-
+-let tried = false      // 打开 App 时自动弹一次面容 ID，只弹这一次
+-
+ export function Login() {
+-  useEffect(noBars, [])      // 手机 App 的登录页不要原生导航栏和标签栏
+-  const [join, setJoin] = useState(false), [f, setF] = useState({ phone: face.get()?.phone ?? '', password: '', name: '', company: '' }), [wrong, setWrong] = useState(''), [busy, setBusy] = useState(false)
+-  const [kind, setKind] = useState<FaceKind | null>(null), device = kind && !join ? face.get() : null
+-  const [address, setAddress] = useState(server()), [checked, setChecked] = useState(server())
+-  // 测试包改了服务器地址，就去新地址问一下开不开放注册
+-  const open = useGet(serverEditable && !checked ? null : '/open', serverEditable ? { at: checked } : undefined)
+-  const check = () => (setServer(address), setChecked(server()))
++  const active = useFirstFrame()
++  const open = useGet('/open')
++  const [join, setJoin] = useState(false), [f, setF] = useState({ phone: '', password: '', name: '', company: '' }), [wrong, setWrong] = useState(''), [busy, setBusy] = useState(false)
+   const set = (k: keyof typeof f) => (v: string) => (setF({ ...f, [k]: v }), setWrong(''))
+   const go = async (e: React.FormEvent) => {
+     e.preventDefault()
+-    if (serverEditable) setServer(address)
+     setBusy(true)
+     try {
+       await post(join ? '/signup' : '/login', join ? f : { phone: f.phone, password: f.password })
+     } catch (x) {
+       setWrong((x as Error).message)
+       setBusy(false)
+-      return
+-    }
+-    await rememberPassword(f.phone, f.password)      // iPhone 弹出“存储密码”
+-    await offerFace(f.phone).catch(() => {})         // 问要不要开面容 ID 登录
+-    await enter()
+-  }
+-  // 刷脸登录：从钥匙串取出设备钥匙，换一个登录
+-  const byFace = async (kind: FaceKind) => {
+-    setWrong('')
+-    const k = await face.unlock('登录进销存'), name = faceName(kind)
+-    if (k === 'canceled') return
+-    if (k === 'missing') {
+-      await face.forget()
+-      return setWrong(`${name} 登录已经失效（可能重新录过${kind === 'face' ? '面容' : '指纹'}），请用密码登录，登录后可以重新开启`)
+-    }
+-    if (k === 'failed') return setWrong(`这次没能用${name} 登录，请再试一次或用密码登录`)
+-    setBusy(true)
+-    try {
+-      await post('/login/device', k)
+-      await enter()
+-    } catch (x) {
+-      if (x instanceof ApiError && x.status === 401) await face.forget()      // 服务器上已经作废了：关掉过、改过密码
+-      setWrong((x as Error).message)
+-      setBusy(false)
+     }
+   }
+-  useEffect(() => {
+-    face.kind().then((k) => {
+-      setKind(k)
+-      // 打开 App 发现登录过期了，直接弹面容 ID；自己点了“退出登录”的不弹，等他自己点按钮
+-      if (k && face.get() && !tried && !left.get()) {
+-        tried = true
+-        void byFace(k)
+-      }
+-    })
+-  }, []) // eslint-disable-line
+   return (
+     <div className="login">
+-      <form onSubmit={go}>
+-        <div className="logo"><img src="/icon.svg" alt="" /><div><h1>进销存</h1><span className="mute">{join ? '注册后可以免费试用' : '进货、销售、库存、收付款'}</span></div></div>
++      <form inert={!active} onSubmit={go}>
++        <div className="logo"><img src="./icon.svg" alt="" /><div><h1>进销存</h1><span className="mute">{join ? '注册后可以免费试用' : '进货、销售、库存、收付款'}</span></div><About /></div>
+         {join && <><Field label="企业名称"><Text value={f.company} onChange={set('company')} placeholder="例如：王记批发部" autoFocus required /></Field><Field label="你的名字"><Text value={f.name} onChange={set('name')} autoComplete="name" required /></Field></>}
+-        {serverEditable && <Field label="服务器地址" hint={platform === 'ios' ? '请输入 HTTPS 地址，模拟器调试可用 http://127.0.0.1:8000' : platform === 'android' ? '本机调试用 http://127.0.0.1:8000' : '测试用，例如 http://192.168.1.5:8000'}><Text value={address} onChange={(v) => (setAddress(v), setWrong(''))} onBlur={check} disabled={busy} inputMode="url" autoCapitalize="none" autoCorrect="off" required /></Field>}
+-        <Field label="手机号"><Text value={f.phone} onChange={(v) => set('phone')(v.replace(/\D/g, '').slice(0, 11))} inputMode="numeric" autoComplete="username" autoFocus={!join && platform !== 'ios' && platform !== 'android'} required /></Field>
+-        <Field label="密码" hint={join ? '至少 8 位' : undefined}><Text type="password" value={f.password} onChange={set('password')} autoComplete={join ? 'new-password' : 'current-password'} required /></Field>
++        <Field label="手机号"><Text disabled={!active} value={f.phone} onChange={(v) => set('phone')(v.replace(/\D/g, '').slice(0, 11))} inputMode="numeric" autoComplete="username" required /></Field>
++        <Field label="密码" hint={join ? '至少 8 位' : undefined}><Text type="password" disabled={!active} value={f.password} onChange={set('password')} autoComplete={join ? 'new-password' : 'current-password'} required /></Field>
+         {wrong && <p className="wrong" role="alert">{wrong}</p>}
+         <button className="btn main big" disabled={busy}>{busy ? '请稍等…' : join ? '注册并进入' : '登录'}</button>
+-        {kind && device && <button type="button" className="btn big" disabled={busy} onClick={() => byFace(kind)}>{kind === 'face' ? <ScanFace size={20} /> : <FingerprintPattern size={20} />}用{faceName(kind)} 登录</button>}
++        {active && !join && <Access login />}
+         {open.data?.signup && <p className="swap">{join ? '已经有账号？' : '还没有账号？'}<button type="button" className="link" onClick={() => (setJoin(!join), setWrong(''))}>{join ? '去登录' : '注册试用'}</button></p>}
+       </form>
+     </div>
+@@ -92,13 +39,14 @@
+
+ /** 一个手机号在几家企业上班时，先选一家；有新的企业添加了他，在这里填加入码 */
+ export function Choose({ me }: { me: Me }) {
+-  useEffect(noBars, [])
++  const [choose, busy] = useSubmit((company: number) => post('/choose', { company }))
+   return (
+     <div className="login"><div className="box">
+       <h1>{me.companies.length ? '进入哪家企业' : '加入企业'}</h1>
+-      {me.companies.map((c) => <button key={c.id} className="btn big" onClick={() => changeCompany(c.id)}>{c.name}</button>)}
++      {me.companies.map((c) => <button key={c.id} className="btn big" disabled={busy} onClick={() => choose(c.id)}>{c.name}</button>)}
+       {me.invites.map((c) => <Invite key={c.id} c={c} temp={me.account.temp} />)}
+       {!me.companies.length && !me.invites.length && <p className="soft">这个账号还没有加入企业，请让老板在“员工和权限”里添加你的手机号。</p>}
++      {me.account.vendor && <Link className="btn" to="/vendor">厂商后台</Link>}
+       <button className="link" onClick={leave}>退出登录</button>
+     </div></div>
+   )
+@@ -106,7 +54,7 @@
+
+ function Invite({ c, temp }: { c: { id: number; name: string }; temp: boolean }) {
+   const [code, setCode] = useState(''), [password, setPassword] = useState('')
+-  const [go, busy] = useSubmit(async () => (await post('/join', { company: c.id, code, password: temp ? password : null }), enter()))
++  const [go, busy] = useSubmit(async () => (await post('/join', { company: c.id, code, password: temp ? password : null })))
+   return (
+     <form className="invite" onSubmit={(e) => (e.preventDefault(), go())}>
+       <p><b>{c.name}</b> 邀请你加入</p>
+@@ -118,12 +66,11 @@
+ }
+
+ export function Blocked({ me }: { me: Me }) {
+-  useEffect(noBars, [])
+   return (
+     <div className="login"><div className="box">
+       <h1>现在不能使用</h1>
+       <p className="wrong">{me.blocked}</p>
+-      {(me.companies.length > 1 || me.invites.length > 0) && <a className="btn" href="/choose">换一家企业</a>}
++      {(me.companies.length > 1 || me.invites.length > 0) && <Link className="btn" to="/choose">换一家企业</Link>}
+       <button className="btn" onClick={leave}>退出登录</button>
+     </div></div>
+   )
+--- a/pages/parties.tsx
++++ b/pages/parties.tsx
+@@ -1,9 +1,8 @@
+ import { Download, Pencil, Plus, Printer, Upload } from 'lucide-react'
+ import { useState } from 'react'
+ import { Link, useParams } from 'react-router'
+-import { download, post, put, useGet, type Row } from '../api'
++import { device, download, post, put, useGet, type Row } from '../api'
+ import { big, day, money, plain } from '../format'
+-import { inApp } from '../native'
+ import { useMe } from '../session'
+ import { Badge, Empty, Field, FormSheet, List, Loading, Menu, Num, Page, Pick, Range, Search, Text, toast, useFilters, useNarrow, useSubmit } from '../ui'
+ import { CashForm } from './cash'
+@@ -83,7 +82,7 @@
+       <div className="stats" style={{ marginBottom: 16 }}>
+         {debts && <><div className="stat"><span>{big(p.balance).lt(0) ? (customer ? '他的余款' : '预付给他') : customer ? '欠我们' : '我们欠'}</span><b>{money(big(p.balance).abs().toString())}</b>{p.credit_limit && <small>额度 {money(p.credit_limit)}</small>}</div>
+         <div className="stat"><span>未结清的单</span><b>{p.open.length}</b>{p.open[0] && <small>最早 {p.open[0].date}</small>}</div></>}
+-        <div className="stat"><span>联系方式</span><b style={{ fontSize: 16 }}>{p.phone ? <a href={`tel:${p.phone}`}>{p.phone}</a> : '没有填'}</b><small>{[p.contact, p.address].filter(Boolean).join('　')}</small></div>
++        <div className="stat"><span>联系方式</span><b style={{ fontSize: 16 }}>{p.phone ? <button className="link" onClick={() => device('dial', p.phone).catch(e => toast(e.message, 'bad'))}>{p.phone}</button> : '没有填'}</b><small>{[p.contact, p.address].filter(Boolean).join('　')}</small></div>
+       </div>
+       {open.length > 0 && <div className="card"><h2>未结清的单</h2>{small ? <div className="cards">{open.map((d) => {
+           const row = <><div className="line"><b>{d.type_name}</b><span className="amount">{d.owe < 0 && '-'}{money(d.open)}</span></div><div className="line soft"><small>{d.no ?? '同事经手的单'}</small><small>{big(d.settled).gt(0) ? `共 ${money(d.total)}，已结 ${money(d.settled)}` : d.date}</small></div></>
+@@ -93,7 +92,7 @@
+         {open.length < p.open.length && <button className="show-all" onClick={() => setAll(true)}>显示全部 {p.open.length} 张</button>}</div>}
+       {debts && <div className="card">
+         <h2>对账单</h2>
+-        <div className="filters"><Range since={f.since} until={f.until} today={today} onChange={(since, until) => set({ since, until })} /><span className="push" />{!st.error && <><button className="btn" onClick={() => save()}><Download size={16} />Excel</button><Link className="btn" target={inApp ? undefined : '_blank'} rel="noreferrer" to={`/print/statement/${id}?since=${f.since || '2000-01-01'}&until=${f.until || today}`}><Printer size={16} />打印</Link></>}</div>
++        <div className="filters"><Range since={f.since} until={f.until} today={today} onChange={(since, until) => set({ since, until })} /><span className="push" />{!st.error && <><button className="btn" onClick={() => save()}><Download size={16} />Excel</button><Link className="btn" to={`/print/statement/${id}?since=${f.since || '2000-01-01'}&until=${f.until || today}`}><Printer size={16} />打印</Link></>}</div>
+         {st.error ? <Empty text={st.error.message} /> : !s ? <Loading /> : <><div className="sums"><span>期初 <b>{money(s.start)}</b></span>{Object.entries(s.sums as Record<string, string>).map(([k, v]) => <span key={k}>{k} <b>{money(v)}</b></span>)}<span>期末 <b>{money(s.end)}</b></span></div>
+           {!s.rows.length ? <Empty text="这段时间没有往来" /> : small ? <div className="cards">{s.rows.map((r: Row, i: number) => {
+             const row = <><div className="line"><b>{r.name}</b>{way(r)}</div><div className="line soft"><small className="ell">{day(r.date)} {r.brief || r.note}</small><small>余 {money(r.after)}</small></div></>
+--- a/pages/print.tsx
++++ b/pages/print.tsx
+@@ -1,12 +1,12 @@
++import { back, PrintButtons, remember, useRecovery } from '../harmony'
++import { drafts } from '../host'
+ import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react'
+-import { useNavigate, useParams, useSearchParams } from 'react-router'
+-import { client, post, useGet, type Row } from '../api'
++import { useParams, useSearchParams } from 'react-router'
++import { useGet, type Row } from '../api'
+ import { big, capital, money, price, qty } from '../format'
+ import { KINDS, REASONS } from '../kinds'
+-import { printer } from '../android'
+-import { BACK, bars, canGoBack, goBack, inApp, platform, print, useBack } from '../native'
+ import { useMe } from '../session'
+-import { Empty, Loading, Pick, Range, toast, useSubmit } from '../ui'
++import { Empty, Loading, Pick, Range } from '../ui'
+
+ const SIZES: Record<string, { name: string; page: string; width: string; margin: string }> = {
+   a4: { name: 'A4 纸', page: 'A4 portrait', width: '210mm', margin: '12mm' },
+@@ -16,74 +16,38 @@
+ }
+
+ function usePaper() {
+-  const [size, setSize] = useState(() => localStorage.getItem('paper') ?? 'a4'), [long, setLong] = useState(200)
++  const loaded = useRecovery('paper')
++  const [size, setSize] = useState(() => drafts.get('paper') ?? 'a4'), [long, setLong] = useState(200)
++  useEffect(() => { if (loaded) setSize(drafts.get('paper') ?? 'a4') }, [loaded])
+   const s = SIZES[size] ? size : 'a4', slip = s.startsWith('r')
+   useLayoutEffect(() => {      // 小票是卷纸，没有固定长度：内容多长，纸就多长
+     const box = slip && document.querySelector<HTMLElement>('.paper')
+     if (box) setLong(Math.ceil((box.offsetHeight * 25.4) / 96) + 4)
+   })
+-  return [s, (v: string) => (localStorage.setItem('paper', v), setSize(v)), <style key="p">{`@page { size: ${SIZES[s].page}${slip ? ` ${long}mm` : ''}; margin: ${SIZES[s].margin}; } .paper { width: ${SIZES[s].width}; }`}</style>] as const
++  return [s, (v: string) => (remember('paper', v), setSize(v)), <style key="p">{`@page { size: ${SIZES[s].page}${slip ? ` ${long}mm` : ''}; margin: ${SIZES[s].margin}; } .paper { width: ${SIZES[s].width}; }`}</style>] as const
+ }
+
+ const useWidth = () => useSyncExternalStore((f) => (window.addEventListener('resize', f), () => window.removeEventListener('resize', f)), () => document.documentElement.clientWidth)
+
+ /** 纸按真实宽度排版；手机屏幕放不下时整张缩小，打印出来还是原来大小 */
+-/** 关掉打印页：在 App 和同一个窗口里就回上一页，网页上单独开的窗口就关掉 */
+-const close = () => inApp ? goBack() : (history.length > 1 && !window.opener ? history.back() : window.close())
+-
+-/**
+- * 打印页不在外壳里。没加载出来或出错时，手机 App 里先给一个带返回的导航栏，网页上给一个“关闭”；
+- * 加载出来以后由 Frame 换成打印页自己的“关闭”和“打印”。
+- */
+-function usePrintRoute() {
+-  const go = useNavigate()
+-  useLayoutEffect(() => bars({ nav: true, title: '打印', back: true, tabs: false }), [])
+-  useBack(BACK.route, () => {
+-    if (canGoBack()) go(-1)
+-    else go('/')
+-    return true
+-  })
+-}
+-
+-const Failed = ({ text }: { text: string }) => <Empty text={text}><button className="btn" onClick={close}>关闭</button></Empty>
+-
+-/** 小票只取预览中已显示的文字，隐藏的价格、成本和欠款不再单独取数。 */
+-function receipt(paper: string) {
+-  const width = paper.endsWith('r58') ? 32 : 48
+-  const sheet = document.querySelector<HTMLElement>('.paper.slip')
+-  if (!sheet) throw new Error('请先选择 58 或 80 毫米小票')
+-  const lines = Array.from(sheet.children).flatMap((element) => {
+-    if (element.tagName === 'HR') return ['-'.repeat(width)]
+-    if (element.tagName === 'STYLE') return []
+-    return (element as HTMLElement).innerText.split('\n').map((line) => line.trim()).filter(Boolean)
+-  })
+-  return { lines, width }
+-}
+-
+-function Frame({ title, paper, children, bar, onPrint }: { title: string; paper: string; children: React.ReactNode; bar: React.ReactNode; onPrint?: () => Promise<void> }) {
+-  useEffect(() => bars({ nav: false, tabs: false, back: true }), [])      // 打印页有自己的“关闭”和“打印”，不要原生的栏
+-  const [run, busy] = useSubmit(async (bluetooth: boolean) => {
+-    if (await print(bluetooth ? receipt(paper) : undefined)) await onPrint?.()
+-    else if (!printer && platform !== 'ios') toast('当前设备未提交打印任务', 'bad')
+-  })
+-  useBack(BACK.guard, () => busy)
++function Frame({ title, paper, children, bar, doc = 0 }: { title: string; paper: string; children: React.ReactNode; bar: React.ReactNode; doc?: number }) {
+   const zoom = Math.min(1, (useWidth() - 24) / ((parseInt(SIZES[paper.split(' ').at(-1)!].width) * 96) / 25.4))
+   useEffect(() => void (document.title = title), [title])
+-  return <div className="print-page"><div className="print-bar">{bar}<span className="push" /><button className="btn" disabled={busy} onClick={close}>关闭</button>{printer && paper.startsWith('slip') && <button className="btn" disabled={busy} onClick={() => run(true)}>蓝牙小票</button>}<button className="btn main" disabled={busy} onClick={() => run(false)}>{printer ? '系统打印' : '打印'}</button></div><div className={`paper ${paper}`} style={{ zoom }}>{children}</div></div>
++  return <div className="print-page"><div className="print-bar">{bar}<span className="push" /><PrintButtons paper={paper.split(' ').at(-1)!} doc={doc} /></div><div className={`paper ${paper}`} style={{ zoom }}>{children}</div></div>
+ }
+
+ export function PrintDoc() {
+-  usePrintRoute()
+-  const { id } = useParams(), { company, settings, can } = useMe(), { data: d, error } = useGet<Row>(`/docs/${id}`)
++  const { id } = useParams(), { company, settings } = useMe(), { data: d, error } = useGet<Row>(`/docs/${id}`)
+   const [size, setSize, css] = usePaper()
+   const [showPrice, setShowPrice] = useState(true), [showDebt, setShowDebt] = useState(false)
+-  if (error) return <Failed text={error.message} />
++  if (error) return <Empty text={error.message}><button className="btn" onClick={back}>关闭</button></Empty>
+   if (!d) return <Loading full />
+   const k = KINDS[d.type], slip = size.startsWith('r'), prices = showPrice && !!k.priced && !d.masked, title = settings.print_title || company.name
+   const sum = (f: (x: Row) => string) => d.lines.reduce((a: ReturnType<typeof big>, x: Row) => a.plus(f(x)), big(0)).toString()
+   const name = d.type === 'sale' ? '销售单' : k.name
+   const bar = <>
+     <Pick value={size} onChange={setSize} options={Object.entries(SIZES).map(([v, s]) => [v, s.name] as const)} aria-label="纸张" />
++    <span className="soft">已打印 {d.printed} 次</span>
+     {k.priced && !d.masked && <label className="check"><input type="checkbox" checked={showPrice} onChange={(e) => setShowPrice(e.target.checked)} />打印价格</label>}
+     {k.owe && d.party_balance !== undefined && <label className="check"><input type="checkbox" checked={showDebt} onChange={(e) => setShowDebt(e.target.checked)} />打印当前累计欠款</label>}
+   </>
+@@ -94,20 +58,8 @@
+     <span>{k.due} <b>{money(d.total)}</b>{!slip && !even && `（${capital(d.total)}）`}</span>{k.owe && <span>已结 {money(d.status === 'done' ? d.settled : d.paid)}</span>}{k.owe && d.status === 'done' && big(d.open).gt(0) && <span>未结 {money(d.open)}</span>}
+     {showDebt && <span>当前累计欠款 {money(d.party_balance)}</span>}
+   </>
+-  const printed = async () => {
+-    if (!can(k.module + '.view')) return
+-    try {
+-      const updated = await post<Row>(`/docs/${id}/act`, { do: 'printed' })
+-      // 记次返回最新单据。立即显示服务器确认的次数，重新打开详情和列表时再复核。
+-      const detail = `/docs/${id}`
+-      client.setQueryData([detail, null], updated)
+-      void client.invalidateQueries({ predicate: (q) => q.queryKey[0] === '/docs' || q.queryKey[0] === detail, refetchType: 'none' })
+-    } catch {
+-      toast('打印已提交，但未能确认打印次数。请先检查出纸情况。', 'bad')
+-    }
+-  }
+   return (
+-    <Frame title={`${name} ${d.no}`} paper={slip ? `slip ${size}` : size} bar={bar} onPrint={printed}>
++    <Frame title={`${name} ${d.no}`} paper={slip ? `slip ${size}` : size} bar={bar} doc={Number(id)}>
+       {css}
+       <h1>{title}</h1><h2>{name}{d.status === 'draft' && '（未审核）'}{d.status === 'void' && '（已作废）'}</h2>
+       {slip ? <>
+@@ -137,11 +89,10 @@
+ }
+
+ export function PrintStatement() {
+-  usePrintRoute()
+   const { id } = useParams(), { today, company } = useMe(), [q, setQ] = useSearchParams()
+   const since = q.get('since') ?? today.slice(0, 8) + '01', until = q.get('until') ?? today
+   const { data: s, error } = useGet<Row>(`/parties/${id}/statement`, { since, until })
+-  if (error) return <Failed text={error.message} />
++  if (error) return <Empty text={error.message}><button className="btn" onClick={back}>关闭</button></Empty>
+   if (!s) return <Loading full />
+   const customer = s.party.kind === 'customer'
+   return (
+--- a/pages/product-kits.tsx
++++ b/pages/product-kits.tsx
+@@ -1,7 +1,8 @@
+ import { Eye, ImagePlus, Layers, Plus, ScanBarcode, Trash2 } from 'lucide-react'
+-import { useEffect, useMemo, useRef, useState } from 'react'
++import { useEffect, useMemo, useState } from 'react'
+ import { useSearchParams } from 'react-router'
+-import { api, ApiError, newKey, post, put, query, refresh, useFile, useGet, type Row } from '../api'
++import { api, device, ApiError, newKey, post, put, query, refresh, useFile, useGet, type Row } from '../api'
++import { Scan } from '../harmony'
+ import { big, money, plain, price, qty } from '../format'
+ import { useMe } from '../session'
+ import { ask, Badge, Combo, Empty, Field, FormSheet, List, Loading, Num, Page, Pick, Search, Sheet, Text, toast, useFilters, useNarrow, useSame, useSubmit } from '../ui'
+@@ -62,24 +63,6 @@
+ }
+
+ /** 手机拍的照片先缩到 900 像素再传，沿用商品图片压缩口径。 */
+-async function shrink(file: File): Promise<Blob> {
+-  const img = await createImageBitmap(file).catch(() => null)
+-  if (!img) throw new Error('打不开这张图片，请换 JPG、PNG 或 WebP')
+-  try {
+-    const k = Math.min(1, 900 / Math.max(img.width, img.height))
+-    const c = document.createElement('canvas')
+-    c.width = Math.round(img.width * k)
+-    c.height = Math.round(img.height * k)
+-    const g = c.getContext('2d')!
+-    g.fillStyle = '#fff'
+-    g.fillRect(0, 0, c.width, c.height)
+-    g.drawImage(img, 0, 0, c.width, c.height)
+-    return await new Promise((ok, bad) => c.toBlob((b) => (b ? ok(b) : bad(new Error('图片处理失败'))), 'image/jpeg', 0.82))
+-  } finally {
+-    img.close()
+-  }
+-}
+-
+ function KitPhotoView({ id, title }: { id: number | null | undefined; title: string }) {
+   const src = useKitImageUrl(id)
+   const [broken, setBroken] = useState(false)
+@@ -127,15 +110,18 @@
+   onUploading: (busy: boolean) => void
+ }) {
+   const src = useKitImageUrl(image)
+-  const picker = useRef<HTMLInputElement>(null)
+   const [broken, setBroken] = useState(false)
+   const [preview, setPreview] = useState(false)
+   useEffect(() => setBroken(false), [src])
+
+-  const [upload, loading] = useSubmit(async (file: File) => {
+-    const res = await api<{ id: number }>('POST', '/files', await shrink(file))
+-    onChange(res.id)
+-    toast('图片已上传')
++  const [upload, loading] = useSubmit(async (source: 'album' | 'camera') => {
++    try {
++      const res = await device('photo', source, '/files', 'POST')
++      onChange(res.id)
++      toast('图片已上传')
++    } catch (e) {
++      if (!(e instanceof ApiError && e.status === 499)) throw e
++    }
+   })
+
+   useEffect(() => {
+@@ -150,7 +136,7 @@
+           type="button"
+           aria-label={image ? '预览套餐图片' : '选择套餐图片'}
+           disabled={loading}
+-          onClick={() => (image && src && !broken ? setPreview(true) : picker.current?.click())}
++          onClick={() => (image && src && !broken ? setPreview(true) : upload('album'))}
+         >
+           {image && src && !broken ? (
+             <img src={src} alt={title ? `${title}图片` : '套餐图片'} onError={() => setBroken(true)} />
+@@ -161,9 +147,10 @@
+           )}
+         </button>
+         <span className="row" style={{ gap: 6 }}>
+-          <button type="button" className="btn tiny" disabled={loading} onClick={() => picker.current?.click()}>
++          <button type="button" className="btn tiny" disabled={loading} onClick={() => upload('album')}>
+             {loading ? '上传中…' : image ? '换一张' : '上传图片'}
+           </button>
++          <button type="button" className="btn tiny" disabled={loading} onClick={() => upload('camera')}>拍照</button>
+           {image && src && !broken && (
+             <button type="button" className="btn tiny" disabled={loading} onClick={() => setPreview(true)}>
+               <Eye size={14} />
+@@ -176,13 +163,6 @@
+             </button>
+           )}
+         </span>
+-        <input
+-          ref={picker}
+-          hidden
+-          type="file"
+-          accept="image/*"
+-          onChange={(e) => e.target.files?.[0] && (upload(e.target.files[0]), (e.target.value = ''))}
+-        />
+       </div>
+       {preview && image && <ImagePreview id={image} title={title} onClose={() => setPreview(false)} />}
+     </>
+@@ -269,7 +249,7 @@
+       sub={!manage && <Badge tone="main">只读适用套餐</Badge>}
+       actions={
+         <>
+-          <button className="btn" onClick={() => setScanOpen(true)}>
++          <button className="btn" aria-label="按条码找" onClick={() => setScanOpen(true)}>
+             <ScanBarcode size={16} />
+             {small ? '' : '按条码找'}
+           </button>
+@@ -483,7 +463,8 @@
+         }}
+       >
+         <Field label="套餐条码" must>
+-          <Text value={code} maxLength={40} autoFocus placeholder="扫码枪扫描或输入条码后回车" onChange={setCode} />
++          <div className="row"><Text value={code} maxLength={40} autoFocus placeholder="扫码枪扫描或输入条码后回车" onChange={setCode} />
++            <Scan compact disabled={busy} accept={setCode} /></div>
+         </Field>
+         {err && (
+           <div className="note-bar bad" role="alert" style={{ borderRadius: 8 }}>
+@@ -935,7 +916,8 @@
+           <Text value={f.code} maxLength={40} onChange={set('code')} />
+         </Field>
+         <Field label="条码" hint="不能与商品条码重复">
+-          <Text value={f.barcode} maxLength={40} placeholder="可用扫码枪扫" onChange={set('barcode')} onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()} />
++          <div className="row"><Text value={f.barcode} maxLength={40} placeholder="可用扫码枪扫" onChange={set('barcode')} onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()} />
++            <Scan compact accept={set('barcode')} /></div>
+         </Field>
+         <Field label="分类">
+           <Pick value={f.category} empty="未分类" onChange={set('category')} options={catOptions} />
+@@ -951,6 +933,7 @@
+       <div className="wide stack">
+         <div className="row" style={{ justifyContent: 'space-between' }}>
+           <h3>组成商品（按基本单位）</h3>
++          <Scan compact accept={scanProduct} />
+           <span className="mute" style={{ fontSize: 12.5 }}>
+             共 {items.length} 项{totals.minSum.gt(0) ? ` · 最低价合计 ${money(totals.minSum.toString())}` : ''}
+           </span>
+--- a/pages/products.tsx
++++ b/pages/products.tsx
+@@ -1,20 +1,14 @@
+-import { Scan } from '../mobile'
++import { photoURL } from '../host'
++import { Scan } from '../harmony'
+ import { Download, ImagePlus, Package, Pencil, Plus, Trash2, Upload } from 'lucide-react'
+-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
++import { lazy, Suspense, useEffect, useState } from 'react'
+ import { useSearchParams } from 'react-router'
+-import { api, ApiError, download, post, put, refresh, useFile, useGet, type Row } from '../api'
++import { api, device, ApiError, download, post, put, refresh, useGet, type Row } from '../api'
+ import { big, money, packed, plain, price, qty } from '../format'
+ import { useMe } from '../session'
+ import { Badge, Empty, Field, FormSheet, List, Loading, Menu, Num, Page, Pick, Search, Sheet, Text, toast, useFilters, useNarrow, useSubmit } from '../ui'
+
+-export function Thumb({ id }: { id: number | null }) {
+-  const src = useFile(id)
+-  return id ? <img className="thumb" src={src} alt="" loading="lazy" /> : <span className="thumb"><Package size={18} /></span>
+-}
+-
+-function Photo({ id }: { id: number }) {
+-  return <img src={useFile(id)} alt="商品图片" />
+-}
++export const Thumb = ({ id }: { id: number | null }) => (id ? <img className="thumb" src={photoURL(id)} alt="" loading="lazy" /> : <span className="thumb"><Package size={18} /></span>)
+
+ const ProductBatch = lazy(() => import('../features/product-batch'))
+
+@@ -42,7 +36,7 @@
+           {change && <button className="new link" onClick={() => setGroupForm(true)}>管理分类</button>}
+         </div>
+         <div className="card">
+-          <div className="filters"><Search value={f.q} onChange={(q) => set({ q })} placeholder="搜名称、编号、条码、拼音首字母" /><Scan onCode={(q) => set({ q })} /><div className="chips"><button className={`chip ${f.active === '1' ? 'on' : ''}`} onClick={() => set({ active: '1' })}>在用</button><button className={`chip ${f.active === '1' ? '' : 'on'}`} onClick={() => set({ active: '0' })}>已停用</button></div></div>
++          <div className="filters"><Search value={f.q} onChange={(q) => set({ q })} placeholder="搜名称、编号、条码、拼音首字母" /><Scan accept={q => set({ q })} /><div className="chips"><button className={`chip ${f.active === '1' ? 'on' : ''}`} onClick={() => set({ active: '1' })}>在用</button><button className={`chip ${f.active === '1' ? '' : 'on'}`} onClick={() => set({ active: '0' })}>已停用</button></div></div>
+           <List data={data} onRow={(r) => show(String(r.id))} onPage={(n) => set({ page: String(n) })} empty={f.q || f.category ? '没有找到商品' : '还没有商品'}
+             emptyAction={change && !f.q && !f.category && <span className="row"><button className="btn main" onClick={() => show('new')}>新建第一个商品</button><button className="btn" onClick={() => setLoad(true)}>从 Excel 导入</button></span>}
+             columns={[
+@@ -90,8 +84,7 @@
+   const homes = useGet(p ? null : '/warehouses'), groups = useGet('/categories'), [group, setGroup] = useState<string | null>(null)
+   const set = (k: keyof typeof f) => (v: string) => setF((o) => ({ ...o, [k]: v }))
+   const edit = (i: number, x: Partial<Unit>) => setUnits(units.map((u, n) => (n === i ? { ...u, ...x } : u)))
+-  const picker = useRef<HTMLInputElement>(null)
+-  const [upload, loading] = useSubmit(async (file: File) => setImage((await api('POST', '/files', await shrink(file))).id))
++  const [upload, loading] = useSubmit(async (source: string) => setImage((await device('photo', source, '/files', 'POST')).id))
+   const warehouse = open.warehouse || homes.data?.rows[0]?.id
+   const save = async () => {
+     if (!f.name.trim()) throw new Error('请填商品名称')
+@@ -116,7 +109,7 @@
+       <div className="wide grid three">
+         <Field label="商品名称" must><Text value={f.name} maxLength={100} autoFocus={!p} onChange={set('name')} /></Field>
+         <Field label="规格"><Text value={f.spec} maxLength={100} placeholder="例如 550ml" onChange={set('spec')} /></Field>
+-        <Field label="条码"><div className="barcode-input"><Text value={f.barcode} maxLength={40} placeholder="可以用扫码枪扫" onChange={set('barcode')} onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()} /><Scan onCode={set('barcode')} /></div></Field>
++        <Field wide label="条码"><div className="line h-code"><Text value={f.barcode} maxLength={40} placeholder="可以用扫码枪扫" onChange={set('barcode')} onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()} /><Scan accept={set('barcode')} /></div></Field>
+         <Field label="分类">{group === null ? <span className="row" style={{ flexWrap: 'nowrap' }}><Pick value={f.category} empty="未分类" onChange={set('category')} options={(groups.data?.rows ?? []).map((c: Row) => [c.id, c.name])} /><button type="button" className="icon-btn" aria-label="新建分类" onClick={() => setGroup('')}><Plus size={17} /></button></span> : <Text value={group} autoFocus placeholder="新分类的名字" maxLength={40} onChange={setGroup} />}</Field>
+         <Field label="品牌"><Text value={f.brand} maxLength={40} onChange={set('brand')} /></Field>
+         <Field label="商品编号" hint={p ? undefined : '不填会自动编'}><Text value={f.code} maxLength={40} onChange={set('code')} /></Field>
+@@ -134,7 +127,7 @@
+           <div className="unit-row" key={i}>
+             <Field label="大单位"><Text value={u.name} maxLength={10} placeholder="箱" onChange={(v) => edit(i, { name: v })} /></Field>
+             <Field label={`等于几${f.unit}`}><Num places={6} value={u.factor} onChange={(factor) => edit(i, { factor })} /></Field>
+-            <Field label="条码"><div className="barcode-input"><Text value={u.barcode} maxLength={40} onChange={(barcode) => edit(i, { barcode })} onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()} /><Scan onCode={(barcode) => edit(i, { barcode })} /></div></Field>
++            <Field wide label="条码"><div className="line h-code"><Text value={u.barcode} maxLength={40} onChange={(barcode) => edit(i, { barcode })} onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()} /><Scan accept={barcode => edit(i, { barcode })} /></div></Field>
+             {cost && <Field label="进价"><Num places={4} value={u.buy_price} placeholder={big(f.buy_price).times(big(u.factor)).round(4).toString()} onChange={(buy_price) => edit(i, { buy_price })} /></Field>}
+             <Field label="批发价"><Num places={4} value={u.trade_price} placeholder={big(f.trade_price).times(big(u.factor)).round(4).toString()} onChange={(trade_price) => edit(i, { trade_price })} /></Field>
+             <Field label="零售价"><Num places={4} value={u.retail_price} placeholder={big(f.retail_price).times(big(u.factor)).round(4).toString()} onChange={(retail_price) => edit(i, { retail_price })} /></Field>
+@@ -148,35 +141,21 @@
+         {cost && <Field label="期初成本单价" hint="不填就用进价"><Num places={4} value={open.price} placeholder={f.buy_price} onChange={(v) => setOpen({ ...open, price: v })} /></Field>}
+         <Field label="放在哪个仓库"><Pick value={warehouse} onChange={(v) => setOpen({ ...open, warehouse: v })} options={(homes.data?.rows ?? []).map((w: Row) => [w.id, w.name])} /></Field>
+       </div>}
+-      <div className="photo"><button type="button" aria-label="选择图片" onClick={() => picker.current?.click()}>{image ? <Photo id={image} /> : <span className="blank"><ImagePlus size={22} /></span>}</button>
+-        <span><button type="button" className="btn tiny" disabled={loading} onClick={() => picker.current?.click()}>{loading ? '上传中…' : image ? '换一张' : '上传图片'}</button>{image && <button type="button" className="btn tiny" style={{ marginLeft: 6 }} onClick={() => setImage(null)}>删除</button>}</span>
+-        <input ref={picker} hidden type="file" accept="image/*" onChange={(e) => e.target.files?.[0] && (upload(e.target.files[0]), (e.target.value = ''))} /></div>
+-      <Field label="备注"><Text value={f.note} maxLength={500} onChange={set('note')} /></Field>
++      <div className="wide photo h-photo"><button type="button" aria-label="选择图片" onClick={() => upload('album')}>{image ? <img src={photoURL(image)} alt="商品图片" /> : <span className="blank"><ImagePlus size={22} /></span>}</button>
++        <span><button type="button" className="btn tiny" disabled={loading} onClick={() => upload('album')}>{loading ? '上传中…' : image ? '换一张' : '上传图片'}</button>{image && <button type="button" className="btn tiny" style={{ marginLeft: 6 }} onClick={() => setImage(null)}>删除</button>}</span>
++        <button type="button" className="btn tiny" disabled={loading} onClick={() => upload('camera')}>拍照</button></div>
++      <Field wide label="备注"><Text value={f.note} maxLength={500} onChange={set('note')} /></Field>
+       {p && <Stocks p={p} />}
+     </FormSheet>
+   )
+ }
+
+-/** 手机拍的照片先缩到 900 像素再传 */
+-async function shrink(file: File): Promise<Blob> {
+-  const img = await createImageBitmap(file).catch(() => null)
+-  if (!img) throw new Error('打不开这张图片，请换 JPG 或 PNG')
+-  const k = Math.min(1, 900 / Math.max(img.width, img.height)), c = document.createElement('canvas')
+-  c.width = Math.round(img.width * k)
+-  c.height = Math.round(img.height * k)
+-  const g = c.getContext('2d')!
+-  g.fillStyle = '#fff'
+-  g.fillRect(0, 0, c.width, c.height)
+-  g.drawImage(img, 0, 0, c.width, c.height)
+-  return new Promise((ok, bad) => c.toBlob((b) => (b ? ok(b) : bad(new Error('图片处理失败'))), 'image/jpeg', 0.82))
+-}
+-
+ export function Import({ title, path, kind, onClose }: { title: string; path: string; kind?: string; onClose: () => void }) {
+-  const [bad, setBad] = useState<string[]>([]), input = useRef<HTMLInputElement>(null)
+-  const [send, busy] = useSubmit(async (file: File) => {
++  const [bad, setBad] = useState<string[]>([])
++  const [send, busy] = useSubmit(async () => {
+     setBad([])
+     try {
+-      const r = await api('POST', `${path}/import${kind ? `?kind=${kind}` : ''}`, file)
++      const r = await device('import', '', `${path}/import${kind ? `?kind=${kind}` : ''}`, 'POST')
+       await refresh()
+       toast(`导入了 ${r.count} 条`)
+       onClose()
+@@ -190,8 +169,7 @@
+     <Sheet title={title} onClose={onClose}>
+       <div className="steps" style={{ counterReset: 's' }}>
+         <div className="line"><span>1. 下载模板，按表头填好</span><button className="btn tiny" onClick={() => get()}><Download size={14} />下载模板</button></div>
+-        <div className="line"><span>2. 选填好的文件导入</span><button className="btn main tiny" disabled={busy} onClick={() => input.current?.click()}><Upload size={14} />{busy ? '导入中…' : '选择文件'}</button></div>
+-        <input ref={input} hidden type="file" accept=".xlsx" onChange={(e) => e.target.files?.[0] && (send(e.target.files[0]), (e.target.value = ''))} />
++        <div className="line"><span>2. 选填好的文件导入</span><button className="btn main tiny" disabled={busy} onClick={() => send()}><Upload size={14} />{busy ? '导入中…' : '选择文件'}</button></div>
+         <p className="mute">一次最多 5000 行。有一行不对就整批不导入，改好再传。</p>
+         {bad.length > 0 && <div className="note-bar bad" role="alert" style={{ borderRadius: 8 }}><b>有 {bad.length} 处要改：</b>{bad.slice(0, 30).map((b) => <div key={b}>{b}</div>)}{bad.length > 30 && <div>……</div>}</div>}
+       </div>
+--- a/pages/retail.tsx
++++ b/pages/retail.tsx
+@@ -1,7 +1,7 @@
+-import { ExternalLink, ReceiptText, RotateCcw, ShoppingCart } from 'lucide-react'
++import { ReceiptText, RotateCcw, ShoppingCart } from 'lucide-react'
+ import { useEffect, useState } from 'react'
+ import { Link, useSearchParams } from 'react-router'
+-import { inApp } from '../native'
++import { useRecovery } from '../harmony'
+ import { canApproveSale } from '../features/retail/model'
+ import { PosWorkspace } from '../features/retail/PosWorkspace'
+ import '../features/retail/retail.css'
+@@ -13,6 +13,7 @@
+ export default function Retail() {
+   const me = useMe()
+   const canCheckout = canApproveSale(me), canRefund = canApproveSale(me, 'sale_return')
++  const prefsReady = useRecovery(canCheckout ? 'pos' : '')
+   const [search, setSearch] = useSearchParams()
+   const [tab, setTab] = useState<'pos' | 'tickets'>(() =>
+     search.get('tab') === 'tickets' || !canCheckout ? 'tickets' : 'pos',
+@@ -46,12 +47,11 @@
+               小票记录
+             </button>
+           </div>
+-          {canCheckout && !inApp && <Link className="btn" to="/retail" target="_blank" rel="noopener"><ExternalLink size={15} />独立窗口</Link>}
+           <Link className="btn" to="/retail/returns"><RotateCcw size={15} />零售退货</Link>
+         </>
+       )}
+     >
+-      {canCheckout && (
++      {canCheckout && prefsReady && (
+         <div hidden={tab !== 'pos'}>
+           <PosWorkspace key={`${me.company.id}:${me.account.id}:${me.company.edition}:${me.company.generation}`} onReturn={canRefund ? setRetSrc : undefined} />
+         </div>
+--- a/pages/stock.tsx
++++ b/pages/stock.tsx
+@@ -1,4 +1,4 @@
+-import { Scan } from '../mobile'
++import { Scan } from '../harmony'
+ import { Download } from 'lucide-react'
+ import { lazy, Suspense, useState } from 'react'
+ import { canUseRestock } from '../features/restock/model'
+@@ -18,12 +18,12 @@
+   const data = useGet('/stock', { ...f, page, size: 30 }), homes = useGet('/warehouses'), groups = useGet('/categories'), d = data.data
+   const [save] = useSubmit(() => download('/export/stock', f))
+   return (
+-    <Page title="库存查询" actions={<>{canRestock && <button className="btn main" onClick={() => setRestock(true)} aria-label="低库存补货">{small ? '补货' : '低库存补货'}</button>}<Link className="btn" to="/stock/moves">出入流水</Link><button className="btn" onClick={() => save()}><Download size={16} />{!small && '导出'}</button></>}>
++    <Page title="库存查询" actions={<>{canRestock && <button className="btn main" onClick={() => setRestock(true)} aria-label="低库存补货">{small ? '补货' : '低库存补货'}</button>}<Link className="btn" to="/stock/moves">出入流水</Link><button className="btn" aria-label="导出" onClick={() => save()}><Download size={16} />{!small && '导出'}</button></>}>
+       {canRestock && restock && <Suspense fallback={<div role="status">正在载入补货单…</div>}>
+         <Restock initialQuery={f.q} initialWarehouse={Number(f.warehouse) || undefined} initialCategory={Number(f.category) || undefined} onClose={() => setRestock(false)} />
+       </Suspense>}
+       <div className="card">
+-        <div className="filters"><Search value={f.q} onChange={(q) => set({ q })} placeholder="搜名称、编号、条码、拼音首字母" /><Scan onCode={(q) => set({ q })} />
++        <div className="filters"><Search value={f.q} onChange={(q) => set({ q })} placeholder="搜名称、编号、条码、拼音首字母" /><Scan accept={q => set({ q })} />
+           {(homes.data?.rows.length ?? 0) > 1 && <Pick aria-label="仓库" value={f.warehouse} empty="全部仓库" onChange={(warehouse) => set({ warehouse })} options={homes.data.rows.map((w: Row) => [w.id, w.name])} />}
+           {(groups.data?.rows.length ?? 0) > 0 && <Pick aria-label="分类" value={f.category} empty="全部分类" onChange={(category) => set({ category })} options={groups.data.rows.map((c: Row) => [c.id, c.name])} />}
+           <div className="chips">{[['', '全部'], ['low', '不足'], ['have', '有货'], ['zero', '没货'], ['minus', '负数']].map(([v, t]) => <button key={v} className={`chip ${f.state === v ? 'on' : ''}`} onClick={() => set({ state: v })}>{t}</button>)}</div></div>
+--- a/pages/vendor.tsx
++++ b/pages/vendor.tsx
+@@ -1,6 +1,7 @@
++import { Link } from 'react-router'
+ import { KeyRound, LogOut, Plus, Upload } from 'lucide-react'
+ import { useState } from 'react'
+-import { api, post, put, query, refresh, useGet, type Row } from '../api'
++import { device, post, put, query, refresh, useGet, type Row } from '../api'
+ import { iso, time } from '../format'
+ import type { Me } from '../session'
+ import { leave } from '../shell'
+@@ -12,7 +13,7 @@
+   const state = (r: Row) => (r.frozen ? <Badge tone="bad">已暂停</Badge> : r.expires < today ? <Badge tone="warn">已到期</Badge> : <Badge tone="ok">使用中</Badge>)
+   const tabs = <div className="chips"><button className={`chip ${pages ? '' : 'on'}`} onClick={() => set({ tab: '' })}>企业</button><button className={`chip ${pages ? 'on' : ''}`} onClick={() => set({ tab: 'pages' })}>页面版本</button></div>
+   return (
+-    <Page title="厂商后台" sub={tabs} actions={<>{me.companies.length > 0 && <a className="btn" href="/">进入我的企业</a>}<button className="btn" onClick={leave}><LogOut size={16} />退出</button><button className="btn" onClick={() => setForm('reset')}><KeyRound size={16} />重设密码</button>{!pages && <button className="btn main" onClick={() => setForm('new')}><Plus size={16} />开通企业</button>}</>}>
++    <Page title="厂商后台" sub={tabs} actions={<>{me.companies.length > 0 && <Link className="btn" to="/">进入我的企业</Link>}<button className="btn" onClick={leave}><LogOut size={16} />退出</button><button className="btn" onClick={() => setForm('reset')}><KeyRound size={16} />重设密码</button>{!pages && <button className="btn main" onClick={() => setForm('new')}><Plus size={16} />开通企业</button>}</>}>
+       {pages ? <Bundles /> : <div className="card"><div className="filters"><Search value={f.q} onChange={(q) => set({ q })} placeholder="搜企业、老板、手机号、备注" /></div>
+         <List data={data} onRow={setForm} onPage={(n) => set({ page: String(n) })} empty="还没有企业" columns={[{ title: '企业', show: (r) => <>{r.name}<span className="sub">编号 {r.id}</span></> }, { title: '老板', show: (r) => <>{r.owner_name}<span className="sub">{r.phone}</span></> }, { title: '账号数', num: true, show: (r) => r.seats }, { title: '到期', show: (r) => r.expires }, { title: '状态', show: state }, { title: '备注', show: (r) => r.note }, { title: '开通时间', show: (r) => r.created_at.slice(0, 10) }]}
+           card={(r) => <><div className="line"><b className="ell">{r.name}</b>{state(r)}</div><div className="line soft"><small>{r.owner_name} {r.phone}</small><small>{r.seats} 个账号，到 {r.expires}</small></div></>} /></div>}
+@@ -22,7 +23,7 @@
+ }
+
+ const STATES: Record<string, [string, string]> = { draft: ['草稿', ''], pilot: ['试点', 'warn'], live: ['全部发布', 'ok'], withdrawn: ['已撤回', 'bad'] }
+-const PLATFORMS: Record<string, string> = { web: '网页', ios: 'iOS', android: '安卓', desktop: 'Windows' }
++const PLATFORMS: Record<string, string> = { web: '网页', ios: 'iOS', android: '安卓', desktop: 'Windows', harmony: '鸿蒙' }
+
+ /**
+  * 远程下发的页面：传上打好、签好名的包（草稿），先发给几家企业试点，看着在用的人数和失败次数没问题再全部发布。
+@@ -51,15 +52,14 @@
+ }
+
+ function UploadBundle({ onClose }: { onClose: () => void }) {
+-  const [file, setFile] = useState<File | null>(null), [note, setNote] = useState('')
++  const [note, setNote] = useState('')
+   return (
+-    <FormSheet title="上传页面" save="上传" onClose={onClose} onSave={async () => {
+-      if (!file) throw new Error('请选择打好的页面包（.zip）')
+-      const r = await api('POST', '/vendor/bundles' + query({ note }), new Blob([file], { type: 'application/zip' }))      // 整个包原样传上去
++    <FormSheet title="上传页面" save="选择并上传" onClose={onClose} onSave={async () => {
++      const r = await device('uploadBundle', '', '/vendor/bundles' + query({ note }), 'POST')
+       toast(`已上传 ${r.version}，现在是草稿，试点或发布后才有人用`)
+     }}>
+       <p className="wide soft">用 make bundle 打包、离线签名后，选 .lab 里的 bundle-版本号.zip。</p>
+-      <Field label="页面包" must wide><input className="input" type="file" accept=".zip,application/zip" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></Field>
++      <p className="wide soft">选择后即上传到服务器，需另行发布。此处管理其他端的页面。鸿蒙页面通过安装包升级。</p>
+       <Field label="备注" wide><Text value={note} maxLength={200} placeholder="这一版改了什么" onChange={setNote} /></Field>
+     </FormSheet>
+   )
+@@ -73,7 +73,7 @@
+     const pilot = to === 'pilot', companies = pilot ? ids.split(/[,，、\s]+/).filter(Boolean).map(Number) : []
+     if (companies.some((n) => !Number.isInteger(n) || n <= 0)) throw new Error('企业编号填数字，用逗号隔开')
+     if (pilot && !companies.length) throw new Error('试点要填至少一家企业的编号')
+-    if (to === 'live' && !(await ask({ title: `把 ${r.version} 发布给所有企业？`, body: '网页在换页时、App 在下次打开时换上这一版。', ok: '全部发布' }))) return
++    if (to === 'live' && !(await ask({ title: `把 ${r.version} 发布给所有企业？`, body: '网页在换页时、支持页面更新的客户端在下次打开时换上这一版。鸿蒙不受影响。', ok: '全部发布' }))) return
+     if (to === 'withdrawn' && !(await ask({ title: `撤回 ${r.version}？`, body: '正在用这一版的网页和 App 会马上退回别的版本。', ok: '撤回', danger: true }))) return
+     await put(`/vendor/bundles/${r.version}`, pilot ? { state: to, companies, note } : { state: to, note })
+     await refresh()
+--- a/session.tsx
++++ b/session.tsx
+@@ -1,6 +1,5 @@
+-import { createContext, useContext, useLayoutEffect, type ReactNode } from 'react'
++import { createContext, useContext, type ReactNode } from 'react'
+ import { useGet } from './api'
+-import { changeServer, noBars, serverEditable } from './native'
+ import { tillMidnight } from './format'
+ import { Loading } from './ui'
+
+@@ -23,14 +22,9 @@
+ export function Session({ children }: { children: (me: Me | null) => ReactNode }) {
+   const { data, isPending, error, refetch } = useGet<Me | null>('/me', undefined, { stale: 60_000, every: (d) => (d?.company ? tillMidnight(d.company.now) : false) })
+   if (isPending) return <Loading full />
+-  if (error && error.status !== 401) return <SessionError message={error.message} retry={refetch} />
++  if (error && error.status !== 401) return <div className="center-page"><p>{error.message}</p><button className="btn" onClick={() => refetch()}>重试</button></div>
+   const me = error ? null : data ?? null
+   return <Box.Provider value={me}>{children(me)}</Box.Provider>
+-}
+-
+-function SessionError({ message, retry }: { message: string; retry: () => void }) {
+-  useLayoutEffect(noBars, [])
+-  return <div className="center-page"><p>{message}</p><button className="btn" onClick={() => retry()}>重试</button>{serverEditable && <button className="btn" onClick={changeServer}>换服务器</button>}</div>
+ }
+
+ /** 进了企业以后才用：我是谁、能做什么。 */
+--- a/shell.tsx
++++ b/shell.tsx
+@@ -1,15 +1,11 @@
+-import { ArrowLeftRight, Boxes, ChartColumn, ChevronDown, ClipboardCheck, HandCoins, History, House, KeyRound, LayoutGrid, LogOut, Package, PackageMinus, PackagePlus, Plus, ReceiptText, Settings, ShoppingCart, Store, TrendingUp, Truck, Undo2, UserCog, Users, Wallet, type LucideIcon } from 'lucide-react'
+-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+-import type { ExitGuard } from './use-exit-guard'
+-import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
+-import { client, logout, post } from './api'
+-import { left, renewFace, turnOffFace, turnOnFace } from './face'
+-import { Reminders } from './mobile'
+-import { appVersion, BACK, canGoBack, bars, face, faceName, nativeBars, setTabs, useBack, useTabClick, type FaceKind, type Tab } from './native'
+ import { businessPages } from './features/business-pages'
++import { Access, NativeTabs } from './harmony'
++import { ArrowLeftRight, Boxes, ChartColumn, ChevronDown, ClipboardCheck, HandCoins, History, House, KeyRound, LogOut, Package, PackageMinus, PackagePlus, Plus, ReceiptText, Settings, ShoppingCart, Store, TrendingUp, Truck, Undo2, UserCog, Users, Wallet, type LucideIcon } from 'lucide-react'
++import { useState } from 'react'
++import { Link, NavLink, Outlet, useLocation } from 'react-router'
++import { post } from './api'
+ import { useMe } from './session'
+-import { Badge, Field, FormSheet, Menu, Page, Sheet, Text, Toggle, toast, useNarrow } from './ui'
+-import { native } from './update'
++import { Badge, Field, FormSheet, Menu, Page, Sheet, Text, toast, useNarrow } from './ui'
+
+ type Item = { to: string; name: string; icon: LucideIcon; perm?: string[] }
+
+@@ -70,66 +66,42 @@
+ ]
+
+ export async function leave() {
+-  left.mark()      // 登录页就不自动弹面容 ID 了
+-  await logout()
+-  client.clear()
+-  location.replace('/')
++  try { await post('/logout') } catch (e) { toast((e as Error).message, 'bad') }
+ }
+
+-export async function changeCompany(company: number) {
+-  try {
+-    await post('/choose', { company })
+-    client.clear()
+-    location.replace('/')
+-  } catch (e) {
+-    toast(e instanceof Error ? e.message : '未能切换企业，请重试', 'bad')
+-  }
++async function change(company: number) {
++  try { await post('/choose', { company }) } catch (e) { toast((e as Error).message, 'bad') }
+ }
+
+ export function Shell() {
+-  const guard = useRef<(() => boolean) | null>(null)
+   const small = useNarrow(), { pathname } = useLocation(), { company, companies, invites, account, today } = useMe(), nav = useNav()
+   const [pass, setPass] = useState(false)
+   const left = Math.round((+new Date(company.expires) - +new Date(today)) / 86400000)
+-  const writing = /\/new$|\/edit$/.test(pathname), go = useNavigate()
+-  // 每换一页先给原生栏一套完整的默认值：有导航栏，除了首页都有返回，标题等页面加载出来再填。页面没加载出来、出了错，也退得回去
+-  useLayoutEffect(() => bars({ nav: true, title: '', back: pathname !== '/' }), [pathname])
+-  useBack(BACK.route, () => {
+-    if (canGoBack()) go(-1)
+-    else go('/', { replace: true })
+-    return true
+-  })
++  const writing = /\/new$|\/edit$/.test(pathname)
+   return (
+-    <div className="shell" onClickCapture={(event) => {
+-      if (!guard.current || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+-      const link = event.target instanceof Element && event.target.closest<HTMLAnchorElement>('a[href]')
+-      if (!link || link.target === '_blank' || link.hasAttribute('download') || link.pathname === pathname) return
+-      if (guard.current()) {
+-        event.preventDefault()
+-        event.stopPropagation()
+-      }
+-    }}>
++    <div className="shell">
+       {!small && (
+         <aside className="side">
+           <div className="side-top">
+             {companies.length > 1 || invites.length > 0
+-              ? <Menu className="brand" button={<><img src="/icon.svg" alt="" /><span className="ell">{company.name}</span><ChevronDown size={15} /></>}>{() => <>{companies.map((c) => <button key={c.id} onClick={() => changeCompany(c.id)}>{c.name}{c.id === company.id && '（当前）'}</button>)}{invites.map((c) => <a key={c.id} href="/choose">{c.name} <Badge tone="main">邀请你加入</Badge></a>)}</>}</Menu>
+-              : <Link className="brand" to="/" style={{ color: 'inherit' }}><img src="/icon.svg" alt="" /><span className="ell">{company.name}</span></Link>}
++              ? <Menu className="brand" button={<><img src="./icon.svg" alt="" /><span className="ell">{company.name}</span><ChevronDown size={15} /></>}>{() => <>{companies.map((c) => <button key={c.id} onClick={() => change(c.id)}>{c.name}{c.id === company.id && '（当前）'}</button>)}{invites.map((c) => <Link key={c.id} to="/choose">{c.name} <Badge tone="main">邀请你加入</Badge></Link>)}</>}</Menu>
++              : <Link className="brand" to="/" style={{ color: 'inherit' }}><img src="./icon.svg" alt="" /><span className="ell">{company.name}</span></Link>}
+             <CreateMenu />
+           </div>
+           <nav>{nav.map((g, i) => <div key={i}>{g.title && <h3>{g.title}</h3>}{g.items.map((x) => <NavLink key={x.to} to={x.to} end={x.to === '/' || x.to === '/stock' || x.to === '/retail'}><x.icon size={17} />{x.name}</NavLink>)}</div>)}</nav>
+           <div className="side-foot">
+             <Menu className="who" button={<><span className="face">{company.member.name.slice(0, 1)}</span><span className="ell">{company.member.name}<small>{company.member.role_name}</small></span></>}>
+-              {(close) => <><Reminders /><button onClick={() => (close(), setPass(true))}><KeyRound size={16} />修改密码</button>{account.vendor && <a href="/vendor"><Store size={16} />厂商后台</a>}<button onClick={leave}><LogOut size={16} />退出登录</button></>}
++              {(close) => <><Link to="/more"><Settings size={16} />更多和设备</Link><button onClick={() => (close(), setPass(true))}><KeyRound size={16} />修改密码</button>{account.vendor && <Link to="/vendor"><Store size={16} />厂商后台</Link>}<button onClick={leave}><LogOut size={16} />退出登录</button></>}
+             </Menu>
+           </div>
+         </aside>
+       )}
+       <div className="main">
++        {small && pathname === '/' && <div className="h-identity"><span className="ell">{company.name}</span><small>{company.member.name} · {company.member.role_name}</small></div>}
+         {left <= 15 && <div className={`note-bar ${left <= 3 ? 'bad' : ''}`}>使用期到 {company.expires}，还剩 {left} 天，请联系客服续费。</div>}
+-        <Outlet context={guard} key={pathname.startsWith('/docs/') || pathname.startsWith('/parties/') ? pathname : undefined} />
++        <Outlet key={pathname.startsWith('/docs/') || pathname.startsWith('/parties/') ? pathname : undefined} />
+       </div>
+-      {small && !writing && (nativeBars ? <NativeTabs guard={guard} /> : <Tabs />)}
++      {small && !writing && <Tabs />}
+       {pass && <Password onClose={() => setPass(false)} />}
+     </div>
+   )
+@@ -146,50 +118,16 @@
+   const { can } = useMe()
+   const [open, setOpen] = useState(false)
+   const list = CREATE.filter(([, , , p]) => can(p))
+-  const docs = can('sale.view') ? 'sale' : can('buy.view') ? 'purchase' : 'stock_in'
++  const docs = can('sale.view') ? 'sale' : can('buy.view') ? 'purchase' : can('stock.view') ? 'stock_in' : ''
+   return (
+-    <nav className="tabs">
+-      <NavLink to="/" end><House size={21} />首页</NavLink>
+-      <NavLink to={`/docs/${docs}`} className={({ isActive }) => (isActive || location.pathname.startsWith('/doc') ? 'active' : '')}><ReceiptText size={21} />单据</NavLink>
+-      {list.length ? <button className="go" onClick={() => setOpen(true)}><span><Plus size={24} /></span>开单</button> : <NavLink to="/products"><Package size={21} />商品</NavLink>}
+-      <NavLink to={can('stock.view') ? '/stock' : '/products'}><Boxes size={21} />库存</NavLink>
+-      <NavLink to="/more"><LayoutGrid size={21} />更多</NavLink>
++    <>
++      <NativeTabs docs={docs} products={useNav().some(g => g.items.some(i => i.to === '/products'))} stock={can('stock.view')} cash={can('cash.view')} create={!!list.length} onCreate={() => setOpen(true)} />
+       {open && <Sheet title="开什么单" onClose={() => setOpen(false)}><div className="more-grid">{list.map(([t, name, Icon]) => <Link key={t} to={`/docs/${t}/new`} onClick={() => setOpen(false)}><Icon size={24} />{name}</Link>)}</div></Sheet>}
+-    </nav>
++    </>
+   )
+ }
+
+-/** 手机 App 的底部标签：和 Tabs 一样的五个，画在原生标签栏上。“开单”还是弹出页面里的面板 */
+-function NativeTabs({ guard }: { guard: ExitGuard }) {
+-  const { can } = useMe()
+-  const go = useNavigate(), { pathname } = useLocation()
+-  const [open, setOpen] = useState(false)
+-  const list = CREATE.filter(([, , , p]) => can(p))
+-  const docs = can('sale.view') ? 'sale' : can('buy.view') ? 'purchase' : can('stock.view') ? 'stock_in' : ''
+-  const items: (Tab & { to: string })[] = [{ id: 'home', title: '首页', icon: 'house', to: '/' }]
+-  if (docs) items.push({ id: 'docs', title: '单据', icon: 'doc.text', to: `/docs/${docs}` })
+-  if (list.length) items.push({ id: 'create', title: '开单', icon: 'plus.circle.fill', to: '' })
+-  if (!list.length || !can('stock.view')) items.push({ id: 'products', title: '商品', icon: 'shippingbox', to: '/products' })
+-  if (can('stock.view')) items.push({ id: 'stock', title: '库存', icon: 'cube.box', to: '/stock' })
+-  items.push({ id: 'more', title: '更多', icon: 'square.grid.2x2', to: '/more' })
+-  const key = items.map((x) => x.id + x.to).join()
+-  // 选中哪个标签照着实际的标签配置算：单据详情也算“单据”，几个标签指向同一页时选第一个，找不到就都不选
+-  const tab = pathname === '/' ? 'home' : pathname.startsWith('/doc') ? 'docs' : items.find((x) => x.to && x.to !== '/' && pathname.startsWith(x.to))?.id ?? null
+-  useEffect(() => setTabs(items.map(({ id, title, icon }) => ({ id, title, icon }))), [key])      // eslint-disable-line react-hooks/exhaustive-deps
+-  useEffect(() => bars({ tabs: true, tab }), [tab])
+-  useEffect(() => () => bars({ tabs: false }), [])
+-  useTabClick((id) => {
+-    const x = items.find((i) => i.id === id)
+-    if (x?.id === 'create') (setOpen(true), bars({ tab }))      // “开单”只是弹面板，选中的标签还停在原处
+-    else if (x && x.to !== pathname) {
+-      if (guard.current?.()) bars({ tab })
+-      else go(x.to, { replace: x.to === '/' })
+-    }
+-  })
+-  return open ? <Sheet title="开什么单" onClose={() => setOpen(false)}><div className="more-grid">{list.map(([t, name, Icon]) => <Link key={t} to={`/docs/${t}/new`} onClick={() => setOpen(false)}><Icon size={24} />{name}</Link>)}</div></Sheet> : null
+-}
+-
+-/** 手机上的“更多”。最下面写着页面和 App 外壳的版本，客服问“用的哪一版”时看这里 */
++/** 手机上的“更多” */
+ export function More() {
+   const nav = useNav(), { company, companies, invites, account } = useMe()
+   const [pass, setPass] = useState(false)
+@@ -197,49 +135,25 @@
+     <Page title="更多">
+       <div className="card pad"><div className="line"><b>{company.name}</b><span className="soft">到期 {company.expires}</span></div><div className="line soft"><span>{company.member.name} · {company.member.role_name}</span><span>{account.phone}</span></div></div>
+       {nav.filter((g) => g.title).map((g) => <section className="card" key={g.title}><h2>{g.title}</h2><div className="more-grid">{g.items.map((x) => <Link key={x.to} to={x.to}><x.icon size={24} />{x.name}</Link>)}</div></section>)}
+-      <section className="card"><div className="more-grid" style={{ paddingTop: 12 }}>
+-        <Reminders />
++      <section className="card"><div className="more-grid h-devices" style={{ paddingTop: 12 }}>
++        <Access />
++        {account.vendor && <Link to="/vendor"><Store size={24} />厂商后台</Link>}
+         <button onClick={() => setPass(true)}><KeyRound size={24} />修改密码</button>
+-        {companies.length > 1 && companies.filter((c) => c.id !== company.id).map((c) => <button key={c.id} onClick={() => changeCompany(c.id)}><Store size={24} />{c.name}</button>)}
+-        {invites.map((c) => <a key={c.id} href="/choose"><Store size={24} />加入 {c.name}</a>)}
++        {companies.length > 1 && companies.filter((c) => c.id !== company.id).map((c) => <button key={c.id} onClick={() => change(c.id)}><Store size={24} />{c.name}</button>)}
++        {invites.map((c) => <Link key={c.id} to="/choose"><Store size={24} />加入 {c.name}</Link>)}
+         <button onClick={leave}><LogOut size={24} />退出登录</button>
+       </div></section>
+-      <FaceSwitch phone={account.phone} />
+-      <p className="mute" style={{ textAlign: 'center', fontSize: 12.5, margin: '16px 0 4px' }}>版本 页面 {appVersion}{native > 0 && ` · 外壳 ${native}`}</p>
+       {pass && <Password onClose={() => setPass(false)} />}
+     </Page>
+   )
+ }
+
+-/** iOS App 的“更多”里开关面容 ID 登录。手机不支持或没录入面容就不显示 */
+-function FaceSwitch({ phone }: { phone: string }) {
+-  const [kind, setKind] = useState<FaceKind | null>(null), [on, setOn] = useState(() => face.get()?.phone === phone), [busy, setBusy] = useState(false)
+-  useEffect(() => void face.kind().then(setKind), [])
+-  if (!kind) return null
+-  const name = faceName(kind)
+-  const flip = async (v: boolean) => {
+-    setBusy(true)
+-    if (v) {
+-      const ok = await turnOnFace(phone, kind)
+-      setOn(ok)
+-      if (ok) toast(`已开启${name} 登录`)
+-    } else {
+-      await turnOffFace()
+-      setOn(false)
+-      toast(`已关闭${name} 登录`)
+-    }
+-    setBusy(false)
+-  }
+-  return <section className="card pad face-switch"><Toggle label={`${name} 登录`} hint={on ? '登录时不用输密码，刷一下就进来' : '开启后，登录时不用输密码'} on={on} disabled={busy} onChange={flip} /></section>
+-}
+-
+ function Password({ onClose }: { onClose: () => void }) {
+-  const [old, setOld] = useState(''), [a, setA] = useState(''), [b, setB] = useState(''), { account } = useMe()
++  const [old, setOld] = useState(''), [a, setA] = useState(''), [b, setB] = useState('')
+   return (
+     <FormSheet title="修改密码" onClose={onClose} onSave={async () => {
+       if (a !== b) throw new Error('两次填的新密码不一样')
+       await post('/password', { old, new: a })
+-      await renewFace(account.phone)      // 这台手机开着面容 ID 登录的，换一把新钥匙接着用
+       toast('密码已修改，其他设备需要重新登录')
+     }}>
+       <Field label="原密码" wide><Text type="password" autoComplete="current-password" value={old} onChange={setOld} autoFocus /></Field>
+--- a/style.css
++++ b/style.css
+@@ -106,7 +106,6 @@
+ .toggle { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--line-2); cursor: pointer; }
+ .toggle b { font-weight: 500; display: block; }
+ .toggle small { color: var(--ink-3); display: block; }
+-.face-switch .toggle { border-bottom: 0; padding: 0; }
+ .toggle input { appearance: none; width: 40px; height: 24px; border-radius: 12px; background: #c3cad4; position: relative; flex: none; margin: 0; cursor: pointer; transition: background .15s; }
+ .toggle input::after { content: ""; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px; border-radius: 50%; background: #fff; transition: transform .15s; }
+ .toggle input:checked { background: var(--main); }
+@@ -118,12 +117,12 @@
+ .range i { font-style: normal; color: var(--ink-3); }
+
+ /* ---------- 弹窗、菜单、提示 ---------- */
+-.sheet { border: 0; padding: 0; border-radius: 12px; width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 48px); max-height: calc(100dvh - 48px); box-shadow: 0 16px 48px rgb(16 24 40 / .22); color: var(--ink); overflow: hidden; }
++.sheet { border: 0; padding: 0; border-radius: 12px; width: min(640px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); box-shadow: 0 16px 48px rgb(16 24 40 / .22); color: var(--ink); overflow: hidden; }
+ .sheet.wide { width: min(960px, calc(100vw - 32px)); }
+ .sheet.small { width: min(420px, calc(100vw - 32px)); }
+ .sheet:focus { outline: none; }
+ .sheet::backdrop { background: rgb(15 20 28 / .42); }
+-.sheet-in { display: flex; flex-direction: column; max-height: calc(100vh - 48px); max-height: calc(100dvh - 48px); }
++.sheet-in { display: flex; flex-direction: column; max-height: calc(100dvh - 48px); }
+ .sheet header { display: flex; align-items: center; justify-content: space-between; padding: 14px 12px 10px 20px; }
+ .sheet-body { padding: 6px 20px 20px; overflow-y: auto; }
+ .sheet footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--line); }
+@@ -278,16 +277,8 @@
+ .stepper .input { width: 62px; border: 0; border-radius: 0; text-align: center; min-height: 36px; box-shadow: none; padding: 4px; }
+ .m-line { padding: 13px 16px; border-bottom: 1px solid var(--line-2); }
+ .m-line.short { background: var(--bad-l); }
+-.m-line .row { margin-top: 9px; gap: 5px; }
+-.m-line .select { flex: 0 0 auto; max-width: 94px; }
+-.m-line .select select { padding: 6px 22px 6px 8px; }
+-.m-line .select > svg { right: 4px; }
+-.m-line .stepper .input.num { width: 52px; }
+-.m-line .stepper button { width: 32px; height: 40px; }
+-.m-line .row > .input.num { flex: 1 1 72px; min-width: 68px; max-width: 105px; }
+-.m-line .row > .push { flex: 0 0 0; margin-left: auto; }
+-.m-line .row > .icon-btn { flex: none; }
+-@media (max-width: 384px) { .m-line .row > .input.num { flex-basis: 100%; } }
++.m-line .row { margin-top: 9px; flex-wrap: nowrap; }
++.m-line .input.num { width: 92px; }
+ .restored { display: flex; align-items: center; gap: 10px; padding: 9px 16px; background: var(--main-l); color: var(--main-d); border-radius: var(--r); margin-bottom: 12px; }
+
+ /* ---------- 看单、资料 ---------- */
+@@ -351,9 +342,9 @@
+   .filters .range .select { flex: 1; }
+   .filters .range .input { width: calc(50% - 16px); }
+   .card:not(.pad) > h2 { padding: 13px 16px 0; }
+-  .sheet, .sheet.wide, .sheet.small { width: 100vw; max-width: 100vw; margin: auto 0 0; border-radius: 16px 16px 0 0; max-height: 92vh; max-height: 92dvh; }
+-  .sheet-in { max-height: 92vh; max-height: 92dvh; }
+-  .sheet.tall, .sheet.tall .sheet-in { height: 92vh; height: 92dvh; }
++  .sheet, .sheet.wide, .sheet.small { width: 100vw; max-width: 100vw; margin: auto 0 0; border-radius: 16px 16px 0 0; max-height: 92dvh; }
++  .sheet-in { max-height: 92dvh; }
++  .sheet.tall, .sheet.tall .sheet-in { height: 92dvh; }
+   .sheet-body { padding-inline: 16px; }
+   .sheet footer { padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }
+   .sheet footer .btn { flex: 1; }
+@@ -419,27 +410,7 @@
+ .slip-sum b { font-size: 16px; }
+ .paper .foot { text-align: center; margin-top: 8px; }
+ @media print {
+-  :root { background: #fff; }
+   .print-page { background: none; padding: 0; min-height: 0; }
+   .print-bar, .toasts { display: none !important; }
+   .paper { box-shadow: none; padding: 0 !important; width: auto !important; zoom: 1 !important; }
+ }
+-
+-/* ---------- App 里铺满整个屏幕 ---------- */
+-/* 顶上让出状态栏和刘海，滚动时用一条底色盖住状态栏，底下的横条前面已经让过了。普通浏览器里这些值都是 0 */
+-body::before { content: ''; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top); background: var(--bg); z-index: 60; }
+-.shell, .side { padding-top: env(safe-area-inset-top); }
+-.login { padding-top: max(24px, env(safe-area-inset-top)); }
+-.toasts { top: calc(18px + env(safe-area-inset-top)); }
+-.print-bar { padding-top: calc(9px + env(safe-area-inset-top)); }
+-
+-/* ---------- 手机 App 的原生导航栏和标签栏 ---------- */
+-/* 标题、返回按钮和底部标签由原生画，页面不再画。原生栏的高度已经算进安全区，页面照常按安全区留白 */
+-html.native-bars body::before { display: none; }
+-html.native-bars .shell { padding-bottom: env(safe-area-inset-bottom); }
+-html.native-bars .page-head:has(> .page-title:empty):not(:has(> .actions)) { display: none; }
+-
+-
+-.barcode-input { display: flex; align-items: center; gap: 6px; }
+-.barcode-input input { min-width: 0; flex: 1; }
+-.barcode-input button { flex: none; }
+--- a/ui.tsx
++++ b/ui.tsx
+@@ -1,9 +1,9 @@
++import { back as appBack, currentLocation } from './harmony'
+ import type { UseQueryResult } from '@tanstack/react-query'
+ import { ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Search as SearchIcon, X } from 'lucide-react'
+ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type InputHTMLAttributes, type ReactNode } from 'react'
+ import { createPortal } from 'react-dom'
+ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
+-import { BACK, canGoBack, bars, goBack, nativeBars, useBack, useModal } from './native'
+ import { ApiError, refresh, useGet, type Params, type Row } from './api'
+ import { range } from './format'
+
+@@ -28,9 +28,10 @@
+   const { pathname } = useLocation()
+   const now = Object.fromEntries(Object.entries(defaults).map(([k, v]) => [k, params.get(k) ?? v])) as T
+   const set = useCallback((change: Partial<Record<keyof T | 'page', string>>) => {
+-    // BrowserRouter 已更新网址时，上一帧的筛选器可能仍在屏幕上。连续修改时只合并到最新条件。
+-    if (window.location.pathname !== pathname) return
+-    const next = new URLSearchParams(window.location.search)
++    // 路由已切换时，上一帧的筛选器可能仍在屏幕上。连续修改时只合并到最新条件。
++    const { pathname: live, search } = currentLocation()
++    if (live !== pathname) return
++    const next = new URLSearchParams(search)
+     if (!('page' in change)) next.delete('page')
+     for (const [k, v] of Object.entries(change)) (v as string) === (defaults[k] ?? '') ? next.delete(k) : next.set(k, v as string)
+     setParams(next, { replace: true })
+@@ -73,7 +74,7 @@
+ // ---------- 提示和确认 ----------
+
+ type Toast = { id: number; text: string; kind: 'ok' | 'bad' }
+-type Ask = { title: string; body?: ReactNode; ok?: string; no?: string; other?: string; danger?: boolean; tell?: boolean; done: (yes: boolean | 'other') => void }      // no 是“取消”按钮的字；other 给了就多一个按钮，点它得到 'other'
++type Ask = { title: string; body?: ReactNode; ok?: string; danger?: boolean; tell?: boolean; done: (yes: boolean) => void }
+ let toasts: Toast[] = []
+ let asking: Ask | null = null
+ const ears = new Set<() => void>()
+@@ -96,10 +97,16 @@
+
+ /** 问一句再做。tell 是只告诉他一件事，没有取消 */
+ export const ask = (a: Omit<Ask, 'done'>) =>
+-  new Promise<boolean | 'other'>((resolve) => {
++  new Promise<boolean>((resolve) => {
+     asking = { ...a, done: (yes) => ((asking = null), tell(), resolve(yes)) }
+     tell()
+   })
++
++export function clearOverlays() {
++  asking?.done(false)
++  toasts = []
++  tell()
++}
+
+ export function Overlays() {
+   const list = useSyncExternalStore(listen, () => toasts)
+@@ -118,7 +125,7 @@
+     <>
+       {a && (
+         <Sheet title={a.title} onClose={() => a.done(false)} small
+-          foot={<>{a.other && <button className="btn" onClick={() => a.done('other')}>{a.other}</button>}{!a.tell && <button className="btn" onClick={() => a.done(false)}>{a.no ?? '取消'}</button>}<button className={`btn ${a.danger ? 'danger' : 'main'}`} data-auto onClick={() => a.done(true)}>{a.ok ?? '确定'}</button></>}>
++          foot={<>{!a.tell && <button className="btn" onClick={() => a.done(false)}>取消</button>}<button className={`btn ${a.danger ? 'danger' : 'main'}`} data-auto onClick={() => a.done(true)}>{a.ok ?? '确定'}</button></>}>
+           {a.body && <div className="ask">{a.body}</div>}
+         </Sheet>
+       )}
+@@ -132,8 +139,6 @@
+ /** 弹窗。电脑上居中，手机上从底部升起来。 */
+ export function Sheet({ title, onClose, onLeave = onClose, children, foot, wide, small, tall }: { title: ReactNode; onClose: () => void; onLeave?: () => void; children?: ReactNode; foot?: ReactNode; wide?: boolean; small?: boolean; tall?: boolean }) {
+   const ref = useRef<HTMLDialogElement>(null)
+-  useModal()
+-  useBack(BACK.panel, () => (onLeave(), true))      // 面板开着时，返回就是关面板，和点空白处一样
+   useEffect(() => {
+     const el = ref.current!
+     const from = document.activeElement as HTMLElement | null
+@@ -159,25 +164,16 @@
+ export const Badge = ({ tone, children }: { tone?: string; children: ReactNode }) => <span className={`badge ${tone ?? ''}`}>{children}</span>
+ export const Empty = ({ text, children }: { text: string; children?: ReactNode }) => <div className="empty"><p>{text}</p>{children}</div>
+
+-export function Page({ title, navTitle, back, actions, children, sub, flush }: { title: ReactNode; navTitle?: string; back?: boolean | string; actions?: ReactNode; children: ReactNode; sub?: ReactNode; flush?: boolean }) {
+-  const go = useNavigate(), { pathname } = useLocation()
+-  const named = typeof title === 'string'
+-  useBack(BACK.page, () => {
+-    if (!back) return false
+-    if (typeof back === 'string') go(back)
+-    else if (canGoBack()) go(-1)
+-    else go('/')
+-    return true
+-  })
+-  useEffect(() => {
+-    if (named) document.title = title
+-    bars({ nav: true, title: navTitle ?? (named ? title : ''), back: !!back })      // 手机 App 里标题和返回按钮显示在原生导航栏上
+-  }, [title, navTitle, named, back, pathname])      // 换了页外壳会先清空标题，这里再报一次
++export function Page({ title, back, actions, children, sub, flush }: { title: ReactNode; back?: boolean | string; actions?: ReactNode; children: ReactNode; sub?: ReactNode; flush?: boolean }) {
++  const go = useNavigate()
++  useEffect(() => {
++    if (typeof title === 'string') document.title = title
++  }, [title])
+   return (
+     <div className={`page ${flush ? 'flush' : ''}`}>
+       <header className="page-head">
+-        {back && !nativeBars && <button className="icon-btn" aria-label="返回" onClick={() => goBack()}><ChevronLeft size={22} /></button>}
+-        <div className="page-title">{!(nativeBars && named) && <h1>{title}</h1>}{sub}</div>
++        {back && <button className="icon-btn" aria-label="返回" onClick={() => (typeof back === 'string' ? go(back) : appBack())}><ChevronLeft size={22} /></button>}
++        <div className="page-title"><h1>{title}</h1>{sub}</div>
+         {actions && <div className="actions">{actions}</div>}
+       </header>
+       {children}
+@@ -260,8 +256,6 @@
+ /** 按钮上挂一个小菜单 */
+ export function Menu({ button, children, className = 'btn', label }: { button: ReactNode; children: (close: () => void) => ReactNode; className?: string; label?: string }) {
+   const [open, setOpen] = useState(false)
+-  useModal(open)
+-  useBack(BACK.panel, () => open && (setOpen(false), true))
+   const box = useRef<HTMLSpanElement>(null)
+   useEffect(() => {
+     if (!open) return
+@@ -417,7 +411,7 @@
+ export function List({ data, columns, card, to, empty, emptyAction, foot, onPage, onRow, dense }: {
+   data: UseQueryResult<any, ApiError>; columns: Column[]; card?: (r: Row) => ReactNode; to?: (r: Row) => string | null; empty: string; emptyAction?: ReactNode; foot?: ReactNode[]; onPage?: (n: number) => void; onRow?: (r: Row) => void; dense?: boolean
+ }) {
+-  const small = useNarrow(), go = useNavigate()
++  const small = useNarrow(), go = useNavigate(), [table, setTable] = useState(false)
+   if (data.error) return <Empty text={data.error.message}><button className="btn" onClick={() => data.refetch()}>重试</button></Empty>
+   if (!data.data) return <Loading />
+   const rows: Row[] = data.data.rows
+@@ -426,7 +420,11 @@
+   if (!rows.length) return <Empty text={empty}>{emptyAction}</Empty>
+   return (
+     <div className={data.isPlaceholderData ? 'stale' : ''}>
+-      {small && card ? (
++      {small && card && <div className="h-view" role="group" aria-label="显示方式">
++        <button type="button" aria-pressed={!table} onClick={() => setTable(false)}>卡片</button>
++        <button type="button" aria-pressed={table} onClick={() => setTable(true)}>表格</button>
++      </div>}
++      {small && card && !table ? (
+         <div className="cards">{rows.map((r, i) => {
+           const link = to?.(r)
+           return link ? <Link className="card-row" key={r.id ?? r.key ?? i} to={link}>{card(r)}</Link> : <div className={`card-row ${onRow ? 'tap' : ''}`} key={r.id ?? r.key ?? i} onClick={() => onRow?.(r)}>{card(r)}</div>
+--- a/use-exit-guard.ts
++++ b/use-exit-guard.ts
+@@ -1,16 +1,11 @@
+-import { useLayoutEffect, type RefObject } from 'react'
+-import { useOutletContext } from 'react-router'
+-import { BACK, useBack } from './native'
++import { useEffect } from 'react'
++import { useBlocker } from 'react-router'
+
+-export type ExitGuard = RefObject<(() => boolean) | null>
+-
+-/** 同页切换和新窗口保留现有页面。只阻止会卸载它的应用内跳转和返回。 */
++// All links, native tab changes and the system Back event share the same memory router.
+ export function useExitGuard(block: () => boolean) {
+-  const guard = useOutletContext<ExitGuard | null>()
+-  useLayoutEffect(() => {
+-    if (!guard) return
+-    guard.current = block
+-    return () => { if (guard.current === block) guard.current = null }
+-  }, [guard, block])
+-  useBack(BACK.guard, block)
++  const guard = useBlocker(({ currentLocation, nextLocation }) =>
++    currentLocation.pathname !== nextLocation.pathname && block())
++  useEffect(() => {
++    if (guard.state === 'blocked') guard.reset()
++  }, [guard])
+ }
