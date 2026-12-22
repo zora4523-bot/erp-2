@@ -275,7 +275,7 @@ class Purge(unittest.TestCase):
         self.assertEqual(rows("SELECT state FROM company WHERE id = $1", ref, db_name="platform")[0]["state"], "closed")
 
     def test_the_console_after_closing(self):
-        """运营后台：默认列表和概览不再算它，按“已注销”能找到；除了补登退款，什么都不能改。"""
+        """运营后台：默认列表和概览不再算它和它的登录账号，按“已注销”能找到；除了补登退款，什么都不能改。"""
         s, vendor = self.filled("后台里看"), make_ops_staff("admin")
         was = vendor.get("/vendor/overview")
         self.freeze(s)
@@ -283,6 +283,8 @@ class Purge(unittest.TestCase):
         now = vendor.get("/vendor/overview")
         self.assertEqual({k: now[k] - was[k] for k in ("total_companies", "customer_companies", "active_companies", "frozen_companies")},
                          {"total_companies": -1, "customer_companies": -1, "active_companies": -1, "frozen_companies": 0})
+        self.assertEqual((now["total_accounts"] - was["total_accounts"], now["disabled_accounts"] - was["disabled_accounts"]), (-1, 0))
+        self.assertNotIn(s.account, [r["id"] for r in vendor.get("/vendor/accounts", size=200)["rows"]])
         self.assertNotIn(s.id, [r["id"] for r in vendor.get("/vendor/companies", q=str(s.id))["rows"]])
         found = vendor.get("/vendor/companies", q=str(s.id), status="closed")["rows"][0]
         self.assertEqual((found["state"], found["owner_name"], found["phone"][:3]), ("closed", "已注销", "已注销"))

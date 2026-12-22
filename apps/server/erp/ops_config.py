@@ -17,6 +17,8 @@ router = APIRouter(prefix="/api")
 # 企业状态的判定条件：概览的数字和企业列表的筛选共用这一份，点进去的家数才对得上。c 是 company，{today} 换成日期参数。
 # 几项可以同时成立：正常使用里包含 7 天内到期的，卡住的也可能快到期。
 OPEN = "c.state <> 'closed'"      # 已注销的只在专门查它时才列出来，概览里都不算
+GONE = "已注销"                    # 登录账号注销以后，手机号改成“已注销-编号”，只留着给台账和审计引用
+LIVING = f"phone NOT LIKE '{GONE}-%'"       # 概览不算、列表不列注销掉的账号
 COMPANY_STATUS = {
     "active": "c.state = 'active' AND NOT c.frozen AND c.expires >= {today}",
     "expiring": "NOT c.frozen AND c.expires BETWEEN {today} AND {today}::date + 7",
@@ -177,9 +179,9 @@ async def overview(who: Annotated[StaffWho, require_staff("company.read")]):
     is_ = {k: v.replace("{today}", "$1") for k, v in COMPANY_STATUS.items()}
     row = await platform().fetchrow(
         f"""SELECT
-               (SELECT count(*) FROM account) AS total_accounts,
+               (SELECT count(*) FROM account WHERE {LIVING}) AS total_accounts,
                (SELECT count(*) FROM account WHERE vendor) AS vendor_accounts,
-               (SELECT count(*) FROM account WHERE disabled) AS disabled_accounts,
+               (SELECT count(*) FROM account WHERE disabled AND {LIVING}) AS disabled_accounts,
                (SELECT count(*) FROM company c WHERE {OPEN}) AS total_companies,
                (SELECT count(*) FROM company c WHERE {OPEN} AND purpose = 'customer') AS customer_companies,
                (SELECT count(*) FROM company c WHERE {OPEN} AND purpose = 'test') AS test_companies,

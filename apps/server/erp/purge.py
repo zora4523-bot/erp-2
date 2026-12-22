@@ -13,9 +13,8 @@ import asyncpg
 from . import config, storage
 from .auth import _DUMMY, clear_guard
 from .move import _connect, clear, count, tables_of
+from .ops_config import GONE
 from .ops_governance import log_audit
-
-GONE = "已注销"
 
 
 async def _forget(plat, accounts: list[int], reason: str):

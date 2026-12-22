@@ -16,6 +16,7 @@ from . import config
 from .auth import PHONE, clear_guard
 from .db import ZONE, Args, Reply, books, platform
 from .ops_auth import StaffWho, check_perm, is_staff_or_vendor, require_staff
+from .ops_config import LIVING
 from .rules import Stop
 
 router = APIRouter(prefix="/api/vendor")
@@ -188,7 +189,7 @@ async def account_list(
     size: Annotated[int, Query(ge=1, le=200)] = 30,
 ):
     a = Args()
-    conds = ["true"]
+    conds = [LIVING]
     if q := q.strip():
         like = a(contains(q))
         conds.append(f"(acc.name ILIKE {like} OR acc.phone LIKE {like} OR acc.disabled_reason ILIKE {like})")
