@@ -22,13 +22,15 @@ export type PosPreferencesProps = {
   value: PosPreferencesData
   /** 当前可用的收款账户列表 */
   funds: readonly Row[]
+  /** 现在为什么不能自动打印小票，能打就是空的 */
+  printProblem: string
   /** 保存本机偏好回调（返回 false 或抛出错误时视为保存失败，保留对话框） */
   onSave: (next: PosPreferencesData) => boolean | void | Promise<boolean | void>
   /** 关闭对话框回调 */
   onClose: () => void
 }
 
-export function PosPreferences({ value, funds, onSave, onClose }: PosPreferencesProps) {
+export function PosPreferences({ value, funds, printProblem, onSave, onClose }: PosPreferencesProps) {
   const small = useNarrow()
   const formId = useId()
 
@@ -48,6 +50,7 @@ export function PosPreferences({ value, funds, onSave, onClose }: PosPreferences
   const [title, setTitle] = useState(() => initial.title)
   const [defaultFundId, setDefaultFundId] = useState<number | null>(() => baselineFundId)
   const [promptPrint, setPromptPrint] = useState(() => initial.promptPrint)
+  const [autoPrint, setAutoPrint] = useState(() => initial.autoPrint)
   const [autoFocusScan, setAutoFocusScan] = useState(() => initial.autoFocusScan)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -63,12 +66,14 @@ export function PosPreferences({ value, funds, onSave, onClose }: PosPreferences
     cleanTitleInput(title) !== initial.title
     || defaultFundId !== baselineFundId
     || promptPrint !== initial.promptPrint
+    || autoPrint !== initial.autoPrint
     || autoFocusScan !== initial.autoFocusScan
 
   const atDefaults = isDefaultPreferences({
     title: cleanTitleInput(title),
     defaultFundId,
     promptPrint,
+    autoPrint,
     autoFocusScan,
   })
 
@@ -88,13 +93,14 @@ export function PosPreferences({ value, funds, onSave, onClose }: PosPreferences
     setTitle(DEFAULT_POS_PREFERENCES.title)
     setDefaultFundId(DEFAULT_POS_PREFERENCES.defaultFundId)
     setPromptPrint(DEFAULT_POS_PREFERENCES.promptPrint)
+    setAutoPrint(DEFAULT_POS_PREFERENCES.autoPrint)
     setAutoFocusScan(DEFAULT_POS_PREFERENCES.autoFocusScan)
     setErr('')
   }
 
   const submit = async () => {
     if (done.current || guard.current.busy) return
-    const check = validatePreferences({ title, defaultFundId, promptPrint, autoFocusScan }, activeFunds)
+    const check = validatePreferences({ title, defaultFundId, promptPrint, autoPrint, autoFocusScan }, activeFunds)
     if (!check.ok) {
       setErr(check.error)
       toast(check.error, 'bad')
@@ -256,10 +262,20 @@ export function PosPreferences({ value, funds, onSave, onClose }: PosPreferences
 
         <div>
           <Toggle
+            label="结算成功后自动打印小票"
+            hint={printProblem ? `${printProblem}，请先到“更多 → 扫码与打印”设置。` : '直接用“扫码与打印”里给销售单设好的小票机打，不再确认。没打出来会提示，不影响下一单。'}
+            on={autoPrint}
+            disabled={busy || (!!printProblem && !autoPrint)}
+            onChange={(v) => {
+              setAutoPrint(v)
+              setErr('')
+            }}
+          />
+          <Toggle
             label="结算成功后提示打印"
-            hint="结账完成后弹出打印确认提示，须手动确认后才打开打印页，不会自动发出物理打印。"
-            on={promptPrint}
-            disabled={busy}
+            hint={autoPrint ? '已经设成自动打印，不用再提示。' : '结账完成后弹出打印确认提示，须手动确认后才打开打印页，不会自动发出物理打印。'}
+            on={promptPrint && !autoPrint}
+            disabled={busy || autoPrint}
             onChange={(v) => {
               setPromptPrint(v)
               setErr('')

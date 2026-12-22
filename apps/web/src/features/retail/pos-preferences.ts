@@ -23,6 +23,8 @@ export type PosPreferencesData = {
   defaultFundId: number | null
   /** 结算成功后提示打印（仅手动确认打开打印页，不自动触发物理打印） */
   promptPrint: boolean
+  /** 结算成功后用给销售单设好的小票机直接打（T52），打开后不再提示 */
+  autoPrint: boolean
   /** 扫码加入商品后自动聚焦条码框 */
   autoFocusScan: boolean
 }
@@ -37,6 +39,7 @@ export const DEFAULT_POS_PREFERENCES: Readonly<PosPreferencesData> = Object.free
   title: '',
   defaultFundId: null,
   promptPrint: false,
+  autoPrint: false,
   autoFocusScan: true,
 })
 
@@ -140,6 +143,7 @@ export function sanitizePreferences(raw: unknown): PosPreferencesData {
     title: sanitizeTitle(rec.title),
     defaultFundId: isPositiveInt(rec.defaultFundId) ? rec.defaultFundId : null,
     promptPrint: typeof rec.promptPrint === 'boolean' ? rec.promptPrint : DEFAULT_POS_PREFERENCES.promptPrint,
+    autoPrint: rec.autoPrint === true,
     autoFocusScan: typeof rec.autoFocusScan === 'boolean' ? rec.autoFocusScan : DEFAULT_POS_PREFERENCES.autoFocusScan,
   }
 }
@@ -149,6 +153,7 @@ export function isDefaultPreferences(prefs: PosPreferencesData): boolean {
     prefs.title === DEFAULT_POS_PREFERENCES.title
     && prefs.defaultFundId === DEFAULT_POS_PREFERENCES.defaultFundId
     && prefs.promptPrint === DEFAULT_POS_PREFERENCES.promptPrint
+    && prefs.autoPrint === DEFAULT_POS_PREFERENCES.autoPrint
     && prefs.autoFocusScan === DEFAULT_POS_PREFERENCES.autoFocusScan
   )
 }
@@ -213,6 +218,7 @@ export function savePreferences(
       title: clean.title,
       defaultFundId: clean.defaultFundId,
       promptPrint: clean.promptPrint,
+      autoPrint: clean.autoPrint,
       autoFocusScan: clean.autoFocusScan,
     }
     store.setItem(key, JSON.stringify(payload))
@@ -323,6 +329,7 @@ export function validatePreferences(
       title: cleanedTitle,
       defaultFundId: draft.defaultFundId,
       promptPrint: Boolean(draft.promptPrint),
+      autoPrint: Boolean(draft.autoPrint),
       autoFocusScan: Boolean(draft.autoFocusScan),
     },
   }

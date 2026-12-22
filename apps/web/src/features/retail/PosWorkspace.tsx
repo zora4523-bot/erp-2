@@ -9,6 +9,8 @@ import { api, ApiError, client, newKey, post, query, refresh, useGet, type Row }
 import { big, half, money, packed, plain, price as showPrice, qty as showQty } from '../../format'
 import { useMe } from '../../session'
 import { useExitGuard } from '../../use-exit-guard'
+import { planFor, usePeripheralKey } from '../../peripherals'
+import { autoReceipt, headingOf, printProblem } from '../../receipt'
 import { ask, Badge, Combo, Empty, Field, Loading, Num, Pick, Sheet, Text, toast, useNarrow, useSame, useSubmit } from '../../ui'
 import {
   canApproveSale, MAX_HOLDS, holdTotal, lineAmount, loadHolds, resolveRetailPrice, roundDownDiscount, saveHolds, uid, unitFactor,
@@ -36,7 +38,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
   const book = `${serverScope()}${me.company.edition ?? 0}:${me.company.generation ?? 0}`
   const scope = { server: server() || undefined, companyId: me.company.id, accountId: me.account.id }
   const [prefs, setPrefs] = useState(() => readPreferences(scope))
-  const [showPrefs, setShowPrefs] = useState(false)
+  const [showPrefs, setShowPrefs] = useState(false), printers = usePeripheralKey()
   const [printOffer, setPrintOffer] = useState(false)
   const priceDigits = me.settings.price_decimals ?? 4
   const qtyDigits = me.settings.qty_decimals ?? 6
@@ -385,8 +387,13 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
       const res = await post<CheckoutResult>('/retail/checkout', body)
       await refresh()
       setReceipt({ ...res, partyName: party.name, walkin: party.walkin })
-      setPrintOffer(prefs.promptPrint && !res.repeated)
+      setPrintOffer(prefs.promptPrint && !prefs.autoPrint && !res.repeated)
       toast(res.repeated ? `该笔小票已结清：${res.no}` : `结账成功：${res.no}`)
+      if (prefs.autoPrint) {      // 已经记过的也打：回复丢了才会这样，这台机器上还没出过票
+        const plan = planFor(printers, 'sale'), problem = printProblem(plan, me.can('print.cloud'))
+        if (problem) toast(`没有自动打印小票，${problem}`, 'bad')
+        else void autoReceipt(plan, { doc: res.id, ...headingOf(plan, me.settings, me.company.name) }, key)
+      }
       clearCart()
     } catch (e) {
       if (e instanceof ApiError && e.body.products) setShortIds(e.body.products)
@@ -774,6 +781,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
         <PosPreferences
           value={prefs}
           funds={fundsQ.data.rows}
+          printProblem={printProblem(planFor(printers, 'sale'), me.can('print.cloud'))}
           onClose={() => setShowPrefs(false)}
           onSave={(next) => {
             if (!savePreferences(scope, next)) return false

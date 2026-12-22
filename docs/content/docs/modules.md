@@ -100,6 +100,7 @@ Capacitor 9 的工程，只是个壳：把 `apps/web` 打包好的页面装进�
 | `pages/entry.tsx`、`pages/line-options.tsx`、`pages/trade-options.tsx` | 文字与跨单带入、批次串码、单据费用和配送 |
 | `pages/tracking.tsx`、`pages/balances.tsx`、`pages/vouchers.tsx` | 追溯明细、往来汇总、收支与核销凭证 |
 | `peripherals.ts`、`pages/devices.tsx`、`pages/labels.tsx`、`paper-image.ts` | 本机设备设置、任务、标签和保存或分享单据图片 |
+| `receipt.ts` | 小票的抬头和页脚、发到蓝牙小票机，以及结账后自动出一张 |
 | `pages/computer-login.tsx`、`pages/portal.tsx` | 电脑和手机登录确认、消息、服务和账套 |
 | `pages/parameters.tsx`、`pages/numbering.tsx` | 参数、授权、单号和字段配置 |
 | `features/sales-analysis/` | 销售统计的按天曲线图表、分页取齐与局部样式 |

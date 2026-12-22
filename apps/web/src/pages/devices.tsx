@@ -6,6 +6,7 @@ import { time } from '../format'
 import { KINDS } from '../kinds'
 import { scanner } from '../native'
 import { initialPda, planFor, readOption, useBarcode, usePeripheralKey, type PrinterPlan } from '../peripherals'
+import { available, transmit } from '../receipt'
 import { type Settings, useMe } from '../session'
 import { ask, Badge, Empty, Field, FormSheet, Page, Pager, Pick, Sheet, Text, Toggle, toast, useSame, useSubmit } from '../ui'
 
@@ -63,7 +64,6 @@ function Handheld() {
   )
 }
 
-const available = (s: LinkState, peer?: Peer) => peer && s.connected && s.transport === peer.transport && s.address === peer.address
 type Options = { plan: PrinterPlan; update: (change: Partial<PrinterPlan>) => void }
 
 async function disconnect() {
@@ -250,15 +250,6 @@ function Bluetooth({ plan, update }: Options) {
       ))}
     </div>
   )
-}
-
-async function transmit(plan: PrinterPlan, data: string) {
-  const { peer, channel } = plan
-  if (!peer || !radio) throw new ApiError(422, '请先配对蓝牙打印机')
-  let state = await radio.status()
-  if (!available(state, peer)) state = await radio.connect(peer)
-  if (peer.transport === 'ble' && (!channel || !state.channels?.includes(channel))) throw new ApiError(422, '请连接设备并选择正确的写入通道')
-  await radio.send({ address: peer.address, transport: peer.transport, channel, data, pacing: plan.pacing })
 }
 
 function Boxes() {

@@ -62,6 +62,7 @@ test('默认本机偏好与标题规范化、长度限制（T49）', (t) => {
     title: '',
     defaultFundId: null,
     promptPrint: false,
+    autoPrint: false,
     autoFocusScan: true,
   })
   assert.equal(isDefaultPreferences(fresh), true)
@@ -84,14 +85,14 @@ test('默认本机偏好与标题规范化、长度限制（T49）', (t) => {
   assert.equal(Array.from(sanitizeTitle(emojis)).length, MAX_TITLE_LENGTH)
 
   const ok = validatePreferences(
-    { title: `  ${exactMax}  `, defaultFundId: null, promptPrint: false, autoFocusScan: true },
+    { title: `  ${exactMax}  `, defaultFundId: null, promptPrint: false, autoPrint: false, autoFocusScan: true },
     funds,
   )
   assert.equal(ok.ok, true)
   if (ok.ok) assert.equal(ok.value.title, exactMax)
 
   const tooLong = validatePreferences(
-    { title: overMax, defaultFundId: null, promptPrint: false, autoFocusScan: true },
+    { title: overMax, defaultFundId: null, promptPrint: false, autoPrint: false, autoFocusScan: true },
     funds,
   )
   assert.equal(tooLong.ok, false)
@@ -101,7 +102,7 @@ test('默认本机偏好与标题规范化、长度限制（T49）', (t) => {
 test('按服务器、企业、账号三者隔离存储，不同租户与伪造作用域互不串读', (t) => {
   const { map } = fakeStorage(t)
 
-  const prefsA = { title: '东门收银台', defaultFundId: 2, promptPrint: true, autoFocusScan: false }
+  const prefsA = { title: '东门收银台', defaultFundId: 2, promptPrint: true, autoPrint: true, autoFocusScan: false }
   assert.equal(savePreferences(scopeA, prefsA), true)
 
   // 同服务器规范化写法（大小写、默认端口、末尾斜杠）命中同一份偏好
@@ -124,7 +125,7 @@ test('按服务器、企业、账号三者隔离存储，不同租户与伪造�
 
   // 另一企业保存后，两家企业各自保留独立配置
   const scopeB = { server: 'https://pos-a.example.com', companyId: 2, accountId: 10 }
-  const prefsB = { title: '分店二号机', defaultFundId: 3, promptPrint: false, autoFocusScan: true }
+  const prefsB = { title: '分店二号机', defaultFundId: 3, promptPrint: false, autoPrint: false, autoFocusScan: true }
   assert.equal(savePreferences(scopeB, prefsB), true)
   assert.deepEqual(readPreferences(scopeA), prefsA)
   assert.deepEqual(readPreferences(scopeB), prefsB)
@@ -178,6 +179,7 @@ test('仅存白名单偏好字段，不存商品、金额、客户或敏感信�
     title: '收银 1 号',
     defaultFundId: 2,
     promptPrint: true,
+    autoPrint: false,
     autoFocusScan: true,
     products: [{ id: 101, name: '矿泉水', barcode: '6901234567890' }],
     lines: [{ qty: '3', price: '12.50' }],
@@ -198,7 +200,7 @@ test('仅存白名单偏好字段，不存商品、金额、客户或敏感信�
   const parsed = JSON.parse(raw)
   assert.deepEqual(
     Object.keys(parsed).sort(),
-    ['autoFocusScan', 'defaultFundId', 'promptPrint', 'scope', 'title', 'v'],
+    ['autoFocusScan', 'autoPrint', 'defaultFundId', 'promptPrint', 'scope', 'title', 'v'],
   )
   assert.equal(parsed.v, POS_PREFERENCES_VERSION)
   assert.deepEqual(parsed.scope, { server: 'https://pos-a.example.com', companyId: 1, accountId: 10 })
@@ -276,14 +278,14 @@ test('新空单收款账户偏好（T54）：优先可用偏好，可恢复系�
 
   // 表单校验阻止提交已停用或不存在的账户
   const rejected = validatePreferences(
-    { title: '1号机', defaultFundId: 2, promptPrint: false, autoFocusScan: true },
+    { title: '1号机', defaultFundId: 2, promptPrint: false, autoPrint: false, autoFocusScan: true },
     withDisabledPref,
   )
   assert.equal(rejected.ok, false)
   if (!rejected.ok) assert.match(rejected.error, /停用|不可用/)
 
   const restored = validatePreferences(
-    { title: '1号机', defaultFundId: null, promptPrint: true, autoFocusScan: false },
+    { title: '1号机', defaultFundId: null, promptPrint: true, autoPrint: false, autoFocusScan: false },
     withDisabledPref,
   )
   assert.equal(restored.ok, true)
@@ -292,6 +294,7 @@ test('新空单收款账户偏好（T54）：优先可用偏好，可恢复系�
       title: '1号机',
       defaultFundId: null,
       promptPrint: true,
+      autoPrint: false,
       autoFocusScan: false,
     })
   }
@@ -349,12 +352,14 @@ test('损坏数据容错：非法 JSON、版本不符、字段类型错误和原
     title: '超长标题'.repeat(20) + '\n\r',
     defaultFundId: '2',
     promptPrint: 'true',
+    autoPrint: 'true',
     autoFocusScan: 'false',
   }))
   const recovered = readPreferences(scopeA)
   assert.equal(Array.from(recovered.title).length, MAX_TITLE_LENGTH)
   assert.equal(recovered.defaultFundId, null)
   assert.equal(recovered.promptPrint, false)
+  assert.equal(recovered.autoPrint, false, '没写清楚的不能当成要自动打印')
   assert.equal(recovered.autoFocusScan, true)
 
   // 非法数值 ID（负数、小数、0）被清洗为 null
@@ -368,7 +373,7 @@ test('损坏数据容错：非法 JSON、版本不符、字段类型错误和原
     '{"v":1,"scope":{"server":"https://pos-a.example.com","companyId":1,"accountId":10},"title":"收银","defaultFundId":2,"promptPrint":true,"autoFocusScan":false,"__proto__":{"polluted":true}}',
   )
   const safe = readPreferences(scopeA)
-  assert.deepEqual(safe, { title: '收银', defaultFundId: 2, promptPrint: true, autoFocusScan: false })
+  assert.deepEqual(safe, { title: '收银', defaultFundId: 2, promptPrint: true, autoPrint: false, autoFocusScan: false })
   assert.equal(({}).polluted, undefined)
 })
 

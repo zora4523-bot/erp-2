@@ -10,6 +10,7 @@ import { Empty, Loading, Pick, Range, Text, toast, useSubmit } from '../ui'
 
 import { SendSheet } from './devices'
 import { planFor, usePeripheralKey } from '../peripherals'
+import { headingOf } from '../receipt'
 
 const SIZES: Record<string, { name: string; page: string; width: string; margin: string }> = {
   a4: { name: 'A4 纸', page: 'A4 portrait', width: '210mm', margin: '12mm' },
@@ -98,12 +99,10 @@ function Paper({ d, id }: { d: Row; id: string }) {
   const [terms, setTerms] = useState('')
   const [showPrice, setShowPrice] = useState(true), [showDebt, setShowDebt] = useState(false)
   const contract = template === 'contract', simple = template === 'simple'
-  const k = KINDS[d.type], slip = size.startsWith('r'), prices = showPrice && !!k.priced && !d.masked, title = custom || settings.print_title || company.name
+  const k = KINDS[d.type], slip = size.startsWith('r'), prices = showPrice && !!k.priced && !d.masked
   const sum = (f: (x: Row) => string) => d.lines.reduce((a: ReturnType<typeof big>, x: Row) => a.plus(f(x)), big(0)).toString()
   const name = contract ? ({ sale:'销售合同', sale_order:'预售合同', purchase:'采购合同', purchase_order:'预购合同' } as Record<string,string>)[d.type] : k.name
-  const heading=settings.headings?.find(h=>h.title===custom)
-  const address=heading?.address ?? settings.print_address
-  const footer=(custom === plan.title && plan.footer) || (heading?.note ?? settings.print_foot)
+  const { title, address, footer } = headingOf(plan, settings, company.name, custom)
   const attrs=(x:Row)=>plan.attributes && !simple && Object.keys(x.attributes??{}).length>0 &&
     <small className="sub">{Object.entries(x.attributes).map(([k,v])=>k+' '+v).join(' · ')}</small>
   const bar = <>
