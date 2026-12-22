@@ -146,6 +146,13 @@ async function sample(page, path, mobile, hybrid, tenant=company) {
       if(!opts.hybrid && opts.path==='/retail' && el.closest('a[target="_blank"][href="/retail"]') && text==='独立窗口') {
         extras.push(text);continue
       }
+      // 首页布局自定义只在电脑网页提供，harmony.md 已写明。
+      if(!opts.hybrid && opts.path==='/' && el.closest('.page-head button') && text==='布局') {
+        extras.push(text);continue
+      }
+      // 鸿蒙开单多一个系统相机入口；打印内容转图片分享只在网页提供。
+      if(opts.hybrid && opts.path.endsWith('/new') && el.matches('button') && text==='拍照') { extras.push(text);continue }
+      if(!opts.hybrid && text==='打印与分享' && el.closest('a,button')) { values.push('打印');extras.push('与分享');continue }
       if(opts.hybrid && el.closest('.h-view,.h-scan,.h-preview')){ extras.push(text); continue }
       if(opts.hybrid&&opts.mobile&&opts.path==='/products'&&text==='管理分类'&&el.matches('.cat-list .new')){
         extras.push(text);continue
@@ -171,10 +178,15 @@ export async function checkParity(ui) {
   const files=await controlFiles(), owner=fresh(), clerk=fresh(), api=await fixture(owner,company)
   const report={control:Object.fromEntries(Array.from(files,([name,bytes])=>[name,sha(bytes)])),
     hybrid:sha(readFileSync(join(project,'entry/src/main/resources/rawfile/app.js'))),rows:[]}
+  const differ=[]
   try {
     const {sale,customer,check}=await seed(api,clerk)
     report.before=await check()
-    for(const [role,user,width,height] of [['owner',owner,390,844],['owner',owner,1366,900],['limited',clerk,375,812]]){
+    // 三个视图互不依赖，可用 ERP_PARITY_VIEW=0..2 分开并行；不设时全部跑。
+    const all=[['owner',owner,390,844],['owner',owner,1366,900],['limited',clerk,375,812]], one=process.env.ERP_PARITY_VIEW
+    const views=one?[all[Number(one)]]:all
+    assert.ok(views[0],'Unknown parity view')
+    for(const [role,user,width,height] of views){
       const mobile=width<600,errors=[]
       await ui.start(width,height)
       await ui.login(user)
@@ -189,7 +201,8 @@ export async function checkParity(ui) {
           const [a,b]=await Promise.all([sample(web,path,mobile,false),sample(ui.page,path,mobile,true)])
           const target=path.split('?')[0].replace(/\/\d+/g,'/:id')
           assert.deepEqual(errors,[])
-          assert.deepEqual(a.extras,path==='/retail'?['独立窗口']:[])
+          assert.deepEqual(a.extras,path==='/retail'?['独立窗口']:path==='/'?['布局']:/^\/(doc|party)\/\d+$/.test(path)?['与分享']:[])
+          assert.equal(b.extras.includes('拍照'),path.endsWith('/new'))
           assert.ok(a.text.length>=2 && !/没有这个页面|服务器响应异常|暂时无法/.test(a.text))
           if(mobile&&path.endsWith('/new')){
             const preview=/^\/docs\/(sale|purchase)(_order|_return)?\/new$/.test(path)
@@ -201,7 +214,7 @@ export async function checkParity(ui) {
           }
           if(['/doc/:id','/print/doc/:id'].includes(target)) assert.ok(a.text.includes('57.60'))
           if(target==='/party/:id' || target==='/print/statement/:id') assert.ok(a.text.includes('37.88'))
-          assert.ok(b.extras.every(x=>['保存后打开打印预览','扫码','卡片','表格','管理分类','毛利','34.40','员工身份','经营概览'].includes(x)))
+          assert.ok(b.extras.every(x=>['保存后打开打印预览','扫码','卡片','表格','管理分类','毛利','34.40','员工身份','经营概览','拍照'].includes(x)))
           if(path==='/products'&&mobile) assert.equal(b.extras.includes('管理分类'),role==='owner')
           if(path.startsWith('/doc/')){
             assert.ok(b.text.includes('打印次数0次'))
@@ -214,7 +227,9 @@ export async function checkParity(ui) {
             let i=0
             while(i<Math.min(a.text.length,b.text.length)&&a.text[i]===b.text[i])i++
             const part=txt=>txt.slice(Math.max(0,i-7),i+25).replace(/\d{8,}/g,'#')
-            throw Error(target+' '+width+' text divergence at '+i+' '+part(a.text)+' / '+part(b.text))
+            console.log('DIFF',role,target,width,'at',i,part(a.text),'/',part(b.text))
+            differ.push(role+' '+target+' '+width)
+            return
           }
           assert.deepEqual(b.controls,a.controls,target+' form state')
           const sig = data=>digest([data.text,data.controls])
@@ -265,7 +280,8 @@ export async function checkParity(ui) {
         await ui.lab.session.net.api('POST','/logout',ui.lab.session.token)
       }
     }
-    assert.equal(report.rows.length,81+business.length*2)
+    assert.deepEqual(differ,[],'Pages must read the same as the Web')
+    assert.equal(report.rows.length,views.reduce((n,[role])=>n+(role==='owner'?38+business.length:5),0))
     report.after=await check()
     assert.deepEqual(report.before,report.after)
     ui.mark(report.rows.length+' rendered comparisons against the unmodified Web bundle, equal controls, amounts and permissions')

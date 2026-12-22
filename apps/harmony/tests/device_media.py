@@ -119,6 +119,7 @@ def exercise(d, owner):
     for count,stage in enumerate(('first','second'),1):
         d.press(d.wait('扫码','button'))
         guide(d,stage)
+        d.press(d.wait('确认加入','button'))
         d.wait('新开盘点单','heading')
         d.wait(str(count),'textField')
         assert any(PRODUCT in name for name,_,_ in d.nodes)

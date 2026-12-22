@@ -16,7 +16,7 @@
 换了账套后，原生层在每个业务请求上带当前账套编号。服务器回 `book_changed` 时清掉旧页面、查询和提醒，保持登录，重新进入首页。
 
 > [!NOTE]
-> 合入主线后还没有在 DevEco 编译，也没有装到模拟器或真机。下文的 HAP、设备和截图步骤写于 exp12 以前，`tools/` 里核对归档的脚本（`check_integration.py`、`extra_evidence.py`、`audit_*.py`、`acceptance.py`、`expanded_contracts.py`）仍按那一批的接口数和场景写死。下一批设备验收时要一起更新。
+> 合入主线后的联调包已在测试机 2 编译，浏览器回放全部通过。装到模拟器后只核对到登录页，登录以后的设备验收和真机都还没有做。下文的 HAP、设备和截图步骤写于 exp12 以前，`tools/` 里核对归档的脚本（`check_integration.py`、`extra_evidence.py`、`audit_*.py`、`acceptance.py`、`expanded_contracts.py`）仍按那一批的接口数和场景写死。下一批设备验收时要一起更新。
 
 鸿蒙使用 `ERP_MIN_HARMONY_VERSION` 单独控制 HAP 最低版本，留空仅关闭下限。版本为 1–4 个点分数字段，每段 1–8 位，缺位按零补齐。客户端缺头、格式不符或过旧返回 426，服务端下限格式错误返回 503 和 `version_config`。注销和撤销待办不受此限制，原端沿用 `ERP_MIN_APP_VERSION`。
 
@@ -49,7 +49,7 @@ exp11 和 exp12 会提示 `Journal.ets` 的两次 `executeSql` 需要处理异�
 
 ## 测试机 2
 
-使用已配置的测试机 2。以下操作均在独立的 WSL 测试目录中运行，Python 能导入服务端依赖、openpyxl、Pillow。Node 环境中另装 Playwright 和配套 Chromium。模拟器操作使用本机回环 HDC 目标，安装会替换同名联调包。`python3 -B apps/harmony/tests/check_emulator.py -v` 单测目标限制、模式和安装回执。设备端仍需确认专项模拟器可供独占。
+使用已配置的测试机 2。以下操作均在独立的 WSL 测试目录中运行，Python 能导入服务端依赖、openpyxl、Pillow。Node 环境中另装 Playwright 和配套 Chromium。模拟器操作使用本机回环 HDC 目标，安装会替换同名联调包。`python3 -B apps/harmony/tests/check_emulator.py -v` 单测目标限制、模式和安装回执。设备端仍需确认专项模拟器可供独占：测试机 2 的模拟器和别的项目共用，装包或启动都会让对方的界面测试失败，先约好时间。
 
 界面测试会检查 20 个常用汉字是否正确绘制。测试机 2 的 WSL 可以临时使用同机已有的微软雅黑，在命令前加 `bash apps/harmony/tools/with-zh-fonts.sh`。不修改全局字体设置。参见主版的测试说明。
 

@@ -57,12 +57,12 @@ class Reader:
         request('logout',{},self.token)
 
 
-def pay(driver, title, key):
+def pay(driver, title, key, save):
     driver.press(driver.wait(title,'button'))
-    driver.wait('保存','button')
+    driver.wait(save,'button')
     driver.wait(str(AMOUNT),'textField')
     driver.record(key+'-confirm',title)
-    driver.press(driver.find('保存','button'))
+    driver.press(driver.find(save,'button'))
     for _ in range(12):
         driver.refresh()
         if driver.find('打印','link') and not driver.find(title,'button'):
@@ -94,7 +94,7 @@ def trade(driver, reader):
     driver.wait('收款','button')
     driver.record('sale','收款')
     reader.verify('sale',14,AMOUNT,0,'sale')
-    pay(driver,'收款','receipt')
+    pay(driver,'收款','receipt','保存并审核')
     reader.verify('receipt',14,0,AMOUNT,'sale',True)
     driver.press(driver.wait('打印','link'))
     driver.wait('系统打印','button')
@@ -107,7 +107,7 @@ def trade(driver, reader):
     driver.wait('退款','button')
     driver.record('return','退款')
     reader.verify('return',17,-AMOUNT,AMOUNT,'sale_return')
-    pay(driver,'退款','refund')
+    pay(driver,'退款','refund','保存')
     reader.verify('refund',17,0,0,'sale_return',True)
     assert reader.api('docs?type=sale')['rows'][0]['printed'] == 0
     driver.menu()
