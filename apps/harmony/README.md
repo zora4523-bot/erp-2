@@ -16,7 +16,7 @@
 换了账套后，原生层在每个业务请求上带当前账套编号。服务器回 `book_changed` 时清掉旧页面、查询和提醒，保持登录，重新进入首页。
 
 > [!NOTE]
-> 合入主线后的联调包已在测试机 2 编译，浏览器回放全部通过。装到模拟器后只核对到登录页，登录以后的设备验收和真机都还没有做。下文的 HAP、设备和截图步骤写于 exp12 以前，`tools/` 里核对归档的脚本（`check_integration.py`、`extra_evidence.py`、`audit_*.py`、`acceptance.py`、`expanded_contracts.py`）仍按那一批的接口数和场景写死。下一批设备验收时要一起更新。
+> 当前的联调包已在测试机 2 编译并装到 API 24 手机模拟器，浏览器回放和整套设备验收都通过，真机和签名还没有做。下文的 HAP、设备和截图步骤写于 exp12 以前，`tools/` 里核对归档的脚本（`check_integration.py`、`extra_evidence.py`、`audit_*.py`、`acceptance.py`、`expanded_contracts.py`）仍按那一批的接口数和场景写死。下一批设备验收时要一起更新。
 
 鸿蒙使用 `ERP_MIN_HARMONY_VERSION` 单独控制 HAP 最低版本，留空仅关闭下限。版本为 1–4 个点分数字段，每段 1–8 位，缺位按零补齐。客户端缺头、格式不符或过旧返回 426，服务端下限格式错误返回 503 和 `version_config`。注销和撤销待办不受此限制，原端沿用 `ERP_MIN_APP_VERSION`。
 
