@@ -234,6 +234,9 @@ NAMES = {
     "GET /api/export/sales-activity": "按当前筛选导出销售经营按天明细",
     "GET /api/return-import/template": "下载指定原小票可退行的 Excel 模板",
     "POST /api/return-import/preview": "按原小票逐行核对本次退货数量，不退款或记账",
+    "GET /api/reports/profit/sources": "按经营利润项目分页核对单据或流水、项目金额和对利润的影响",
+    "GET /api/exchange-import/template": "下载积分兑换商品行模板",
+    "POST /api/exchange-import/preview": "核对客户、仓库、兑换商品、数量与积分，不创建兑换单",
 }
 GROUPS = [  # 按路径开头分组，先写的先匹配
     ("/api/directory", "门店和资料"), ("/api/salespeople", "门店和资料"), ("/api/stores", "门店和资料"), ("/api/variants", "门店和资料"),
@@ -247,6 +250,7 @@ GROUPS = [  # 按路径开头分组，先写的先匹配
     ("/api/transfers", "收付款和收支"),
     ("/api/line-import", "开单导入"),
     ("/api/return-import", "开单导入"),
+    ("/api/exchange-import", "开单导入"),
     ("/api/retail", "零售和积分"),
     ("/api/customer-prices", "客户和供应商"),
     ("/api/commission", "库存和报表"),

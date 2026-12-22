@@ -249,9 +249,13 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
     setParty(defaultParty ? { id: defaultParty.id, name: defaultParty.name, walkin: !!defaultParty.walkin, level: defaultParty.level ?? 'retail' } : null)
     lastParty.current = null
     setPaidFund(resolveFund(activeFunds, prefs))
-    if (prefs.autoFocusScan && !small) requestAnimationFrame(() => {
-      if (!hasOpenModal(document)) scanRef.current?.focus()
-    })
+    if (prefs.autoFocusScan && !small) {
+      const previous = document.activeElement
+      requestAnimationFrame(() => {
+        if (document.activeElement !== previous && document.activeElement !== document.body) return
+        if (!hasOpenModal(document) && isWorkspaceActive(rootRef.current, document)) scanRef.current?.focus()
+      })
+    }
   }
 
   const persistHolds = (next: HeldTicket[]) => {
@@ -984,9 +988,9 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
             {!canPrice && discBig.gt(maxRound) && <small className="bad-text">无改价权限，整单优惠不能超过抹零 {money(maxRound.toString())}</small>}
             <div className="sum-line total"><span>实收</span><b>¥{money(total.toString())}</b></div>
             {estPoints.gt(0) && <div className="sum-line"><span>预计本单积分</span><span className="ok-text strong">+{showQty(estPoints.toString())}</span></div>}
-            <button type="button" className="btn main big block" disabled={!canConfirmCheckout} onKeyDown={onCheckoutKey} onClick={() => checkout()}>
+            {!small && <button type="button" className="btn main big block" disabled={!canConfirmCheckout} onKeyDown={onCheckoutKey} onClick={() => checkout()}>
               {busy ? '结算中…' : `结算 ¥${money(total.toString())}`}
-            </button>
+            </button>}
           </div>
         </div>
       </div>

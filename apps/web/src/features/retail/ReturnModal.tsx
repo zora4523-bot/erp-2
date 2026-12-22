@@ -1,7 +1,7 @@
 import { Link } from 'react-router'
 import { inApp } from '../../native'
 import { Check, Minus, Plus, Printer, RotateCcw } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, newKey, post, refresh, useGet, type Row } from '../../api'
 import { big, money, plain, price, qty } from '../../format'
 import { useMe } from '../../session'
@@ -88,7 +88,7 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
     setKey(nextKey)
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!d || !fundsQ.data) return
     const sig = `${d.id}:${d.version}:${d.lines?.map((x: Row) => x.done).join(',')}`
     if (sig === inited) return
@@ -265,12 +265,16 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
     return () => dialog.removeEventListener('keydown', onKeyDown)
   }, [guard.editable])
 
-  useEffect(() => {
-    if (small || !guard.editable || !d) return
+  useLayoutEffect(() => {
+    const input = scanInputRef.current
+    if (small || !guard.editable || !d || !input || input.disabled) return
     const sig = `${d.id}:${d.version}`
     if (autoFocusedSig.current === sig) return
     autoFocusedSig.current = sig
-    requestAnimationFrame(() => scanInputRef.current?.focus())
+    // 首次显示由 Sheet 聚焦。异步取回原单时，只在还没有选中具体控件时补焦。
+    // 延迟到下一帧会把用户已经开始输入的退货数量送进扫码框。
+    const dialog = input.closest('dialog')
+    if (dialog?.open && (document.activeElement === dialog || document.activeElement === document.body)) input.focus()
   }, [small, guard.editable, d])
 
   const focusLineInput = (lineNo: number) => {
@@ -284,13 +288,13 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
         : `已定位第 ${line.n} 行“${line.name}”（非基本单位 ${line.unit}，1 ${line.unit} = ${plain(line.factor)} ${line.base_unit || '基本单位'}），请手动填写本次退货数量`
       setScanFeedback({ tone: 'warn', text: unitHint })
     }
-    requestAnimationFrame(() => {
-      const el = modalBodyRef.current?.querySelector<HTMLInputElement>(`[data-return-line="${lineNo}"]`)
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-        el.focus()
-      }
-    })
+    const el = modalBodyRef.current?.querySelector<HTMLInputElement>(`[data-return-line="${lineNo}"]`)
+    if (el) {
+      el.focus({ preventScroll: true })
+      requestAnimationFrame(() => {
+        if (document.activeElement === el) el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      })
+    }
   }
 
   const handleScan = (rawCode: string) => {
@@ -324,7 +328,7 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
       setAmbiguousCode(null)
       setHighlightedLine(result.line.n)
       setScanFeedback({ tone: 'ok', text: formatCandidatePickMessage(result) })
-      if (!small) requestAnimationFrame(() => scanInputRef.current?.focus())
+      if (!small) scanInputRef.current?.focus()
       return
     }
     if (!result.ok && result.reason === 'non_base_unit') {
@@ -443,7 +447,7 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
             onFocusLine={focusLineInput}
             onDismissAmbiguity={() => {
               setAmbiguousCode(null)
-              if (!small) requestAnimationFrame(() => scanInputRef.current?.focus())
+              if (!small) scanInputRef.current?.focus()
             }}
           />
 

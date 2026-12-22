@@ -8573,6 +8573,96 @@
     ]
    }
   },
+  "/api/exchange-import/preview": {
+   "post": {
+    "description": "只读核对上传的积分兑换 Excel：校验权限、限仓、限本人、已建档客户、基本单位、数量与积分，不写库不泄露成本。",
+    "operationId": "preview_api_exchange_import_preview_post",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "party",
+      "required": true,
+      "schema": {
+       "title": "Party",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "warehouse",
+      "required": true,
+      "schema": {
+       "title": "Warehouse",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "remaining",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "maximum": 500,
+         "minimum": 0,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Remaining"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "核对客户、仓库、兑换商品、数量与积分，不创建兑换单",
+    "tags": [
+     "开单导入"
+    ]
+   }
+  },
+  "/api/exchange-import/template": {
+   "get": {
+    "operationId": "template_api_exchange_import_template_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+        "schema": {
+         "format": "binary",
+         "type": "string"
+        }
+       }
+      },
+      "description": "积分兑换商品导入模板"
+     }
+    },
+    "summary": "下载积分兑换商品行模板",
+    "tags": [
+     "开单导入"
+    ]
+   }
+  },
   "/api/exchanges": {
    "get": {
     "operationId": "listing_api_exchanges_get",
@@ -10030,6 +10120,32 @@
      },
      {
       "in": "query",
+      "name": "maker",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Maker"
+      }
+     },
+     {
+      "in": "query",
+      "name": "note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
       "name": "group",
       "required": false,
       "schema": {
@@ -10284,6 +10400,16 @@
       "schema": {
        "default": "",
        "title": "Product Q",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "product_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Product Note",
        "type": "string"
       }
      },
@@ -11546,6 +11672,46 @@
        "default": "",
        "title": "Product Q",
        "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "product_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Product Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "doc_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Doc Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "brand",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Brand",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "match_products",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Match Products",
+       "type": "boolean"
       }
      },
      {
@@ -16565,6 +16731,32 @@
      },
      {
       "in": "query",
+      "name": "maker",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Maker"
+      }
+     },
+     {
+      "in": "query",
+      "name": "note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
       "name": "group",
       "required": false,
       "schema": {
@@ -16845,6 +17037,16 @@
      },
      {
       "in": "query",
+      "name": "product_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Product Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
       "name": "q",
       "required": false,
       "schema": {
@@ -16961,6 +17163,108 @@
      }
     },
     "summary": "经营利润",
+    "tags": [
+     "库存和报表"
+    ]
+   }
+  },
+  "/api/reports/profit/sources": {
+   "get": {
+    "description": "按经营利润项目下钻可核对的原单或库存流水，只读不改账。",
+    "operationId": "profit_sources_api_reports_profit_sources_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "since",
+      "required": true,
+      "schema": {
+       "format": "date",
+       "title": "Since",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "until",
+      "required": true,
+      "schema": {
+       "format": "date",
+       "title": "Until",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "part",
+      "required": true,
+      "schema": {
+       "title": "Part",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "item",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "maxLength": 40,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Item"
+      }
+     },
+     {
+      "in": "query",
+      "name": "page",
+      "required": false,
+      "schema": {
+       "default": 1,
+       "maximum": 100000,
+       "minimum": 1,
+       "title": "Page",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "size",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "maximum": 500,
+       "minimum": 1,
+       "title": "Size",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "按经营利润项目分页核对单据或流水、项目金额和对利润的影响",
     "tags": [
      "库存和报表"
     ]
@@ -17967,6 +18271,36 @@
      },
      {
       "in": "query",
+      "name": "doc_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Doc Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "line_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Line Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "product_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Product Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
       "name": "since",
       "required": false,
       "schema": {
@@ -18427,6 +18761,36 @@
       "schema": {
        "default": "",
        "title": "Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "doc_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Doc Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "line_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Line Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "product_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Product Note",
        "type": "string"
       }
      },
@@ -19280,6 +19644,46 @@
        "default": "",
        "title": "Product Q",
        "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "product_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Product Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "doc_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Doc Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "brand",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Brand",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "match_products",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Match Products",
+       "type": "boolean"
       }
      },
      {

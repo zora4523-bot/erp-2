@@ -48,6 +48,9 @@ async def tickets(
     category: int | None = None,
     brand: str = "",
     note: str = "",
+    doc_note: str = "",
+    line_note: str = "",
+    product_note: str = "",
     since: dt.date | None = None,
     until: dt.date | None = None,
     status: Literal["", "done", "void"] = "",
@@ -79,6 +82,8 @@ async def tickets(
         source += f" AND {me} IN (src.maker,src.prepared_by,src.salesman)"
     if w.warehouses is not None:
         where.append(f"d.warehouse = ANY({a(w.warehouses)}::bigint[])")
+    for tok in doc_note.split()[:5]:
+        where.append(f"d.note ILIKE {a(_like(tok))} ESCAPE '\\'")
 
     line_where: list[str] = []
     if category is not None:
@@ -88,6 +93,10 @@ async def tickets(
     for tok in note.split()[:5]:
         like = a(_like(tok))
         line_where.append(f"(d.note ILIKE {like} ESCAPE '\\' OR l.note ILIKE {like} ESCAPE '\\')")
+    for tok in line_note.split()[:5]:
+        line_where.append(f"l.note ILIKE {a(_like(tok))} ESCAPE '\\'")
+    for tok in product_note.split()[:5]:
+        line_where.append(f"g.note ILIKE {a(_like(tok))} ESCAPE '\\'")
     for tok in q.split()[:5]:
         like = a(_like(tok))
         head = (
@@ -153,6 +162,7 @@ async def tickets(
                 d.warehouse, wh.name AS warehouse_name, d.maker, m.name AS maker_name,
                 d.paid_fund, f.name AS paid_fund_name, src.id AS src, src.no AS src_no, d.note AS doc_note, d.created_at,
                 l.product, g.code, g.barcode, l.name, l.spec, g.category, c.name AS category_name, g.brand,
+                fi.id AS image, g.note AS product_note,
                 l.unit, g.unit AS base_unit, l.factor,
                 l.qty, l.base, l.done,
                 CASE WHEN t.kind = 'sale' AND d.status = 'done' THEN greatest(l.base - l.done, 0) ELSE 0 END AS left_qty,
@@ -166,6 +176,7 @@ async def tickets(
                 JOIN retail_ticket t ON t.doc = d.id
                 JOIN doc_line l ON l.doc = pick.doc AND l.n = pick.n
                 JOIN product g ON g.id = l.product
+                LEFT JOIN file fi ON fi.id = g.image
                 LEFT JOIN category c ON c.id = g.category
                 LEFT JOIN party p ON p.id = d.party
                 LEFT JOIN warehouse wh ON wh.id = d.warehouse
@@ -275,6 +286,9 @@ async def export_tickets(
     category: int | None = None,
     brand: str = "",
     note: str = "",
+    doc_note: str = "",
+    line_note: str = "",
+    product_note: str = "",
     since: dt.date | None = None,
     until: dt.date | None = None,
     status: Literal["", "done", "void"] = "",
@@ -290,6 +304,7 @@ async def export_tickets(
         res = await tickets(
             w, kind=kind, detail=detail, q=q, warehouse=warehouse, party=party,
             maker=maker, fund=fund, category=category, brand=brand, note=note,
+            doc_note=doc_note, line_note=line_note, product_note=product_note,
             since=since, until=until, status=status, page=page, size=EXPORT_PAGE_SIZE,
         )
         if first is None:
@@ -318,7 +333,7 @@ async def export_tickets(
                 ["小票号", "日期", "客户", "仓库", "商品编号", "条码", "商品名称", "规格", "分类", "品牌",
                  "单位", "数量", "基本数量", "可退数量", "单价", "折扣%", "赠品", "原金额", "整单优惠分摊", "实收额"]
                 + (["成本", "毛利"] if see_cost else [])
-                + ["结算账户", "积分", "制单人", "状态", "单据备注", "商品备注"]
+                + ["结算账户", "积分", "制单人", "状态", "单据备注", "商品备注", "商品档案备注"]
             )
             data = [
                 [
@@ -330,6 +345,7 @@ async def export_tickets(
                     *([x["cost"], x["profit"]] if see_cost else []),
                     str(x["paid_fund_name"] or ""), x["points"], str(x["maker_name"] or ""),
                     STATE_LABELS.get(x["status"], x["status"]), str(x["doc_note"] or ""), str(x["note"] or ""),
+                    str(x["product_note"] or ""),
                 ]
                 for x in rows
             ]
@@ -338,7 +354,7 @@ async def export_tickets(
                 ["退货小票号", "原小票号", "日期", "客户", "仓库", "商品编号", "条码", "商品名称", "规格", "分类", "品牌",
                  "单位", "退货数量", "基本数量", "单价", "折扣%", "赠品", "原金额", "整单优惠分摊", "实退额"]
                 + (["冲回成本", "毛利影响"] if see_cost else [])
-                + ["退款账户", "积分变动", "制单人", "状态", "单据备注", "商品备注"]
+                + ["退款账户", "积分变动", "制单人", "状态", "单据备注", "商品备注", "商品档案备注"]
             )
             data = [
                 [
@@ -350,6 +366,7 @@ async def export_tickets(
                     *([x["cost"], x["profit"]] if see_cost else []),
                     str(x["paid_fund_name"] or ""), x["points"], str(x["maker_name"] or ""),
                     STATE_LABELS.get(x["status"], x["status"]), str(x["doc_note"] or ""), str(x["note"] or ""),
+                    str(x["product_note"] or ""),
                 ]
                 for x in rows
             ]

@@ -59,6 +59,11 @@
   box-shadow: 0 0 0 3px rgb(27 98 201 / .14);
 }
 
+.ticket-input-wrap small {
+  flex: none;
+  white-space: nowrap;
+}
+
 .ticket-input-wrap input {
   border: 0;
   outline: 0;

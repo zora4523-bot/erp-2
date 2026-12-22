@@ -82,16 +82,30 @@ async def current(request: Request) -> Who:
     return Who(r["account"], r["company"], digest, request.headers.get("x-erp-book"), r if r["company"] else None)
 
 
+# 这些列表一次请求分开读取汇总和明细，须与报表和导出一样共用一个快照。
+SUMMARY_LISTS = frozenset({
+    "/api/retail/tickets", "/api/exchanges", "/api/transfers", "/api/transfers/{ref}",
+    "/api/stock", "/api/stock/moves", "/api/funds", "/api/funds/moves", "/api/cash",
+    "/api/invoices", "/api/invoices/summary", "/api/invoices/docs",
+})
+
+
 def route(router: APIRouter, method: str, path: str, perm: str | None = None, **opts):
     """登记一个接口。函数收到的 w 已经核对过企业和员工；返回前先提交事务，提交失败就不会告诉用户成功。"""
+    full_path = router.prefix + path
+    snapshot = method == "GET" and (
+        full_path.startswith(("/api/export/", "/api/reports/"))
+        or full_path.endswith("/export")
+        or full_path in SUMMARY_LISTS
+    )
+
     def deco(fn):
         sig = inspect.signature(fn)
 
         async def handler(who, **kw):
             if who.company is None:
                 raise Stop(409, "请先选择企业", code="choose")
-            export = method == "GET" and (path.startswith("/export/") or path.endswith("/export"))
-            async with work(who.company, who.account, who.at, snapshot=export) as w:
+            async with work(who.company, who.account, who.at, snapshot=snapshot) as w:
                 # 旧客户端没有账套头。初始账套允许写入，切换后只能读。
                 # 新客户端连查询也绑定账套，避免旧表单拼上新库存、单据或导出内容。
                 expected = who.generation
