@@ -1,4 +1,4 @@
-import { QueryClient, useQuery, type UseQueryResult } from '@tanstack/react-query'
+import { QueryCache, QueryClient, useQuery, type UseQueryResult } from '@tanstack/react-query'
 
 export class ApiError extends Error {
   status: number
@@ -103,12 +103,49 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
   }
 }
 
+/** 下载文件：同源 Cookie 鉴权，失败时给出服务器的说明 */
+export async function download(path: string): Promise<void> {
+  // 搜索框还在防抖时，页面上的条件没进这次导出，下载下来会对不上
+  if (document.querySelector('[data-filter-pending="true"]')) {
+    throw new ApiError(400, '筛选条件刚有变动，请核对页面上的条件后再导出')
+  }
+  let r: Response
+  try {
+    r = await send('GET', path)
+  } catch {
+    throw new ApiError(0, '网络不通，请检查网络后再试')
+  }
+  if (!r.ok) {
+    const data = (await r.json().catch(() => ({}))) as { error?: string }
+    throw new ApiError(r.status, data.error || '导出失败，请稍后再试')
+  }
+  const name = decodeURIComponent(r.headers.get('content-disposition')?.split("UTF-8''")[1] ?? '导出.xlsx')
+  const url = URL.createObjectURL(await r.blob())
+  Object.assign(document.createElement('a'), { href: url, download: name }).click()
+  setTimeout(() => URL.revokeObjectURL(url), 60_000)
+}
+
 export const post = <T = unknown>(path: string, body: unknown = {}) => api<T>('POST', path, body)
 export const put = <T = unknown>(path: string, body: unknown) => api<T>('PUT', path, body)
 
+const isSoft = (e: unknown) => e instanceof ApiError && (e.status === 0 || e.status >= 500)
+
+let staleHandler: (() => void) | null = null
+
+/** 刷新失败但手上还有旧数据时调用：页面继续显示旧数据，要让人知道没刷新成功 */
+export function setStaleHandler(handler: (() => void) | null) {
+  staleHandler = handler
+}
+
 export const client = new QueryClient({
+  queryCache: new QueryCache({
+    onError: (e, q) => {
+      if (q.state.data !== undefined && isSoft(e)) staleHandler?.()
+    },
+  }),
   defaultOptions: {
     queries: {
+      networkMode: 'always', // 断网也照常请求并报错，默认的做法是一直等着，页面看不出来
       staleTime: 5_000,
       refetchOnWindowFocus: true,
       placeholderData: (old: unknown) => old,
@@ -133,7 +170,7 @@ export function useGet<T = unknown>(
     retry: false, // 重试已在 api() 内受控完成（最多 MAX_QUERY_RETRIES 次）
     ...(opts.keep === false ? { placeholderData: undefined } : {}),
   })
-  const soft = !!q.error && (q.error.status === 0 || q.error.status >= 500) && q.data !== undefined
+  const soft = isSoft(q.error) && q.data !== undefined
   return soft ? ({ ...q, error: null } as unknown as UseQueryResult<T, ApiError>) : q
 }
 

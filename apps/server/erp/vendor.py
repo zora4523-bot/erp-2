@@ -3,14 +3,17 @@ import datetime as dt
 import json
 from typing import Annotated, Literal
 
+import asyncpg
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 
 from . import API, bundles, config
-from .auth import PHONE, create_company, make_password, set_password
+from .auth import PHONE, clear_guard, create_company, make_password, open_books, set_password
 from .catalog import take
 from .db import ZONE, Args, Reply, books, home, platform
 from .ops_auth import StaffWho, check_perm, is_staff_or_vendor, require_staff
+from .ops_config import COMPANY_STATUS
+from .ops_governance import Amount, RequestKey, contains, request_mark
 from .rules import Stop
 
 router = APIRouter(prefix="/api/vendor")
@@ -22,26 +25,32 @@ async def companies(
     q: str = "",
     purpose: Literal["customer", "test", "demo"] | None = None,
     sub_kind: Literal["trial", "paid", "gift"] | None = None,
+    status: Literal["active", "expiring", "expired", "frozen", "stuck"] | None = None,
     page: Annotated[int, Query(ge=1)] = 1,
     size: Annotated[int, Query(ge=1, le=200)] = 30,
 ):
-    """可以按完整手机号搜，但不管什么角色，返回的手机号都只有脱敏后的。"""
+    """可以按完整手机号搜，但不管什么角色，返回的手机号都只有脱敏后的。
+    status 和概览的数字同一口径：正常使用、7 天内到期、已到期、已暂停、开通卡住。查 7 天内到期时先到期的排前面。"""
     from .ops_governance import mask_phone
 
+    today = dt.datetime.now(ZONE).date()
     a = Args()
     conds = ["true"]
     if q := q.strip():
-        like = a(f"%{q}%")
-        conds.append(f"(c.name ILIKE {like} OR a.phone LIKE {like} OR a.name ILIKE {like} OR c.note ILIKE {like})")
+        like = a(contains(q))
+        conds.append(f"(c.name ILIKE {like} OR a.phone LIKE {like} OR a.name ILIKE {like} OR c.note ILIKE {like} OR c.id::text = {a(q)})")
     if purpose is not None:
         conds.append(f"c.purpose = {a(purpose)}")
     if sub_kind is not None:
         conds.append(f"c.sub_kind = {a(sub_kind)}")
+    if status is not None:
+        cond = COMPANY_STATUS[status]
+        conds.append(cond.replace("{today}", a(today)) if "{today}" in cond else cond)
     where = " AND ".join(conds)
     count = await platform().fetchval(f"SELECT count(*) FROM company c JOIN account a ON a.id = c.owner WHERE {where}", *a.values)
-    rows = await platform().fetch(f"""SELECT c.id, c.name, c.seats, c.expires, c.trial, c.plan, c.purpose, c.sub_kind, c.version, c.frozen, c.note, c.state, c.created_at, a.name AS owner_name, a.phone FROM company c JOIN account a ON a.id = c.owner
-        WHERE {where} ORDER BY c.id DESC LIMIT {a(size)} OFFSET {a((page - 1) * size)}""", *a.values)
-    return Reply({"rows": [dict(r) | {"phone": mask_phone(r["phone"])} for r in rows], "count": count, "page": page, "size": size, "today": dt.datetime.now(ZONE).date()})
+    rows = await platform().fetch(f"""SELECT c.id, c.name, c.seats, c.expires, c.trial, c.plan, c.purpose, c.sub_kind, c.version, c.frozen, c.note, c.state, ({COMPANY_STATUS['stuck']}) AS opening_stuck, c.created_at, a.name AS owner_name, a.phone FROM company c JOIN account a ON a.id = c.owner
+        WHERE {where} ORDER BY {'c.expires, ' if status == 'expiring' else ''}c.id DESC LIMIT {a(size)} OFFSET {a((page - 1) * size)}""", *a.values)
+    return Reply({"rows": [dict(r) | {"phone": mask_phone(r["phone"])} for r in rows], "count": count, "page": page, "size": size, "today": today})
 
 
 class NewCompany(BaseModel):
@@ -56,14 +65,33 @@ class NewCompany(BaseModel):
     seats: int = Field(ge=1, le=10000)
     expires: dt.date
     note: str = Field(default="", max_length=500)
+    amount: Amount = None      # 人工登记，写进台账，不代表已经到账
+    ref_no: str = Field(default="", max_length=100)
     existing: Literal["keep", "reset"] | None = None      # 手机号已有账号时必填：保留原密码，还是换成 password
     reason: str = Field(default="", max_length=500)       # 重设已有账号的密码时必填
+    request: RequestKey = None
+
+
+async def _made_before(who: StaffWho, body: NewCompany) -> Reply | None:
+    """同一个提交编号已经开过，就告诉他开好的是哪家，不再开第二家。"""
+    done = body.request and await platform().fetchrow("SELECT l.company, l.actor, l.kind, l.request_mark, c.state FROM company_ledger l JOIN company c ON c.id = l.company WHERE l.request = $1", body.request)
+    if not done:
+        return None
+    if (done["actor"], done["kind"]) != (who.account, "create"):
+        raise Stop(409, "提交编号重复，请关掉表单重新填写", code="request_used")
+    if done["request_mark"] != request_mark(body):
+        raise Stop(409, f"上一次提交已经按原来的内容开通（编号 {done['company']}），这次改的没有保存。请关掉表单，到企业详情或用户管理里核对、更正", code="request_changed")
+    return Reply({"id": done["company"], "opening": done["state"] == "opening", "repeated": True})
 
 
 @router.post("/companies")
 async def add(who: Annotated[StaffWho, require_staff("company.create")], body: NewCompany):
     from .ops_governance import log_audit
 
+    if body.expires < dt.datetime.now(ZONE).date():
+        raise Stop(422, "到期日不能早于今天")
+    if done := await _made_before(who, body):
+        return done
     reason = body.reason.strip()
     if body.existing == "reset":
         check_perm(who, "account.manage")
@@ -75,9 +103,9 @@ async def add(who: Annotated[StaffWho, require_staff("company.create")], body: N
         if used and body.existing == "reset":
             await log_audit(c, who.account, "account.password_reset", target_company=cid, target_account=aid, after_data={"temp": True}, reason=reason)
         await c.execute(
-            """INSERT INTO company_ledger(company, actor, kind, delta_seats, new_expires, note)
-               VALUES ($1, $2, 'create', $3, $4, $5)""",
-            cid, who.account, body.seats, body.expires, note,
+            """INSERT INTO company_ledger(company, actor, kind, delta_seats, new_expires, amount, ref_no, note, request, request_mark)
+               VALUES ($1, $2, 'create', $3, $4, $5, $6, $7, $8, $9)""",
+            cid, who.account, body.seats, body.expires, body.amount, body.ref_no.strip(), note, body.request, request_mark(body) if body.request else None,
         )
         await log_audit(
             c,
@@ -94,26 +122,47 @@ async def add(who: Annotated[StaffWho, require_staff("company.create")], body: N
                 "purpose": purpose,
                 "sub_kind": sub_kind,
                 "trial": trial,
-            } | ({"existing": body.existing} if used else {}),
+            } | ({} if body.amount is None else {"amount": body.amount}) | ({"existing": body.existing} if used else {}),
             reason=note,
+            ref_no=body.ref_no,
         )
 
-    _, company = await create_company(
-        body.phone,
-        body.password,
-        body.owner,
-        body.name,
-        body.seats,
-        body.expires,
-        body.note,
-        trial=body.trial,
-        plan=body.plan,
-        purpose=body.purpose,
-        sub_kind=body.sub_kind,
-        existing=body.existing,
-        on_created=_on_created,
-    )
-    return Reply({"id": company})
+    try:
+        _, company = await create_company(
+            body.phone,
+            body.password,
+            body.owner,
+            body.name,
+            body.seats,
+            body.expires,
+            body.note,
+            trial=body.trial,
+            plan=body.plan,
+            purpose=body.purpose,
+            sub_kind=body.sub_kind,
+            existing=body.existing,
+            on_created=_on_created,
+        )
+    except (Stop, asyncpg.UniqueViolationError):
+        if done := await _made_before(who, body):       # 两次点得太近，第一次刚好在这中间开好
+            return done
+        raise
+    opening = await platform().fetchval("SELECT state = 'opening' FROM company WHERE id = $1", company)
+    return Reply({"id": company, "opening": opening})
+
+
+@router.post("/companies/{ref}/open")
+async def reopen(who: Annotated[StaffWho, require_staff("company.create")], ref: int):
+    """开通断在第二步的，接着开完。已经开好的不受影响。"""
+    from .ops_governance import log_audit
+
+    state = await platform().fetchval("SELECT state FROM company WHERE id = $1", ref)
+    if state is None:
+        raise Stop(404, "找不到这家企业")
+    if state == "opening":
+        await open_books(ref)
+        await log_audit(platform(), who.account, "company.open", target_company=ref, before_data={"state": "opening"}, after_data={"state": "active"})
+    return Reply({"ok": True})
 
 
 class ResetIn(BaseModel):
@@ -130,20 +179,23 @@ async def reset(who: Annotated[StaffWho, require_staff("account.manage")], body:
     reason = body.reason.strip()
     if not reason:
         raise Stop(422, "请填写操作原因")
-    a = await platform().fetchrow("SELECT id, name, vendor FROM account WHERE phone = $1", body.phone)
+    a = await platform().fetchrow("SELECT id, name, vendor, disabled FROM account WHERE phone = $1", body.phone)
     if a is None:
         raise Stop(404, "这个手机号还没有注册")
     if a["vendor"] or await is_staff_or_vendor(platform(), a["id"]):
         raise Stop(403, "我们自己人的账号不能在这里改")
+    if a["disabled"]:
+        raise Stop(403, "这个账号已被封禁，重设密码也登不进去，请先由管理员解封")
     hashed = await make_password(body.password)
     async with platform().acquire() as c, c.transaction():
         await set_password(c, a["id"], hashed, temp=True)
+        unlocked = await clear_guard(c, a["id"], body.phone)      # 客户多半是连输错才来找我们的，不清掉新密码也要等 10 分钟
         await log_audit(
             c,
             who.account,
             "account.password_reset",
             target_account=a["id"],
-            after_data={"temp": True},
+            after_data={"temp": True} | ({"cleared": unlocked} if unlocked else {}),
             reason=reason,
         )
     return Reply({"name": a["name"]})

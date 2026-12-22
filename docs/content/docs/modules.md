@@ -10,7 +10,7 @@ type: docs
 | 文件 | 负责什么 |
 |---|---|
 | `local.py` | 本机一键启动：起一个自己的 PostgreSQL，建表、放示例数据，再启动程序 |
-| `erp/__main__.py` | 命令行：`migrate` 建表升级，`vendor` 建或更新运营账号，`vendor-disable` 停用运营账号并踢出会话，`vendor-reset-totp` 重置动态码，`demo` 放示例数据，`move` 搬家，`restore` 从备份找回一家 |
+| `erp/__main__.py` | 命令行：`migrate` 建表升级并对齐两边的企业名，`vendor` 建或更新运营账号，`vendor-disable` 停用运营账号并踢出会话，`vendor-reset-totp` 重置动态码，`demo` 放示例数据，`move` 搬家，`restore` 从备份找回一家 |
 | `erp/config.py` | 所有配置，都从环境变量读 |
 | `erp/main.py` | 程序入口：挂上各组接口，统一错误提示，安全响应头，发网页文件 |
 | `erp/db.py` | 连接池、每个请求的事务、`Work`（谁、哪家企业、能做什么）、建表升级 |
@@ -41,12 +41,15 @@ type: docs
 | `erp/profit_export.py` | 经营利润导出 Excel，复用经营利润报表口径与权限 |
 | `erp/auth.py` | 客户主站登录、注册、切换企业、加入码、员工管理、开通企业 |
 | `erp/ops_auth.py` | 运营后台独立认证、TOTP（RFC 6238，纯标准库）、角色权限矩阵（`admin`/`support`/`finance`/`release`）与 `staff_session` 会话管理 |
-| `erp/vendor.py` | 运营后台：开通企业、续期、改账号数、暂停、替客户重设密码，上传和发布页面版本 |
+| `erp/vendor.py` | 运营后台：企业列表和使用量、开通企业、补完没开好的企业、替客户重设密码，上传和发布页面版本 |
+| `erp/ops_governance.py` | 运营后台：续期、改席位等[企业变更](/docs/saas/)、更正金额、用户管理、更换手机号、操作审计。提交编号和审计脱敏也在这里 |
+| `erp/ops_ledger.py` | 运营后台：跨企业的变更台账、登记金额合计和 Excel 导出 |
+| `erp/ops_config.py` | 运营后台概览和软件配置，以及公开给客户页面的 `/api/public/info` |
 | `erp/move.py` | 把一家企业整个拷到另一个业务库，或从备份库拷回来 |
 | `erp/storage.py` | 图片存取：对象存储，或本机文件夹 |
 | `erp/bundles.py` | [远程下发](/docs/remote/)的页面版本：校验上传的包，解包到本机，按企业挑版本，发 `/b/` 下的文件 |
 | `erp/demo.py` | 示例企业和示例单据 |
-| `erp/migrations/` | 平台库和业务库的建表脚本，按编号执行。平台库含 `0007_ops_sub_kind_backfill.sql`（历史试用企业回填 `sub_kind` 并允许 `plan` 流水）、`0008_ops_staff.sql`（`staff` 与 `staff_session` 表及 `erp_app` 最小权限） |
+| `erp/migrations/` | 平台库和业务库的建表脚本，按编号执行。平台库含 `0005_ops_governance.sql`（操作审计、变更台账，企业的用途、订阅类型和版本，账号封禁）、`0006_ops_config.sql`（软件配置和变更历史）、`0007_ops_sub_kind_backfill.sql`（历史试用企业回填 `sub_kind` 并允许 `plan` 流水）、`0008_ops_staff.sql`（`staff` 与 `staff_session` 表及 `erp_app` 最小权限）、`0009_ops_ledger_adjust.sql`（台账允许 `adjust` 更正，增加提交编号和内容指纹） |
 
 ## 手机 App `apps/mobile`
 
@@ -82,6 +85,7 @@ Capacitor 9 的工程，只是个壳：把 `apps/web` 打包好的页面装进�
 | `mobile.tsx` | 页面中的扫码按钮和待办提醒开关 |
 | `face.ts` | 面容 ID 登录的开启、关闭，改密码后换新钥匙，密码登录后问要不要开 |
 | `update.ts` | [远程下发](/docs/remote/)：看服务器说该用哪一版，网页找时机刷新，App 下载、试用、跑通才固定，失败退回 |
+| `info.ts`、`support.tsx` | 读运营后台填的软件名称、客服、帮助链接和公告，显示在登录页、公告条和到期提醒里 |
 | `session.tsx` | 当前账号、企业、权限，以及零点刷新“今天” |
 | `ui.tsx` | 通用部件：选择框（手机上是从底部弹出的列表）、对话框、提示 |
 | `format.ts` | 金额、数量、日期的显示 |
@@ -105,7 +109,15 @@ Capacitor 9 的工程，只是个壳：把 `apps/web` 打包好的页面装进�
 
 ## 运营后台 `apps/ops`
 
-独立于客户主站的前端工程，只在 `ERP_ROLE=ops` 进程中同源提供构建产物 `apps/ops/dist`，不接入远程页面包下发，也不引入第三方 UI 组件库。通过 `make ops-web` 打包，本地启动 `make app` 会同时拉起主站和运营后台。
+独立于客户主站的前端工程，只在 `ERP_ROLE=ops` 进程中同源提供构建产物 `apps/ops/dist`，不接入远程页面包下发，也不引入第三方 UI 组件库。通过 `make ops-web` 打包，本地启动 `make app` 会同时拉起主站和运营后台，账号用 `make ops-user` 建。
+
+| `apps/ops/src` 里的文件 | 负责什么 |
+|---|---|
+| `main.tsx`、`layout.tsx`、`auth.tsx` | 页面切换、菜单、登录状态和按权限显示 |
+| `api.ts` | 同源请求、错误提示、下载。筛选条件还没生效时不让导出 |
+| `vendorApi.ts`、`types.ts` | 接口地址、提交前校验、代码和中文名称的对照、返回内容的类型 |
+| `ui.tsx` | 表单弹窗、确认框、日期范围、分页等通用部件 |
+| `pages/` | 概览、企业、变更台账、用户、页面版本、操作审计、软件配置和登录 |
 
 ## 测试 `apps/server/tests`
 
@@ -125,7 +137,9 @@ Capacitor 9 的工程，只是个壳：把 `apps/web` 打包好的页面装进�
 | `test_combined_schema.py`、`test_integrated_business.py` | 两种历史库升级、跨账套及交易链路，含积分、追溯和退货尾差 |
 | `test_profit_export.py` | 经营利润导出 Excel：口径核对、费用增减、退货、空期间、跨企业隔离与权限拒绝 |
 | `test_retail_core.py` | 收银重试、并发退货、分摊尾差、作废冲回、散客和企业隔离 |
-| `test_ops_integration.py` | 运营后台端到端集成测试：进程隔离、独立认证与 TOTP、角色权限、企业开通与变更 |
+| `test_ops_integration.py` | 运营后台端到端：企业开通与变更、重试不重复登记、变更台账、更换手机号、企业名同步 |
+| `test_ops_governance.py`、`test_ops_config.py` | 用户管理、审计脱敏和只追加，软件配置的校验、并发和公开内容 |
+| `test_demo.py` | 示例数据换个日期也造得出来 |
 | `test_ops_security.py` | 运营后台安全测试：防爆破、TOTP 重放拒绝、Cookie 隔离、越权与跨进程路由拒绝 |
 
 全部测试组及运行命令见[测试](/verify/labs/)。零售及报表的页面入口、操作顺序和金额核对见[收银、退货和对账](/business/retail/)。

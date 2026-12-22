@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.exceptions import HTTPException
 
-from . import printing, books, portal, recognize, vouchers, wallet, directory, tracking, ops_auth, ops_governance, ops_config
+from . import printing, books, portal, recognize, vouchers, wallet, directory, tracking, ops_auth, ops_governance, ops_config, ops_ledger
 from . import return_import, sales_activity, line_import, money_export, product_batch, transfer_log, auth, bundles, catalog, commission, config, customer_prices, db, docs, exchange, inventory_flow, invoices, money, order_report, product_kits, profit_export, reports, retail, retail_core, retail_picks, sheets, trade_compare, vendor
 from .rules import Stop
 
@@ -44,7 +44,7 @@ def older(have: str, need: str) -> bool:
 
 FIELDS = {"phone": "手机号", "password": "密码", "new": "新密码", "name": "名称", "company": "企业名称", "qty": "数量", "price": "单价", "lines": "商品", "amount": "金额", "discount": "优惠", "fee": "其他费用", "paid": "本次收付",
           "barcode": "条码", "code": "编号", "unit": "单位", "factor": "换算倍数", "date": "日期", "rate": "折扣", "opening": "期初", "credit_limit": "欠款额度", "low_stock": "库存下限", "key": "单据编号", "note": "备注",
-          "state": "状态", "companies": "企业", "version": "版本号", "reason": "原因"}
+          "state": "状态", "companies": "企业", "version": "版本号", "reason": "原因", "since": "开始日期", "until": "结束日期", "expires": "到期日", "seats": "席位", "plan": "套餐", "owner": "老板姓名", "ref_no": "参考单号"}
 
 UNIQUE = {"default_fund": "默认账户刚被其他人修改，请刷新后重试",
           "product_company_code_key": "商品编号已经有了", "product_company_barcode_idx": "条码已经用在别的商品上", "product_unit_company_barcode_idx": "条码已经用在别的商品上", "party_company_kind_name_key": "已经有同名的往来单位",
@@ -135,7 +135,7 @@ def create_app(role: str | None = None) -> FastAPI:
             openapi_url="/api/openapi.json" if config.API_DOCS else None,
             redoc_url=None,
         )
-        for part in (ops_auth, vendor, ops_governance, ops_config):
+        for part in (ops_auth, vendor, ops_governance, ops_ledger, ops_config):
             target.include_router(part.router)
         _install_common(target)
 

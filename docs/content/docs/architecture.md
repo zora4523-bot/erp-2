@@ -61,13 +61,13 @@ flowchart TB
 | `ERP_ROLE=app`（默认） | 客户业务接口与 `apps/web/dist`，不挂载 `/api/ops/*` 和 `/api/vendor/*` | `account` / `session`，Cookie `erp_session` | 支持网页和 App 按企业加载 `/b/` 页面包 |
 | `ERP_ROLE=ops` | 仅挂载 `/api/ops/*`、`/api/vendor/*` 与独立前端 `apps/ops/dist`（`ERP_OPS_WEB_DIR`） | 独立 `staff` / `staff_session` 表，密码 + TOTP 动态码（RFC 6238），独立 Cookie `__Host-erp_ops`（本地 HTTP 为 `erp_ops`），8 小时有效且不自动续期 | 不加载任何远程页面包，只提供构建好的本地静态文件 |
 
-运营后台的 TOTP 密钥由主密钥 `ERP_OPS_KEY` 与账号随机盐 `totp_nonce` 通过 HMAC-SHA256 派生，只读取环境变量，即使数据库泄露也无法伪造动态码。运营角色（`admin`、`support`、`finance`、`release`）和权限矩阵只在服务端定义，前端仅按权限隐藏按钮。设计取舍见[运营后台隔离](/decisions/ops-isolation/)。
+运营后台的 TOTP 密钥由主密钥 `ERP_OPS_KEY` 与账号随机盐 `totp_nonce` 通过 HMAC-SHA256 派生，只读取环境变量，即使数据库泄露也无法伪造动态码。运营角色（`admin`、`support`、`finance`、`release`）和权限矩阵只在服务端定义，前端仅按权限隐藏按钮。运营人员填的软件名称、客服、公告和帮助链接存在平台库，客户主站通过 `GET /api/public/info` 读取，这是两边唯一的公开交接点。设计取舍见[运营后台隔离](/decisions/ops-isolation/)。
 
 ## 平台库和业务库
 
 | 库 | 放什么 | 谁来连 |
 |---|---|---|
-| 平台库 `platform` | 登录账号、买家企业（账号数、到期日、暂停）、谁在哪家企业上班、登录凭证摘要、输错密码计数、远程下发的页面版本 | 程序和厂商后台 |
+| 平台库 `platform` | 登录账号、买家企业（账号数、到期日、暂停）、谁在哪家企业上班、登录凭证摘要、输错密码计数、远程下发的页面版本；运营人员和他们的登录、企业变更台账、操作审计、软件配置 | 程序和厂商后台 |
 | 业务库 `biz0`、`biz1` 等 | 每家企业的员工权限、商品、客户、仓库、单据、三本流水、日志、图片记录 | 程序 |
 
 业务库的企业主表使用 `tenant.id`，其余业务表使用 `company`，均启用 PostgreSQL 行级安全（RLS）。每个请求一开始调用 `enter(企业, 账号)`，在本事务内写入当前企业。之后的每条查询都自动只看本企业的行，程序哪里忘了写企业条件也查不到别家。详见[企业之间怎么隔开](/decisions/tenant/)。
@@ -132,7 +132,7 @@ flowchart TB
 | `ERP_FILES_DIR` | 没填桶名时，图片放在哪个文件夹 | `.lab/files` |
 | `ERP_WEB_DIR` | 打包好的客户主站页面在哪 | `apps/web/dist` |
 | `ERP_ROLE` | 进程角色：`app` 为客户主站，`ops` 为独立运营后台 | `app` |
-| `ERP_OPS_KEY` | 运营后台主密钥（至少 32 字节，支持 hex 或 UTF-8），用于派生 TOTP 密钥 | 空 |
+| `ERP_OPS_KEY` | 运营后台主密钥（至少 32 字节，支持 hex 或 UTF-8），用于派生 TOTP 密钥和计算提交内容的指纹 | 空 |
 | `ERP_OPS_WEB_DIR` | 打包好的运营后台页面目录（`ERP_ROLE=ops` 时使用） | 空（常用 `apps/ops/dist`） |
 | `ERP_API_DOCS` | 打开后可在 `/api/docs-ui` 看接口 | 关 |
 | `ERP_APP_ORIGINS` | 允许哪些 App 页面跨域调接口，逗号隔开 | `capacitor://localhost,https://localhost` |
@@ -157,4 +157,4 @@ flowchart TB
 
 `0038` 至 `0040` 保存套餐图片及商品、定价的批量操作回执。`0041` 按企业和账套核对历史小票，把尚未入账的有效小票积分归入会员流水。新交易和冲销由同一记账入口登记，查询可用积分只读会员流水。`0042` 保留提成方案的版本与生效日索引。按人员编号正负生成两列，分别用企业和职员、企业和业务员的外键约束，空编号仍表示公司默认。迁移会重写提成方案表。搬库时按原人员编号复制，生成列由目标库计算。
 
-平台库 `0003_bundles` 保留页面版本，`0004_portal` 新增登录配对和试用资料。已执行旧名配对脚本的库按升级兼容规则处理。
+平台库 `0003_bundles` 保留页面版本，`0004_portal` 新增登录配对和试用资料。`0005` 至 `0009` 是运营后台的审计、变更台账、软件配置和员工身份，见[代码地图](/docs/modules/)。已执行旧名配对脚本的库按升级兼容规则处理。

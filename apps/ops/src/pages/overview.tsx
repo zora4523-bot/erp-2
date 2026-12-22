@@ -1,11 +1,11 @@
 import { AlertTriangle, RefreshCw } from 'lucide-react'
 import { useGet } from '../api'
 import { useOpsAuth } from '../auth'
-import type { OpsSection, VendorOverview } from '../types'
+import type { CompanyStatus, OpsSection, VendorOverview } from '../types'
 import { Badge, Empty, Loading, Page, Stat } from '../ui'
 import { OPS_SECTION_PERMISSIONS, vendorOverviewPath } from '../vendorApi'
 
-export function OverviewPage({ onNavigate }: { onNavigate: (section: OpsSection) => void }) {
+export function OverviewPage({ onNavigate }: { onNavigate: (section: OpsSection, status?: CompanyStatus) => void }) {
   const { can } = useOpsAuth()
   const q = useGet<VendorOverview>(vendorOverviewPath())
   const d = q.data
@@ -13,6 +13,7 @@ export function OverviewPage({ onNavigate }: { onNavigate: (section: OpsSection)
   const allQuickLinks: { section: OpsSection; label: string; main?: boolean }[] = [
     { section: 'companies', label: '企业管理', main: true },
     { section: 'sandbox', label: '测试与试用' },
+    { section: 'ledger', label: '变更台账' },
     { section: 'accounts', label: '用户管理' },
     { section: 'bundles', label: '页面版本' },
     { section: 'audit', label: '操作审计' },
@@ -45,10 +46,10 @@ export function OverviewPage({ onNavigate }: { onNavigate: (section: OpsSection)
             <div className="v-banner-bad" role="alert">
               <span className="row">
                 <AlertTriangle size={16} />
-                <span>发现 {d.opening_stuck} 家企业存在开通卡住（opening_stuck），请及时前往企业管理排查。</span>
+                <span>发现 {d.opening_stuck} 家企业开通没完成。点进企业详情按“重新完成开通”，或让老板重新登录一次。</span>
               </span>
               {can('company.read') && (
-                <button type="button" className="btn tiny danger" onClick={() => onNavigate('companies')}>
+                <button type="button" className="btn tiny danger" onClick={() => onNavigate('companies', 'stuck')}>
                   查看企业
                 </button>
               )}
@@ -58,8 +59,8 @@ export function OverviewPage({ onNavigate }: { onNavigate: (section: OpsSection)
             <div className="v-banner-warn" role="status">
               <span>未来 7 天内有 {d.expiring_7d} 家企业即将到期，请注意及时跟进续期。</span>
               {can('company.read') && (
-                <button type="button" className="btn tiny" onClick={() => onNavigate('companies')}>
-                  前往企业管理
+                <button type="button" className="btn tiny" onClick={() => onNavigate('companies', 'expiring')}>
+                  查看企业
                 </button>
               )}
             </div>
@@ -95,7 +96,7 @@ export function OverviewPage({ onNavigate }: { onNavigate: (section: OpsSection)
                   label="开通异常 (卡住)"
                   value={d.opening_stuck}
                   tone={d.opening_stuck > 0 ? 'bad-text' : 'ok-text'}
-                  sub={d.opening_stuck > 0 ? '需要人工处理' : '当前无异常'}
+                  sub={d.opening_stuck > 0 ? '点上面的提醒处理' : '当前无异常'}
                 />
               </div>
             </div>

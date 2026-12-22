@@ -5,11 +5,14 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
   ALL_OPS_PERMISSIONS,
+  AUDIT_ACTION_LABELS,
   COMPANY_ACTION_PERMISSIONS,
   COMPANY_SUB_KIND_LABELS,
+  LEDGER_KIND_LABELS,
   OPS_ROLE_LABELS,
   OPS_SECTION_PATHS,
   OPS_SECTION_PERMISSIONS,
+  VENDOR_CONFIG_META,
   accountCompanyRole,
   activeDeviceCount,
   companyScopeToParams,
@@ -19,14 +22,18 @@ import {
   getVendorConfigMeta,
   hasOpsPermission,
   isAccountLocked,
+  isCompanyStatus,
   maskPhone,
+  newRequest,
   opsLoginPath,
   opsLogoutPath,
   opsMePath,
   opsSectionFromPath,
   parsePilotCompanies,
   resolveCompanyPurpose,
+  resolveCompanyStatus,
   resolveCompanySubKind,
+  validateAmount,
   validateBundleTransition,
   validateCompanyAction,
   validateConfigUpdate,
@@ -43,6 +50,8 @@ import {
   vendorConfigHistoryPath,
   vendorConfigItemPath,
   vendorConfigPath,
+  vendorLedgerExportPath,
+  vendorLedgerPath,
   vendorOverviewPath,
   vendorPasswordPath,
 } from '../src/vendorApi.ts'
@@ -69,9 +78,17 @@ test('运营后台接口路径严格对齐契约', () => {
     vendorCompaniesPath({ sub_kind: 'trial', q: '演示', page: 1, size: 20 }),
     '/vendor/companies?q=%E6%BC%94%E7%A4%BA&sub_kind=trial&page=1&size=20',
   )
+  assert.equal(
+    vendorCompaniesPath({ purpose: 'customer', status: 'expiring', page: 1, size: 20 }),
+    '/vendor/companies?purpose=customer&status=expiring&page=1&size=20',
+  )
   assert.equal(vendorCompanyPath(42), '/vendor/companies/42')
   assert.equal(vendorCompanyActionPath(42), '/vendor/companies/42/action')
-  assert.equal(vendorCompanyLedgerPath(42), '/vendor/companies/42/ledger')
+  assert.equal(vendorCompanyLedgerPath(42), '/vendor/companies/42/ledger?page=1&size=20')
+  const ledger = { q: ' HT-1 ', kind: 'renew', purpose: '', since: '2026-12-01', until: '', paid: true }
+  assert.equal(vendorLedgerPath({ ...ledger, page: 2 }), '/vendor/ledger?q=HT-1&kind=renew&since=2026-12-01&paid=true&page=2&size=20')
+  assert.equal(vendorLedgerExportPath(ledger), '/vendor/ledger/export?q=HT-1&kind=renew&since=2026-12-01&paid=true')
+  assert.equal(vendorLedgerExportPath({ paid: false }), '/vendor/ledger/export')
 
   assert.equal(
     vendorAccountsPath({ q: '138', disabled: '1', page: 3, size: 20 }),
@@ -91,10 +108,12 @@ test('运营后台接口路径严格对齐契约', () => {
     vendorAuditPath({ q: '续期', action: 'renew', company: '42', account: '7', page: 1, size: 20 }),
     '/vendor/audit?q=%E7%BB%AD%E6%9C%9F&action=renew&company=42&account=7&page=1&size=20',
   )
+  assert.equal(vendorAuditPath({ since: '2026-12-01', until: '2026-12-21' }), '/vendor/audit?since=2026-12-01&until=2026-12-21&page=1&size=20')
 
   assert.equal(vendorConfigPath(), '/vendor/config')
-  assert.equal(vendorConfigItemPath('signup.enabled'), '/vendor/config/signup.enabled')
-  assert.equal(vendorConfigHistoryPath('signup.enabled'), '/vendor/config/signup.enabled/history')
+  assert.equal(vendorConfigItemPath('app_name'), '/vendor/config/app_name')
+  assert.equal(vendorConfigHistoryPath('app_name'), '/vendor/config/app_name/history?page=1&size=20')
+  assert.equal(vendorConfigHistoryPath('app_name', 2), '/vendor/config/app_name/history?page=2&size=20')
 })
 
 test('独立运营后台路由不包含 /vendor 前缀且不包含搜索参数', () => {
@@ -102,6 +121,7 @@ test('独立运营后台路由不包含 /vendor 前缀且不包含搜索参数',
     overview: '/overview',
     companies: '/companies',
     sandbox: '/sandbox',
+    ledger: '/ledger',
     accounts: '/accounts',
     bundles: '/bundles',
     audit: '/audit',
@@ -136,6 +156,7 @@ test('运营角色与权限矩阵对齐后端 ops_auth.py', () => {
     overview: 'company.read',
     companies: 'company.read',
     sandbox: 'company.read',
+    ledger: 'company.billing',
     accounts: 'account.manage',
     bundles: 'bundle.manage',
     audit: 'audit.read',
@@ -172,6 +193,18 @@ test('服务端企业筛选参数与 sub_kind（不含 internal）准确', () =>
   assert.equal(resolveCompanyPurpose({ purpose: 'customer', trial: true }), 'customer')
   assert.equal(resolveCompanySubKind({ sub_kind: 'gift', trial: false }), 'gift')
   assert.equal(resolveCompanySubKind({ sub_kind: 'trial', trial: true }), 'trial')
+})
+
+test('企业状态标签：边界日期与服务端一致，几项同时成立取最需要处理的', () => {
+  const at = (expires, more = {}) => resolveCompanyStatus({ opening_stuck: false, frozen: false, expires, ...more }, '2026-12-28')
+  assert.equal(at('2027-01-05'), 'active')
+  assert.equal(at('2027-01-04'), 'expiring')
+  assert.equal(at('2026-12-28'), 'expiring')
+  assert.equal(at('2026-12-27'), 'expired')
+  assert.equal(at('2026-12-27', { frozen: true }), 'frozen')
+  assert.equal(at('2026-12-27', { frozen: true, opening_stuck: true }), 'stuck')
+  assert.equal(isCompanyStatus('stuck'), true)
+  for (const bad of ['', 'toString', 'unknown', undefined, 1]) assert.equal(isCompanyStatus(bad), false)
 })
 
 test('手机号脱敏与锁定判断正确', () => {
@@ -211,6 +244,57 @@ test('企业独立变更动作（含 plan）与系统配置变更校验严格', 
   assert.match(validateConfigUpdate({ value: 'true', version: -1, reason: 'ok' }) ?? '', /版本/)
 })
 
+test('登记金额只收最多两位小数的数字', () => {
+  for (const ok of [undefined, '', ' ', '0', '1980', ' 1980.5 ', '1980.50', '999999999999.99']) assert.equal(validateAmount(ok), null, String(ok))
+  for (const bad of ['1.005', '-1', '1,980', '一千', '.5', '1e3', '1234567890123']) assert.match(validateAmount(bad) ?? '', /金额/, bad)
+  assert.match(validateCompanyAction({ action: 'plan', version: 1, plan: '专业版', amount: '1.234', reason: '升级' }) ?? '', /金额/)
+})
+
+test('没改内容不提交；更正金额可以是负数，其他变更不行', () => {
+  const now = { expires: '2027-01-21', seats: 5, plan: '标准版', purpose: 'customer', sub_kind: 'paid', note: '' }
+  const same = [{ action: 'renew', expires: now.expires }, { action: 'seats', seats: 5 }, { action: 'plan', plan: ' 标准版 ' }, { action: 'purpose', purpose: 'customer' }, { action: 'sub_kind', sub_kind: 'paid' }, { action: 'note', note: '' }]
+  for (const x of same) {
+    assert.match(validateCompanyAction({ version: 1, reason: '收款', ...x }, '2026-12-21', now) ?? '', /一样/, x.action)
+    assert.equal(validateCompanyAction({ version: 1, reason: '收款', ...x }, '2026-12-21'), null, x.action)
+  }
+  const adjust = (amount) => validateCompanyAction({ action: 'adjust', version: 1, amount, reason: '多填一个零' })
+  for (const ok of ['-17820.00', '100', '0.01']) assert.equal(adjust(ok), null, ok)
+  for (const bad of [undefined, '', '0', '-0.00', '--1', '1.234', '-']) assert.match(adjust(bad) ?? '', /金额/, bad)
+  assert.match(validateCompanyAction({ action: 'seats', version: 1, seats: 9, amount: '-1', reason: 'x' }) ?? '', /金额/)
+})
+
+test('提交编号每次不同，格式和后端要求一致', () => {
+  const made = Array.from({ length: 50 }, newRequest)
+  assert.equal(new Set(made).size, 50)
+  for (const x of made) assert.match(x, /^[A-Za-z0-9-]{8,64}$/)
+})
+
+test('审计详情里的代码换成中文', () => {
+  assert.deepEqual(describeAuditChange({ sub_kind: 'paid' }, { sub_kind: 'trial' }), ['订阅类型：付费订阅 → 试用'])
+  assert.deepEqual(describeAuditChange(null, { kind: 'renew', purpose: 'customer', existing: 'keep', role: 'admin' }), ['变更类型：续期', '用途：正式客户', '已有账号密码：保留原密码', '角色：超级管理员'])
+  assert.deepEqual(describeAuditChange({ state: 'draft' }, { state: 'live' }), ['状态：草稿 → 全部发布'])
+  assert.deepEqual(describeAuditChange({ state: 'opening' }, { state: 'active' }), ['状态：开通中 → 已开通'])
+  assert.deepEqual(describeAuditChange(null, { sub_kind: 'unknown' }), ['订阅类型：unknown'])
+})
+
+test('审计动作、台账类型和配置项与后端一一对应', () => {
+  const server = path.resolve(here, '../../server/erp')
+  const read = (name) => readFileSync(path.join(server, name), 'utf8')
+  const source = ['__main__.py', 'ops_auth.py', 'ops_config.py', 'ops_governance.py', 'ops_ledger.py', 'vendor.py'].map(read).join('\n')
+  // 权限名和审计动作写法一样，先排除
+  const permissions = new Set(ALL_OPS_PERMISSIONS)
+  const written = new Set([...source.matchAll(/"((?:account|bundle|company|config|ledger|staff)\.[a-z_]+)"/g)].map((m) => m[1]).filter((x) => !permissions.has(x) && !/\.(json|sig)$/.test(x)))
+  const actions = [...source.match(/ACTION_PERMS: dict\[str, str\] = \{([\s\S]*?)\}/)[1].matchAll(/"([a-z_]+)":/g)].map((m) => m[1])
+  for (const a of [...actions.map((x) => 'company.' + x), 'company.create', 'account.disable']) written.add(a)
+  assert.deepEqual(Object.keys(AUDIT_ACTION_LABELS).sort(), [...written].sort())
+
+  const kinds = Object.fromEntries([...read('ops_ledger.py').match(/^KINDS = \{(.*)\}$/m)[1].matchAll(/"(\w+)": "([^"]+)"/g)].map((m) => [m[1], m[2]]))
+  assert.deepEqual(LEDGER_KIND_LABELS, kinds)
+
+  const lengths = Object.fromEntries([...read('ops_config.py').match(/MAX_LENGTHS = \{([\s\S]*?)\}/)[1].matchAll(/"(\w+)": (\d+)/g)].map((m) => [m[1], Number(m[2])]))
+  assert.deepEqual(Object.fromEntries(Object.entries(VENDOR_CONFIG_META).map(([k, v]) => [k, v.maxLength])), lengths)
+})
+
 test('页面版本（bundles）状态流转校验与撤回不要求原因', () => {
   assert.deepEqual(parsePilotCompanies('1, 2，3 4'), { companies: [1, 2, 3, 4], error: null })
   assert.match(parsePilotCompanies('').error ?? '', /至少一家/)
@@ -228,7 +312,7 @@ test('页面版本（bundles）状态流转校验与撤回不要求原因', () =
 })
 
 test('后端真实字段契约夹具与 409 提示信息', () => {
-  assert.equal(getVendorConfigMeta('signup.enabled').label, '允许自助注册')
+  assert.equal(getVendorConfigMeta('app_name').label, '软件名称')
   assert.equal(getVendorConfigMeta('unknown.key').label, 'unknown.key')
   assert.match(conflictMessage('版本冲突'), /已被别人修改/)
   assert.match(conflictMessage(''), /已被别人修改/)
@@ -262,7 +346,7 @@ test('审计前后值是对象，显示成可读的改动', () => {
       { version: '1.0.1', state: 'draft', companies: [], note: '' },
       { version: '1.0.1', state: 'pilot', companies: [3, 5], note: '' },
     ),
-    ['版本：1.0.1', '状态：draft → pilot', '试点企业：（空） → 3、5'],
+    ['版本：1.0.1', '状态：草稿 → 试点', '试点企业：（空） → 3、5'],
   )
   assert.deepEqual(describeAuditChange(null, null), [])
   assert.equal(describeAuditChange({ x: { a: 1 } }, { x: { a: 2 } }).join().includes('[object Object]'), false)

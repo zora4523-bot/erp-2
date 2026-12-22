@@ -132,7 +132,7 @@ async def _keep_current(dst, company, owner):
     await dst.execute("""INSERT INTO member SELECT * FROM live_member
         ON CONFLICT (company, account) DO UPDATE SET role = excluded.role, perms = excluded.perms,
         see_cost = excluded.see_cost, own_only = excluded.own_only, warehouses = excluded.warehouses, store = excluded.store, scopes = excluded.scopes,
-        active = excluded.active""")
+        active = excluded.active, phone = excluded.phone""")
     # 保留范围键及原授权，避免缺失门店资料时意外扩大可见范围。
     await dst.execute("""UPDATE member m SET store=NULL WHERE company=$1 AND store IS NOT NULL
         AND NOT EXISTS (SELECT 1 FROM store s WHERE s.company=m.company AND s.id=m.store)""", company)

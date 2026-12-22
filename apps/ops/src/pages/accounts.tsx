@@ -4,7 +4,7 @@ import { refresh, useGet } from '../api'
 import { useOpsAuth } from '../auth'
 import { time } from '../format'
 import type { VendorAccount, VendorAccountDetail, VendorPaged } from '../types'
-import { ask, Badge, Empty, Field, FormSheet, Loading, Page, Pager, Pick, Search, Sheet, Text, toast, useSubmit } from '../ui'
+import { ask, Badge, Empty, Field, FormSheet, Loading, Page, Pager, Pick, Search, Sheet, Text, toast, useLastPage, useSubmit } from '../ui'
 import {
   accountCompanyRole,
   activeDeviceCount,
@@ -16,9 +16,11 @@ import {
   setAccountDisabled,
   unlockAccount,
   updateAccountName,
+  updateAccountPhone,
   vendorAccountPath,
   vendorAccountsPath,
 } from '../vendorApi'
+import { stateBadge } from './companies'
 
 export function AccountsPage() {
   const { can } = useOpsAuth()
@@ -32,6 +34,7 @@ export function AccountsPage() {
 
   const path = vendorAccountsPath({ q, disabled, page, size: DEFAULT_PAGE_SIZE })
   const data = useGet<VendorPaged<VendorAccount>>(path)
+  const goingBack = useLastPage(data.data, setPage)
 
   return (
     <Page
@@ -83,7 +86,7 @@ export function AccountsPage() {
               重试
             </button>
           </Empty>
-        ) : !data.data ? (
+        ) : !data.data || goingBack ? (
           <Loading />
         ) : !data.data.rows.length ? (
           <Empty text="没有找到符合条件的账号" />
@@ -140,16 +143,19 @@ export function AccountsPage() {
 }
 
 function AccountDetailSheet({ account, onClose }: { account: VendorAccount; onClose: () => void }) {
-  const { can } = useOpsAuth()
-  const canManage = can('account.manage')
-  const canDisable = can('account.disable')
+  const { can, me } = useOpsAuth()
+  const isSelf = me?.account.id === account.id
+  // 员工账号在这里只能停用；改名、撤销会话、解锁和解封服务端一律拒绝，不显示按钮
+  const canManage = can('account.manage') && !account.vendor
   const detail = useGet<VendorAccountDetail>(vendorAccountPath(account.id), undefined, { keep: false })
   const acc = detail.data?.account ?? account
+  const canDisable = can('account.disable') && !isSelf && !(account.vendor && acc.disabled)
   const lockedUntil = detail.data ? detail.data.locked_until : account.locked_until
   const locked = isAccountLocked(lockedUntil)
   const sessionCount = detail.data ? detail.data.session_count : account.session_count
   const [nameDraft, setNameDraft] = useState(account.name)
   const [reason, setReason] = useState('')
+  const [phoneOpen, setPhoneOpen] = useState(false)
 
   const [saveName, savingName] = useSubmit(async () => {
     const next = nameDraft.trim()
@@ -167,16 +173,18 @@ function AccountDetailSheet({ account, onClose }: { account: VendorAccount; onCl
     if (
       toDisabled &&
       !(await ask({
-        title: `封禁账号「${acc.name}」？`,
-        body: '封禁后该账号无法登录所有关联企业。',
-        ok: '确认封禁',
+        title: acc.vendor ? `停用员工账号「${acc.name}」？` : `封禁账号「${acc.name}」？`,
+        body: acc.vendor
+          ? '运营后台和客户主站都会立刻退出，之后不能再登录。后台不能解封员工账号，要恢复需由运维用命令重新开通。'
+          : '封禁后该账号无法登录所有关联企业。',
+        ok: acc.vendor ? '确认停用' : '确认封禁',
         danger: true,
       }))
     ) {
       return
     }
     await setAccountDisabled(acc.id, toDisabled, trimmedReason)
-    toast(toDisabled ? '账号已封禁' : '账号已解封')
+    toast(!toDisabled ? '账号已解封' : acc.vendor ? '员工账号已停用' : '账号已封禁')
     setReason('')
     await refresh()
     await detail.refetch()
@@ -289,6 +297,7 @@ function AccountDetailSheet({ account, onClose }: { account: VendorAccount; onCl
                 <tr>
                   <th>企业</th>
                   <th>角色</th>
+                  <th>到期日</th>
                   <th>状态</th>
                 </tr>
               </thead>
@@ -300,7 +309,8 @@ function AccountDetailSheet({ account, onClose }: { account: VendorAccount; onCl
                       <span className="v-sub">编号 {c.id}</span>
                     </td>
                     <td>{accountCompanyRole(c)}</td>
-                    <td>{c.frozen ? <Badge tone="bad">已暂停</Badge> : <Badge tone="ok">正常</Badge>}</td>
+                    <td>{c.expires}</td>
+                    <td>{stateBadge({ ...c, opening_stuck: c.state === 'opening' }, detail.data!.today)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -323,8 +333,17 @@ function AccountDetailSheet({ account, onClose }: { account: VendorAccount; onCl
                 </div>
               </Field>
             )}
-            <Field label={canDisable ? '操作原因（封禁/解封/撤销会话必填）' : '操作原因（撤销会话必填）'} must>
-              <Text value={reason} maxLength={200} placeholder="例如 客户来电核实" onChange={setReason} />
+            <Field
+              label={
+                acc.vendor
+                  ? '操作原因（停用必填）'
+                  : canDisable
+                    ? '操作原因（封禁/解封/撤销会话必填）'
+                    : '操作原因（撤销会话必填）'
+              }
+              must
+            >
+              <Text value={reason} maxLength={200} placeholder={acc.vendor ? '例如 已离职' : '例如 客户来电核实'} onChange={setReason} />
             </Field>
           </div>
 
@@ -336,7 +355,7 @@ function AccountDetailSheet({ account, onClose }: { account: VendorAccount; onCl
                 disabled={busy}
                 onClick={() => toggleDisable()}
               >
-                {acc.disabled ? '解封账号' : '封禁账号'}
+                {acc.disabled ? '解封账号' : acc.vendor ? '停用员工账号' : '封禁账号'}
               </button>
             )}
             {canManage && (
@@ -347,12 +366,60 @@ function AccountDetailSheet({ account, onClose }: { account: VendorAccount; onCl
                 <button type="button" className="btn" disabled={busy} onClick={() => unlock()}>
                   解锁登录锁定
                 </button>
+                {can('account.disable') && (
+                  <button type="button" className="btn" disabled={busy} onClick={() => setPhoneOpen(true)}>
+                    更换手机号
+                  </button>
+                )}
               </>
             )}
           </div>
         </>
       )}
+      {phoneOpen && <ChangePhoneSheet account={acc} onClose={() => setPhoneOpen(false)} />}
     </Sheet>
+  )
+}
+
+function ChangePhoneSheet({
+  account,
+  onClose,
+}: {
+  account: Pick<VendorAccount, 'id' | 'name' | 'phone'>
+  onClose: () => void
+}) {
+  const [phone, setPhone] = useState('')
+  const [reason, setReason] = useState('')
+  return (
+    <FormSheet
+      title={`更换手机号 — ${account.name}`}
+      save="更换"
+      onClose={onClose}
+      onSave={async () => {
+        if (!/^1\d{10}$/.test(phone)) throw new Error('请输入 11 位手机号')
+        if (!reason.trim()) throw new Error('请填写更换原因')
+        if (
+          !(await ask({
+            title: `把登录手机号改成 ${phone}？`,
+            body: `「${account.name}」原来的手机号（${maskPhone(account.phone)}）不能再登录，已登录的网页、App 和设备全部退出。密码不变，新手机号要用原来的密码登录。`,
+            ok: '确认更换',
+            danger: true,
+          }))
+        ) {
+          return false
+        }
+        await updateAccountPhone(account.id, phone, reason.trim())
+        toast('手机号已更换，请告诉客户用新手机号和原来的密码登录')
+      }}
+    >
+      <p className="wide soft">开通时填错号码，或客户换了号码时使用。请先核实是本人；新号码不能已经有账号。</p>
+      <Field label="新手机号" must>
+        <Text value={phone} inputMode="numeric" autoFocus onChange={(v) => setPhone(v.replace(/\D/g, '').slice(0, 11))} />
+      </Field>
+      <Field label="更换原因" must wide hint="将写入操作审计日志">
+        <Text value={reason} maxLength={200} placeholder="例如 开通时输错一位，已电话核实" onChange={setReason} />
+      </Field>
+    </FormSheet>
   )
 }
 

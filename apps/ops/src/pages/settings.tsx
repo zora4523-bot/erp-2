@@ -2,8 +2,8 @@ import { History, Pencil, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 import { ApiError, useGet } from '../api'
 import { time } from '../format'
-import type { VendorConfigHistoryRow, VendorConfigItem } from '../types'
-import { Badge, Empty, Field, FormSheet, Loading, Page, Sheet, Text, Toggle, toast } from '../ui'
+import type { VendorConfigHistoryRow, VendorConfigItem, VendorPaged } from '../types'
+import { Badge, Empty, Field, FormSheet, Loading, Page, Pager, Sheet, Text, toast } from '../ui'
 import {
   conflictMessage,
   getVendorConfigMeta,
@@ -13,27 +13,9 @@ import {
   vendorConfigPath,
 } from '../vendorApi'
 
-function normalizeConfigList(
-  raw: { rows?: VendorConfigItem[]; items?: VendorConfigItem[] } | VendorConfigItem[] | undefined,
-): VendorConfigItem[] {
-  if (!raw) return []
-  if (Array.isArray(raw)) return raw
-  return raw.rows ?? raw.items ?? []
-}
-
-function normalizeHistoryList(
-  raw: { rows?: VendorConfigHistoryRow[] } | VendorConfigHistoryRow[] | undefined,
-): VendorConfigHistoryRow[] {
-  if (!raw) return []
-  if (Array.isArray(raw)) return raw
-  return raw.rows ?? []
-}
-
 export function SettingsPage() {
-  const data = useGet<{ rows?: VendorConfigItem[]; items?: VendorConfigItem[] } | VendorConfigItem[]>(
-    vendorConfigPath(),
-  )
-  const items = normalizeConfigList(data.data)
+  const data = useGet<{ rows: VendorConfigItem[] }>(vendorConfigPath())
+  const items = data.data?.rows ?? []
   // 仅保存正在编辑/查看的配置键，从最新列表中实时读取 version，避免 409 后卡在旧快照
   const [editingKey, setEditingKey] = useState<string | null>(null)
   const [historyKey, setHistoryKey] = useState<string | null>(null)
@@ -131,7 +113,6 @@ function ConfigEditSheet({
   onClose: () => void
 }) {
   const meta = getVendorConfigMeta(item.key)
-  const isBool = meta.valueType === 'boolean'
   const [value, setValue] = useState(item.value)
   const [reason, setReason] = useState('')
   const [conflict, setConflict] = useState<string | null>(null)
@@ -148,12 +129,12 @@ function ConfigEditSheet({
         try {
           await updateVendorConfig(item.key, payload)
           setConflict(null)
-          toast(`配置 ${item.key} 已更新`)
+          toast(`${meta.label}已更新，客户页面最多 5 分钟后看到`)
         } catch (e) {
           if (e instanceof ApiError && e.status === 409) {
             const msg = conflictMessage(e.message)
             setConflict(msg)
-            toast(msg)
+            toast(msg, 'bad')
             await onConflict()
             return false
           }
@@ -174,28 +155,18 @@ function ConfigEditSheet({
       </p>
       {meta.description && <p className="wide soft">{meta.description}</p>}
 
-      {isBool ? (
-        <div className="wide">
-          <Toggle
-            label="启用此配置"
-            hint="保存后立即按新值生效"
-            on={value === 'true' || value === '1'}
-            onChange={(on) => setValue(on ? 'true' : 'false')}
+      <Field label="配置值" wide>
+        {meta.multiline ? (
+          <textarea
+            className="input"
+            maxLength={meta.maxLength}
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
           />
-        </div>
-      ) : (
-        <Field label="配置值" wide>
-          {meta.valueType === 'json' ? (
-            <textarea
-              className="input v-mono"
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
-            />
-          ) : (
-            <Text value={value} onChange={setValue} />
-          )}
-        </Field>
-      )}
+        ) : (
+          <Text value={value} maxLength={meta.maxLength} onChange={setValue} />
+        )}
+      </Field>
 
       <Field label="变更原因" must wide hint="将写入配置变更历史与操作审计">
         <Text
@@ -211,12 +182,13 @@ function ConfigEditSheet({
 
 function ConfigHistorySheet({ item, onClose }: { item: VendorConfigItem; onClose: () => void }) {
   const meta = getVendorConfigMeta(item.key)
-  const q = useGet<{ rows?: VendorConfigHistoryRow[] } | VendorConfigHistoryRow[]>(
-    vendorConfigHistoryPath(item.key),
+  const [page, setPage] = useState(1)
+  const q = useGet<VendorPaged<VendorConfigHistoryRow>>(
+    vendorConfigHistoryPath(item.key, page),
     undefined,
     { keep: false },
   )
-  const rows = normalizeHistoryList(q.data)
+  const rows = q.data?.rows ?? []
 
   return (
     <Sheet
@@ -260,15 +232,16 @@ function ConfigHistorySheet({ item, onClose }: { item: VendorConfigItem; onClose
                 <tr key={h.id}>
                   <td><Badge>v{h.version}</Badge></td>
                   <td className="soft" style={{ whiteSpace: 'nowrap' }}>{time(h.at)}</td>
-                  <td className="v-mono soft">
+                  <td className="v-mono soft v-long pre">
                     {h.old_value ?? '—'} → {h.new_value}
                   </td>
                   <td>{h.actor_name || (h.actor != null ? `ID ${h.actor}` : '—')}</td>
-                  <td>{h.reason || '—'}</td>
+                  <td className="v-long">{h.reason || '—'}</td>
                 </tr>
               ))}
             </tbody>
           </table>
+          <Pager page={q.data.page} size={q.data.size} count={q.data.count} onPage={setPage} />
         </div>
       )}
     </Sheet>

@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from . import attachments, directory, engine, storage
 from .auth import route
 from .customer_prices import tier_prices_for_products
-from .db import Args, Work
+from .db import Args, Work, platform
 from .docs import DOC_HANDLERS, Money, Price, Qty, last_prices, price_history_allowed
 from .report_scope import MEMBERS
 from .rules import CASHES, DOCS, VOUCHER_PREFIXES, ZERO, Stop, cents, initials
@@ -1031,6 +1031,7 @@ async def save_settings(w: Work, body: SettingsIn):
         if not name.strip():
             raise Stop(422, "请填写企业名称")
         await w.db.execute("UPDATE tenant SET name = $2 WHERE id = $1", w.company, name.strip())
+        await platform().execute("UPDATE company SET name = $2 WHERE id = $1", w.company, name.strip())      # 切换企业和运营后台看的是这一份
     if new:
         await w.db.execute("UPDATE tenant SET settings = settings || $2 WHERE id = $1", w.company, new)
     labels = {

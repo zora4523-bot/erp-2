@@ -207,11 +207,13 @@ class Move(unittest.TestCase):
         added = s.staff()
         last = s.doc("sale", [(s.p, 1, 9)], party=s.walkin)
         issued = s.get(f"/docs/{last}")["no"]
+        rows("UPDATE member SET phone = '13700000001' WHERE company = $1 AND account = $2", s.id, staff.account)      # 备份以后在运营后台换过号
         asyncio.run(restore(s.id, DB.url("erp_owner", "biz1"), lambda _: True))
         with self.assertRaises(Fail) as denied:
             staff.get("/products")
         self.assertEqual(denied.exception.status, 403)
         added.get("/products")
+        self.assertEqual(rows("SELECT phone FROM member WHERE company = $1 AND account = $2", s.id, staff.account)[0]["phone"], "13700000001")
         s.http.headers["X-ERP-Book"] = str(s.get("/me")["company"]["generation"])
         new = s.doc("sale", [(s.p, 1, 9)], party=s.walkin)
         self.assertNotEqual(s.get(f"/docs/{new}")["no"], issued)

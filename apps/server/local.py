@@ -103,7 +103,7 @@ def main():
     a = a.parse_args()
     with socket.socket() as s:
         if s.connect_ex(("127.0.0.1", a.port)) == 0:
-            sys.exit(f"{a.port} 端口已经有程序在用。如果是之前开着的，直接打开 http://127.0.0.1:{a.port}；想再开一个，换个端口：make app APP_PORT=8001")
+            sys.exit(f"{a.port} 端口已经有程序在用。如果是之前开着的，直接打开 http://127.0.0.1:{a.port}；想再开一个，换个端口：make app APP_PORT=8010 OPS_PORT=8011")
     for name in ("SIGTERM", "SIGHUP"):          # 关掉终端窗口也要把数据库停好
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), signal.default_int_handler)
@@ -116,7 +116,7 @@ def main():
         for step in ("migrate", "demo"):
             subprocess.run([sys.executable, "-m", "erp", step], cwd=here, env=env, check=True)
         host = my_address() if a.host == "0.0.0.0" else a.host
-        print(f"\n  打开 http://{host}:{a.port}\n  示例老板 13800000000 / demo1234，销售员 13800000001 / demo1234\n  厂商后台 13900000000 / demo1234\n  按 Ctrl+C 停止\n", flush=True)
+        print(f"\n  打开 http://{host}:{a.port}\n  示例老板 13800000000 / demo1234，销售员 13800000001 / demo1234\n  运营后台的账号另外建：make ops-user PHONE=手机号 NAME=姓名\n  按 Ctrl+C 停止\n", flush=True)
         subprocess.run([sys.executable, "-m", "uvicorn", "erp.main:app", "--host", a.host, "--port", str(a.port), "--log-level", "warning", *(["--reload"] if a.reload else [])], cwd=here, env=env)
     except KeyboardInterrupt:
         pass
