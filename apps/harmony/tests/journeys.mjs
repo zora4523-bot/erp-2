@@ -588,6 +588,18 @@ export function journeys(ui) {
       await settled()
       assert.ok(!ui.lab.state.urls.includes('POST '+path),name+' has to wait for consent')
     }
+    // Slow network and a filled-in password: nothing is sent before we know whether there is an agreement.
+    let arrive
+    await start(390,844,false,{info:new Promise(done=>{arrive=()=>done(info)})})
+    await loc('input[autocomplete="username"]').fill('13800000000')
+    await loc('input[type=password]').fill('not-sent')
+    await btn('登录').click()
+    await new Promise(r=>setTimeout(r,300))
+    assert.equal(await loc('.agree').count(),0,'the details have not arrived')
+    assert.ok(!ui.lab.state.urls.includes('POST /login'),'sign-in waits for the public details')
+    arrive()
+    await loc('.wrong').filter({hasText:'请先阅读并勾选同意协议'}).waitFor()
+    await refused('登录','/login')
     await start(390,844,false,{voice:true,noBio:false,info})
     await visible(info.app_name)
     await visible(info.notice)

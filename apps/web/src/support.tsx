@@ -41,17 +41,19 @@ const AGREED = 'legal:agreed'
  * 协议没填、公开信息读不到时都不拦，不能因为这个登录不了
  */
 export function useAgreement() {
-  const { data, isLoading } = usePublic(), want = agreement(readInfo(data))
+  const { data, isLoading, refetch } = usePublic(), want = agreement(readInfo(data))
   const [done, setDone] = useState(() => kept(AGREED) ?? ''), [ticked, tick] = useState('')
   const waiting = !!want && done !== want
   return {
     /** 已经问清楚了，而且不用再同意：可以直接弹刷脸或指纹 */
     clear: !isLoading && !waiting,
-    agree(): string {
-      if (!waiting) return ''
-      if (ticked !== want) return '请先阅读并勾选同意协议'
-      keep(AGREED, want)
-      setDone(want)
+    async agree(): Promise<string> {
+      // 网慢又自动填好了密码，公开信息还没回来就会点登录：等它回来再看，不能没问就把手机号发出去
+      const now = isLoading ? agreement(readInfo((await refetch()).data)) : want
+      if (!now || now === done) return ''
+      if (now !== ticked) return '请先阅读并勾选同意协议'
+      keep(AGREED, now)
+      setDone(now)
       return ''
     },
     box: waiting && (

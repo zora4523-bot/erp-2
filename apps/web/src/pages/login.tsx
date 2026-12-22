@@ -34,11 +34,18 @@ export function Login() {
   const open = useGet(serverEditable && !checked ? null : '/open', serverEditable ? { at: checked } : undefined)
   const check = () => (setServer(address), setChecked(server()))
   const set = (k: keyof typeof f) => (v: string) => (setF({ ...f, [k]: v }), setWrong(''))
+  /** 协议同意了才往下做，没同意就提示 */
+  const agreed = async () => {
+    setBusy(true)
+    const stop = await legal.agree()
+    setBusy(false)
+    setWrong(stop)
+    return !stop
+  }
   const go = async (e: React.FormEvent) => {
     e.preventDefault()
     if (serverEditable) setServer(address)
-    const stop = legal.agree()
-    if (stop) return setWrong(stop)
+    if (!(await agreed())) return
     setBusy(true)
     try {
       await post(join ? '/signup' : '/login', join ? f : { phone: f.phone, password: f.password })
@@ -53,9 +60,7 @@ export function Login() {
   }
   // 刷脸或指纹登录：取出设备钥匙，换一个登录
   const byFace = async (kind: FaceKind) => {
-    const stop = legal.agree()
-    setWrong(stop)
-    if (stop) return
+    if (!(await agreed())) return
     const k = await face.unlock('登录' + app), name = faceLogin(kind)
     if (k === 'canceled') return
     if (k === 'missing') {
@@ -98,7 +103,7 @@ export function Login() {
         {legal.box}
         {wrong && <p className="wrong" role="alert">{wrong}</p>}
         <button className="btn main big" disabled={busy}>{busy ? '请稍等…' : join ? '注册并进入' : '登录'}</button>
-        {!join && platform === 'web' && <button type="button" className="btn" disabled={busy} onClick={() => { const stop = legal.agree(); setWrong(stop); setQr(!stop) }}>手机扫码登录</button>}
+        {!join && platform === 'web' && <button type="button" className="btn" disabled={busy} onClick={async () => setQr(await agreed())}>手机扫码登录</button>}
         {kind && device && <button type="button" className="btn big" disabled={busy} onClick={() => byFace(kind)}>{kind === 'face' ? <ScanFace size={20} /> : <FingerprintPattern size={20} />}用{faceLogin(kind)}</button>}
         {open.data?.signup && <p className="swap">{join ? '已经有账号？' : '还没有账号？'}<button type="button" className="link" onClick={() => (setJoin(!join), setWrong(''))}>{join ? '去登录' : '注册试用'}</button></p>}
         <Support />

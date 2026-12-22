@@ -1186,10 +1186,10 @@ index 81537fe..f8e4c8a 100644
          </div>
        </section>
 diff --git a/pages/login.tsx b/pages/login.tsx
-index 5d7ca33..5dd33a7 100644
+index 6e20c71..977d9d9 100644
 --- a/pages/login.tsx
 +++ b/pages/login.tsx
-@@ -1,105 +1,46 @@
+@@ -1,38 +1,17 @@
 -import { FingerprintPattern, ScanFace } from 'lucide-react'
 -import { lazy, Suspense, useEffect, useState } from 'react'
 -import { ApiError, client, post, useGet } from '../api'
@@ -1233,35 +1233,30 @@ index 5d7ca33..5dd33a7 100644
 -  // 测试包改了服务器地址，就去新地址问一下开不开放注册
 -  const open = useGet(serverEditable && !checked ? null : '/open', serverEditable ? { at: checked } : undefined)
 -  const check = () => (setServer(address), setChecked(server()))
-+  const agreed = () => {
-+    const stop = legal.agree()
-+    setWrong(stop)
-+    return !stop
-+  }
    const set = (k: keyof typeof f) => (v: string) => (setF({ ...f, [k]: v }), setWrong(''))
+   /** 协议同意了才往下做，没同意就提示 */
+   const agreed = async () => {
+@@ -44,7 +23,6 @@ export function Login() {
+   }
    const go = async (e: React.FormEvent) => {
      e.preventDefault()
 -    if (serverEditable) setServer(address)
--    const stop = legal.agree()
--    if (stop) return setWrong(stop)
-+    if (!agreed()) return
+     if (!(await agreed())) return
      setBusy(true)
      try {
-       await post(join ? '/signup' : '/login', join ? f : { phone: f.phone, password: f.password })
+@@ -52,59 +30,20 @@ export function Login() {
      } catch (x) {
        setWrong((x as Error).message)
        setBusy(false)
 -      return
--    }
+     }
 -    if (join || remember) await rememberPassword(f.phone, f.password)      // iPhone 弹出“存储密码”
 -    await offerFace(f.phone).catch(() => {})         // 问要不要开刷脸或指纹登录
 -    await enter()
--  }
+   }
 -  // 刷脸或指纹登录：取出设备钥匙，换一个登录
 -  const byFace = async (kind: FaceKind) => {
--    const stop = legal.agree()
--    setWrong(stop)
--    if (stop) return
+-    if (!(await agreed())) return
 -    const k = await face.unlock('登录' + app), name = faceLogin(kind)
 -    if (k === 'canceled') return
 -    if (k === 'missing') {
@@ -1277,8 +1272,8 @@ index 5d7ca33..5dd33a7 100644
 -      if (x instanceof ApiError && x.status === 401) await face.forget()      // 服务器上已经作废了：关掉过、改过密码
 -      setWrong((x as Error).message)
 -      setBusy(false)
-     }
-   }
+-    }
+-  }
 -  useEffect(() => void face.kind().then(setKind), [])
 -  useEffect(() => {
 -    // 打开 App 发现登录过期了，直接弹刷脸或指纹；自己点了“退出登录”的不弹，等他自己点按钮。协议还没同意的也不弹
@@ -1308,13 +1303,13 @@ index 5d7ca33..5dd33a7 100644
          {legal.box}
          {wrong && <p className="wrong" role="alert">{wrong}</p>}
          <button className="btn main big" disabled={busy}>{busy ? '请稍等…' : join ? '注册并进入' : '登录'}</button>
--        {!join && platform === 'web' && <button type="button" className="btn" disabled={busy} onClick={() => { const stop = legal.agree(); setWrong(stop); setQr(!stop) }}>手机扫码登录</button>}
+-        {!join && platform === 'web' && <button type="button" className="btn" disabled={busy} onClick={async () => setQr(await agreed())}>手机扫码登录</button>}
 -        {kind && device && <button type="button" className="btn big" disabled={busy} onClick={() => byFace(kind)}>{kind === 'face' ? <ScanFace size={20} /> : <FingerprintPattern size={20} />}用{faceLogin(kind)}</button>}
 +        {active && !join && <Access login allow={agreed} />}
          {open.data?.signup && <p className="swap">{join ? '已经有账号？' : '还没有账号？'}<button type="button" className="link" onClick={() => (setJoin(!join), setWrong(''))}>{join ? '去登录' : '注册试用'}</button></p>}
          <Support />
        </form>
-@@ -109,11 +50,11 @@ export function Login() {
+@@ -114,11 +53,11 @@ export function Login() {
  
  /** 一个手机号在几家企业上班时，先选一家；有新的企业添加了他，在这里填加入码 */
  export function Choose({ me }: { me: Me }) {
@@ -1328,7 +1323,7 @@ index 5d7ca33..5dd33a7 100644
        {me.invites.map((c) => <Invite key={c.id} c={c} temp={me.account.temp} />)}
        {!me.companies.length && !me.invites.length && <p className="soft">这个账号还没有加入企业，请让老板在“员工和权限”里添加你的手机号。</p>}
        <button className="link" onClick={leave}>退出登录</button>
-@@ -123,7 +64,7 @@ export function Choose({ me }: { me: Me }) {
+@@ -128,7 +67,7 @@ export function Choose({ me }: { me: Me }) {
  
  function Invite({ c, temp }: { c: { id: number; name: string }; temp: boolean }) {
    const [code, setCode] = useState(''), [password, setPassword] = useState('')
@@ -1337,7 +1332,7 @@ index 5d7ca33..5dd33a7 100644
    return (
      <form className="invite" onSubmit={(e) => (e.preventDefault(), go())}>
        <p><b>{c.name}</b> 邀请你加入</p>
-@@ -135,13 +76,12 @@ function Invite({ c, temp }: { c: { id: number; name: string }; temp: boolean })
+@@ -140,13 +79,12 @@ function Invite({ c, temp }: { c: { id: number; name: string }; temp: boolean })
  }
  
  export function Blocked({ me }: { me: Me }) {
@@ -2228,7 +2223,7 @@ index e0791c4..28c97df 100644
      }}>
        <Field label="原密码" wide><Text type="password" autoComplete="current-password" value={old} onChange={setOld} autoFocus /></Field>
 diff --git a/style.css b/style.css
-index e3e36ad..ad30a55 100644
+index c1952a9..b7a8b5c 100644
 --- a/style.css
 +++ b/style.css
 @@ -452,34 +452,6 @@ a.stat:hover { border-color: #aab3c0; }

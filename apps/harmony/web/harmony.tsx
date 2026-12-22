@@ -241,7 +241,7 @@ export function About() {
 }
 
 type Options = { available: boolean; quick: boolean; reminders: boolean; retain: boolean }
-export function Access({ login = false, allow = () => true }: { login?: boolean; allow?: () => boolean }) {
+export function Access({ login = false, allow }: { login?: boolean; allow?: () => Promise<boolean> }) {
   const [state, set] = useState<Options | null>(null)
   const load = () => device('options').then(set).catch(() => {})
   useEffect(() => { void load(); return live('preferences', () => { void load() }) }, [])
@@ -253,7 +253,7 @@ export function Access({ login = false, allow = () => true }: { login?: boolean;
     toast(enable ? '已开启' : '已关闭')
   })
   const [unlock, unlocking] = useSubmit(async () => {
-    if (!allow()) return
+    if (allow && !(await allow())) return
     try { await device('quickLogin') } catch (err) { await load(); throw err }
   })
   if (!state) return null

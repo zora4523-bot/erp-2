@@ -159,7 +159,8 @@ async function start(width=390,height=844, bootUpgrade=false, recovery=null) {
   await tab.addInitScript(() => {
     window.ErpHost = {deliver: msg => { void window.labFrame(msg); return true }}
   })
-  if (recovery?.info) faults.set('GET /public/info', () => response(200,recovery.info))
+  const late = recovery?.info instanceof Promise      // the reply is still on its way when the page opens
+  if (recovery?.info) faults.set('GET /public/info', async () => response(200,await recovery.info))
   if (bootUpgrade) {
     expected.add(426)
     faults.set('GET /open', () => response(426,{need:'3.0.0',error:'请更新'}))
@@ -168,7 +169,7 @@ async function start(width=390,height=844, bootUpgrade=false, recovery=null) {
   result.chinese ||= await chineseGlyphs(tab)
   if (bootUpgrade) await visible('请升级 ERP 2')
   else if ([...(recovery?.assets?.keys() || [])].some(k => k.startsWith('erp2/session/'))) { await visible('经营概览'); await settled() }
-  else { await visible('登录'); await settled() }
+  else { await visible('登录'); if (!late) await settled() }
 }
 async function login(user=demo) {
   await page.locator('input[autocomplete="username"]').fill(user.phone)
