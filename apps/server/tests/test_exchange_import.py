@@ -420,7 +420,7 @@ class ExchangeImportTest(unittest.TestCase):
         first = s.product("旧包装", code="A1", barcode="6900000000017", unit="瓶")
         second = s.product("新包装", code="A2", barcode="6900000000017", unit="瓶",
                            units=[{"name": "箱", "factor": "12", "barcode": "6900000000024"}])
-        s.product("礼盒", code="A3", barcode="6900000000024", unit="盒")
+        box = s.product("礼盒", code="A3", barcode="6900000000024", unit="盒")
         for bar, names in (("6900000000017", ("旧包装", "新包装")), ("6900000000024", ("新包装", "礼盒"))):
             for head in ("商品编号或条码*", "条码"):
                 res = self.preview(s, make_xlsx((head, "数量*", "每件兑换积分*"), (bar, 1, 10)), warehouse=s.wh, party=c)
@@ -441,6 +441,19 @@ class ExchangeImportTest(unittest.TestCase):
             res = self.preview(s, make_xlsx((head, "数量*", "每件兑换积分*"), ("6900000000017", 1, 10)), warehouse=s.wh, party=c)
             self.assertTrue(res["ok"], res)
             self.assertEqual(res["rows"][0]["product"]["id"], second)
+        # 停用商品的编号恰好等于在用商品的条码，也只看在用的
+        s.put(f"/products/{first}", dict(name="旧包装", code="6900000000017", unit="瓶", active=False))
+        res = self.preview(s, make_xlsx(("商品编号或条码*", "数量*", "每件兑换积分*"), ("6900000000017", 1, 10)), warehouse=s.wh, party=c)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["rows"][0]["product"]["id"], second)
+        # 几个都停用了，就说停用，不让人白白去改填编号
+        s.put(f"/products/{second}", dict(name="新包装", code="A2", barcode="6900000000017", unit="瓶", active=False,
+                                          units=[{"name": "箱", "factor": "12", "barcode": "6900000000024"}]))
+        s.put(f"/products/{box}", dict(name="礼盒", code="A3", barcode="6900000000024", unit="盒", active=False))
+        for head in ("商品编号或条码*", "条码"):
+            res = self.preview(s, make_xlsx((head, "数量*", "每件兑换积分*"), ("6900000000024", 1, 10)), warehouse=s.wh, party=c)
+            self.assertEqual([e["code"] for e in res["errors"]], ["inactive"], res["errors"])
+            self.assertRegex(res["errors"][0]["message"], "都已停用（(新包装、礼盒|礼盒、新包装)）")
 
     def test_limits_and_malformed_files(self):
         """校验 remaining 上限、单据 500 行上限、5000 行上限、8MB/200MB 防护及损坏/缺列文件。"""

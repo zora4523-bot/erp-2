@@ -364,6 +364,20 @@ class LineImportTest(unittest.TestCase):
             self.assertEqual(res["rows"][0]["product"]["id"], second)
         res = self.preview(s, make_xlsx(both, ("A1", "6900000000017", 1)), type="sale", warehouse=s.wh)
         self.assertEqual(res["errors"][0]["code"], "inactive")
+        # 停用商品的编号恰好等于在用商品的条码，也只看在用的
+        s.put(f"/products/{first}", dict(name="旧包装", code="6900000000017", unit="瓶", trade_price="5", active=False))
+        res = self.preview(s, make_xlsx(("商品编号或条码*", "数量*"), ("6900000000017", 1)), type="sale", warehouse=s.wh)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["rows"][0]["product"]["id"], second)
+        # 几个都停用了，就说停用，不让人白白去改填编号
+        s.put(f"/products/{second}", dict(name="新包装", code="A2", barcode="6900000000017", unit="瓶", trade_price="5", active=False,
+                                          units=[{"name": "箱", "factor": "12", "barcode": "6900000000024"}]))
+        s.put(f"/products/{third}", dict(name="礼盒", code="A3", unit="盒", trade_price="5", active=False,
+                                         units=[{"name": "提", "factor": "6", "barcode": "6900000000024"}]))
+        for head in ("商品编号或条码*", "条码"):
+            res = self.preview(s, make_xlsx((head, "数量*"), ("6900000000024", 1)), type="sale", warehouse=s.wh)
+            self.assertEqual([e["code"] for e in res["errors"]], ["inactive"], res["errors"])
+            self.assertRegex(res["errors"][0]["message"], "都已停用（(新包装、礼盒|礼盒、新包装)）")
 
     def test_only_one_sheet_and_no_extra_formula(self):
         shop = Shop("表格范围")

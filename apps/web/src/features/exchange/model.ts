@@ -83,28 +83,27 @@ export function resolveExactBarcode(rows: ProductCandidate[], rawCode: string): 
   const code = rawCode.trim()
   if (!code) return { ok: false, reason: 'empty', message: '' }
 
-  // 仅接受启用商品的基本单位条码精确相等（不把商品编号 code 当条码，也不模糊匹配）
-  const baseMatches = rows.filter((p) => p.active !== false && String(p.barcode ?? '') === code)
-  if (baseMatches.length === 1) {
-    return { ok: true, product: baseMatches[0] }
-  }
-  if (baseMatches.length > 1) {
-    return { ok: false, reason: 'ambiguous', message: `条码“${code}”匹配到多个商品，请手工选择` }
-  }
-
+  // 只看启用商品，条码要完全相等（不把商品编号 code 当条码，也不模糊匹配）。
+  // 企业可以允许重码：基本单位和大单位的条码都收齐再判断，不能见到第一个就用
+  const hits: { p: ProductCandidate; aux?: { name: string } }[] = []
   for (const p of rows) {
     if (p.active === false) continue
-    const aux = (p.units ?? []).find((u) => String(u.barcode ?? '') === code)
-    if (aux) {
-      return {
-        ok: false,
-        reason: 'non_base_unit',
-        message: `条码“${code}”对应“${p.name}”的大单位（${aux.name}），积分兑换仅支持基本单位（${p.unit}）`,
-      }
+    const base = String(p.barcode ?? '') === code
+    const aux = base ? undefined : (p.units ?? []).find((u) => String(u.barcode ?? '') === code)
+    if (base || aux) hits.push({ p, aux })
+  }
+  if (!hits.length) return { ok: false, reason: 'not_found', message: `未找到条码为“${code}”的启用商品` }
+  if (hits.length > 1) return { ok: false, reason: 'ambiguous', message: `条码“${code}”匹配到多个商品，请手工选择` }
+
+  const [{ p, aux }] = hits
+  if (aux) {
+    return {
+      ok: false,
+      reason: 'non_base_unit',
+      message: `条码“${code}”对应“${p.name}”的大单位（${aux.name}），积分兑换仅支持基本单位（${p.unit}）`,
     }
   }
-
-  return { ok: false, reason: 'not_found', message: `未找到条码为“${code}”的启用商品` }
+  return { ok: true, product: p }
 }
 
 /** 连续扫码加入明细：同商品基本单位数量 +1，新行不猜测每单位积分。 */

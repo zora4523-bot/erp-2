@@ -260,22 +260,15 @@ async def preview(
         if "code_or_barcode" in col_map:
             val = item["key"]
             if val:
-                c_hit = by_code.get(val)
-                hits = line_import.in_use(by_bar.get(val, {}), goods)
-                prods = {pid: goods[pid] for pid in hits} | ({c_hit["id"]: c_hit} if c_hit else {})
-                big = next(iter(hits.values()), None)  # 下面只在对上一个商品时用
-                if not prods:
+                hits = line_import.code_or_barcode(val, by_code, by_bar, goods)
+                pid, big = next(iter(hits.items()), (None, None))  # 下面只在对上一个商品时用
+                if not hits:
                     code_err, msg = not_found_msg(val, "编号或条码")
                     row_errs.append(("code_or_barcode", code_err, msg))
-                elif len(prods) > 1:
-                    names = "、".join(p["name"] for p in list(prods.values())[:3])
-                    row_errs.append((
-                        "code_or_barcode",
-                        "ambiguous",
-                        f"编号或条码“{val}”同时匹配多个商品（{names}），存在歧义，请改用明确编号或分列填写",
-                    ))
-                elif big and not c_hit:
-                    up_prod = next(iter(prods.values()))
+                elif len(hits) > 1:
+                    row_errs.append(("code_or_barcode", *line_import.clash("编号或条码", val, hits, goods, "请改用明确编号或分列填写")))
+                elif big and goods[pid]["code"] != val:
+                    up_prod = goods[pid]
                     if not up_prod["active"]:
                         row_errs.append(("product", "inactive", f"商品“{up_prod['name']}”已停用，不能导入"))
                     row_errs.append((
@@ -284,8 +277,8 @@ async def preview(
                         f"条码“{val}”对应“{up_prod['name']}”的大单位（{big}），积分兑换仅支持基本单位（{up_prod['unit']}）",
                     ))
                 else:
-                    cand = next(iter(prods.values()))
-                    if c_hit and big and not item["unit"]:
+                    cand = goods[pid]
+                    if big and not item["unit"]:
                         row_errs.append((
                             "unit",
                             "ambiguous",
@@ -308,7 +301,7 @@ async def preview(
             if c_hit and hits and c_hit["id"] not in hits:
                 row_errs.append(("barcode", "ambiguous", f"商品编号“{c_val}”与条码“{b_val}”不是同一个商品，存在歧义"))
             elif not c_hit and len(hits) > 1:
-                row_errs.append(("barcode", "ambiguous", line_import.shared_barcode(b_val, hits, goods)))
+                row_errs.append(("barcode", *line_import.clash("条码", b_val, hits, goods, "请填写商品编号")))
             elif c_hit or hits:
                 found = c_hit or goods[next(iter(hits))]
                 big = hits.get(found["id"])

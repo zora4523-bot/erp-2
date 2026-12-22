@@ -841,9 +841,13 @@ function KitEdit({ kit, category, canRemove, onClose }: { kit?: Row; category?: 
 
   const scanProduct = async (code: string) => {
     const res = await api<Row>('GET', '/products' + query({ code, size: 5 }))
-    const hit = (res.rows as Row[])[0]
+    const [hit, other] = res.rows as Row[]
     if (!hit) {
       toast('没有找到对应条码的商品', 'bad')
+      return false
+    }
+    if (other) {
+      toast(`“${code}”对应几种商品（${hit.name}、${other.name}${res.count > 2 ? '等' : ''}），请按名称选择`, 'bad')
       return false
     }
     addProduct(hit)

@@ -349,13 +349,24 @@ def barcode_owners(goods: dict[int, dict], unit_rows) -> dict[str, dict[int, str
 
 
 def in_use(hits: dict[int, str | None], goods: dict[int, dict]) -> dict[int, str | None]:
-    """几个商品同一个条码时只看在用的，和扫码开单一样；全停用了就照原样，好说明是停用。"""
+    """对上几个商品时只看在用的，和扫码开单一样；全停用了就照原样，好说明是停用。"""
     return {pid: unit for pid, unit in hits.items() if goods[pid]["active"]} or hits
 
 
-def shared_barcode(value: str, hits, goods) -> str:
+def code_or_barcode(value: str, by_code, by_bar, goods) -> dict[int, str | None]:
+    """编号和条码填在同一格：两样都找，格式同 barcode_owners 里的一项。"""
+    hits = dict(by_bar.get(value, {}))
+    if value in by_code:
+        hits.setdefault(by_code[value]["id"], None)
+    return in_use(hits, goods)
+
+
+def clash(label: str, value: str, hits, goods, todo: str) -> tuple[str, str]:
+    """对上几个商品，分不清是哪个。都停用了就直说，不让人白白去改填编号。"""
     names = "、".join(goods[pid]["name"] for pid in list(hits)[:3])
-    return f"条码“{value}”用在了多个商品上（{names}），存在歧义，请填写商品编号"
+    if not any(goods[pid]["active"] for pid in hits):
+        return "inactive", f"{label}“{value}”对应的商品都已停用（{names}），不能导入"
+    return "ambiguous", f"{label}“{value}”同时匹配多个商品（{names}），存在歧义，{todo}"
 
 
 @route(
@@ -592,21 +603,19 @@ async def preview(
         if "code_or_barcode" in col_map:
             val = item["key"]
             if val:
-                c_hit = by_code.get(val)
-                hits = in_use(by_bar.get(val, {}), goods)
-                prods = {pid: goods[pid] for pid in hits} | ({c_hit["id"]: c_hit} if c_hit else {})
-                if not prods:
+                hits = code_or_barcode(val, by_code, by_bar, goods)
+                if not hits:
                     code_err, msg = not_found_msg(val, "编号或条码")
                     row_errs.append(("code_or_barcode", code_err, msg))
-                elif len(prods) > 1:
-                    names = "、".join(p["name"] for p in list(prods.values())[:3])
-                    row_errs.append(("code_or_barcode", "ambiguous", f"编号或条码“{val}”同时匹配多个商品（{names}），存在歧义，请改用明确编号或分列填写"))
+                elif len(hits) > 1:
+                    row_errs.append(("code_or_barcode", *clash("编号或条码", val, hits, goods, "请改用明确编号或分列填写")))
                 else:
-                    matched_prod = next(iter(prods.values()))
-                    big = hits.get(matched_prod["id"])
-                    if c_hit and big and not item["unit"]:
+                    pid, big = next(iter(hits.items()))
+                    matched_prod = goods[pid]
+                    coded = matched_prod["code"] == val
+                    if coded and big and not item["unit"]:
                         row_errs.append(("unit", "ambiguous", f"编号或条码“{val}”同时匹配“{matched_prod['name']}”的商品编号和大单位“{big}”条码，请明确填写单位"))
-                    elif big and not c_hit:
+                    elif big and not coded:
                         implied_unit = matched_big_unit = big
                     else:
                         implied_unit = matched_prod["unit"]
@@ -625,7 +634,7 @@ async def preview(
             if c_hit and hits and c_hit["id"] not in hits:
                 row_errs.append(("barcode", "ambiguous", f"商品编号“{c_val}”与条码“{b_val}”不是同一个商品，存在歧义"))
             elif not c_hit and len(hits) > 1:
-                row_errs.append(("barcode", "ambiguous", shared_barcode(b_val, hits, goods)))
+                row_errs.append(("barcode", *clash("条码", b_val, hits, goods, "请填写商品编号")))
             elif c_hit or hits:
                 matched_prod = c_hit or goods[next(iter(hits))]
                 matched_big_unit = hits.get(matched_prod["id"])

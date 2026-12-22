@@ -86,6 +86,16 @@ test('条码精确匹配：仅基本单位启用商品命中，拒绝大单位�
   assert.equal(off.reason, 'not_found')
 })
 
+test('一个条码对应几种在用的商品时不挑，大单位条码也算在内', () => {
+  const box = { ...biscuit, id: 900, name: '礼盒', barcode: '', units: [{ name: '箱', factor: '12', barcode: cola.barcode }] }
+  for (const rows of [[cola, box], [box, cola], [box, { ...box, id: 901, name: '礼盒二' }]]) {
+    assert.equal(resolveExactBarcode(rows, cola.barcode).reason, 'ambiguous')
+  }
+  // 只剩一种在用就认它；它是大单位条码，仍按“只能用基本单位”拒绝
+  assert.equal(resolveExactBarcode([cola, { ...box, active: false }], cola.barcode).product.id, cola.id)
+  assert.equal(resolveExactBarcode([{ ...cola, active: false }, box], cola.barcode).reason, 'non_base_unit')
+})
+
 test('同码连续扫不掉单且不猜测积分，已填积分在累加数量时保留', () => {
   let lines = []
   let seq = 0

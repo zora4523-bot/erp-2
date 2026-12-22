@@ -206,7 +206,11 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
       addProduct(p, unit)
       return true
     }
-    if (!byCode.rows.length && await scanKit(code, { warehouse, mode: 'retail', add: addKit })) return true
+    if (byCode.rows.length) {      // 允许重码的企业，或者一种的编号正好是另一种的条码：不替收银员挑
+      toast(`“${code}”对应几种商品（${byCode.rows.map((p: Row) => p.name).join('、')}${byCode.count > 2 ? '等' : ''}），请按名称选择`, 'bad')
+      return true
+    }
+    if (await scanKit(code, { warehouse, mode: 'retail', add: addKit })) return true
     const byQ = await api('GET', '/products' + query({ q: code, size: 2, ...prodCtx })).catch(() => null)
     if (byQ?.rows.length === 1) {
       addProduct(byQ.rows[0])
