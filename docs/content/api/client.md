@@ -40,7 +40,7 @@ App 里的页面不在服务器的地址上：iOS 是 `capacitor://localhost`，
 - 每个请求带 `X-ERP-Native: <外壳级别>`，见[远程下发](/docs/remote/)。
 - 低于 `ERP_MIN_APP_VERSION` 时回复 426 和 `code: upgrade`，`need` 是至少要升到的版本。App 先看有没有能远程下发的新页面，没有才整页提示去应用商店升级。
 - 导出的文件、商品图片也用同样的请求头去取，不能直接把接口地址交给图片标签或浏览器下载。
-- 面容 ID 登录：登录后 `POST /api/devices`，内容 `{"name": "iPhone"}`，回复 `{"id", "secret"}`。`secret` 只给这一次，App 存进钥匙串。下次刷脸取出来，`POST /api/login/device`，内容 `{"id", "secret"}`，回复和密码登录一样。钥匙作废或不对时回复 401，App 要删掉本机记录、改用密码登录；连错几次和密码一样回复 429。关掉用 `DELETE /api/devices/{id}`，只能关自己的。改密码、被重设密码时，这个账号的设备钥匙全部作废。
+- 面容 ID 和指纹登录：登录后 `POST /api/devices`，内容 `{"name": "iPhone"}`，安卓填型号，最多 40 个字，回复 `{"id", "secret"}`。`secret` 只给这一次，App 存进钥匙串或安卓密钥库。下次刷脸或按指纹取出来，`POST /api/login/device`，内容 `{"id", "secret"}`，回复和密码登录一样。钥匙作废或不对时回复 401，App 要删掉本机记录、改用密码登录；连错几次和密码一样回复 429。关掉用 `DELETE /api/devices/{id}`，只能关自己的。改密码、被重设密码时，这个账号的设备钥匙全部作废。
 
 这些都由 `apps/web/src/native.ts` 和 `api.ts` 处理好了，页面不用管自己在哪一端。
 

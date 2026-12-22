@@ -37,10 +37,10 @@ APP_PORT ?= 8000
 OPS_PORT ?= 8001
 WEB_VERSION = $(shell python3 -c 'import json; print(json.load(open("apps/web/package.json"))["version"])')
 
-.PHONY: help app app-setup web ops-web ops-user ios android android-check android-device android-release bundle bundle-sign test test-app test-web test-migrations api api-check docs serve verify
+.PHONY: help app app-setup web ops-web ops-user ios ios-check android android-check android-device android-release bundle bundle-sign test test-app test-web test-migrations api api-check docs serve verify
 
 help:
-	@printf '%s\n' 'make app-setup           安装进销存要用的东西（只要一次）' 'make app                 打开进销存和运营后台，带示例数据' 'make ops-user PHONE=… NAME=… ROLE=admin  建本机运营后台账号，要先开着 make app' 'make -j6 test-app        进销存的全部测试' 'make test-web            前端业务规则测试' 'make test-migrations     跨工作树迁移检查' 'make web                 改过客户页面以后重新打包' 'make ops-web             改过运营后台页面以后重新打包' 'make ios                 打测试包：打包页面、装进 iOS 工程并打开 Xcode' 'make android             生成安卓调试 APK' 'make android-check       安卓单元测试和 lint' 'make android-device      已连接的模拟器上运行安卓测试' 'make android-release     固定 VITE_SERVER，生成未签名 APK 和 AAB' 'make bundle              打远程下发的页面包 .lab/bundle-版本号.zip；正式包加 SERVER=https://域名' 'make bundle-sign KEY=…   用私钥文件给页面包签名' 'make api                 改过接口以后重新导出接口说明' 'make serve               本地文档站' 'make docs / make verify  生成文档站 / 测试、核对接口说明并检查文档'
+	@printf '%s\n' 'make app-setup           安装进销存要用的东西（只要一次）' 'make app                 打开进销存和运营后台，带示例数据' 'make ops-user PHONE=… NAME=… ROLE=admin  建本机运营后台账号，要先开着 make app' 'make -j6 test-app        进销存的全部测试' 'make test-web            前端业务规则测试' 'make test-migrations     跨工作树迁移检查' 'make web                 改过客户页面以后重新打包' 'make ops-web             改过运营后台页面以后重新打包' 'make ios                 打测试包：打包页面、装进 iOS 工程并打开 Xcode' 'make ios-check           编译 iOS 工程并在模拟器里跑原生检查' 'make android             生成安卓调试 APK' 'make android-check       安卓单元测试和 lint' 'make android-device      已连接的模拟器上运行安卓测试' 'make android-release     固定 VITE_SERVER，生成未签名 APK 和 AAB' 'make bundle              打远程下发的页面包 .lab/bundle-版本号.zip；正式包加 SERVER=https://域名' 'make bundle-sign KEY=…   用私钥文件给页面包签名' 'make api                 改过接口以后重新导出接口说明' 'make serve               本地文档站' 'make docs / make verify  生成文档站 / 测试、核对接口说明并检查文档'
 
 app-setup:
 	"$(PYTHON)" -m venv .venv-app
@@ -118,6 +118,11 @@ harmony-lab:
 ios:
 	cd apps/web && VITE_SERVER_EDITABLE=1 npm run build
 	cd apps/mobile && ./node_modules/.bin/cap sync ios && ./node_modules/.bin/cap open ios
+
+ios-check:
+	cd apps/web && VITE_SERVER_EDITABLE=1 npm run build
+	cd apps/mobile && ./node_modules/.bin/cap sync ios
+	sh tools/ios_check.sh
 
 android:
 	cd apps/web && VITE_SERVER_EDITABLE=1 npm run build

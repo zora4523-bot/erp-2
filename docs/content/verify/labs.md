@@ -97,7 +97,7 @@ cd apps/server && ../../.venv-app/bin/python -m unittest tests.test_flow.Flow.te
 
 用同一组日期和筛选条件切换曲线与按天表格，核对每一天的金额。售出 36 元后退回 12 元，净销售额应为 24 元。若销售成本原为 21 元，退货冲回 7 元，合计成本应为 14 元，毛利为 10 元。没有成本权限的员工看不到成本、单据支出、毛利和毛利率。接口有分摊支出时，按天核对成本中的支出和退货冲回，未返回时隐藏该项。利润报表包含进货退货差额时，导出的损失列为负数、收益为正数。
 
-安卓另跑 `make android-check` 和专用测试设备上的 `make android-device`。业务回归按照 [F01 至 F55 及 X01 至 X17](/docs/android-business/)逐项操作。真实终端和外设的验证条件见[安卓 App](/docs/android/)和[打印与标签](/docs/printing/)。
+iOS 另跑 `make ios-check`，编译工程并在模拟器里执行原生检查。安卓另跑 `make android-check` 和专用测试设备上的 `make android-device`。业务回归按照 [F01 至 F55 及 X01 至 X17](/docs/android-business/)逐项操作。真实终端和外设的验证条件见[安卓 App](/docs/android/)和[打印与标签](/docs/printing/)。
 
 ## 恢复测试的边界
 

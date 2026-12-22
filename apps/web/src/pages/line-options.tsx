@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { device } from '../android'
 import { api, ApiError, query, useGet, type Row } from '../api'
 import { useFields } from '../directory'
 import { big, plain, qty } from '../format'
 import { KINDS } from '../kinds'
+import { scanner } from '../native'
 import { useBarcode } from '../peripherals'
 import { useMe } from '../session'
 import { Field, FormSheet, Num, Pick, Text, Toggle, toast, useSubmit } from '../ui'
@@ -86,7 +86,7 @@ export default function LineOptions({ traceOnly, line, product: p, type, warehou
   }
   useBarcode(add, !!sn, true)
   const [scan, busy] = useSubmit(async () => {
-    const value = (await device!.scan({ maxLength: 100 })).code
+    const value = (await scanner!.scan({ maxLength: 100 })).code
     if (value) add(value)
   })
   const [generate] = useSubmit(async () => {
@@ -227,7 +227,7 @@ export default function LineOptions({ traceOnly, line, product: p, type, warehou
             <b>
               串码 {codes.length} / {required.toString()}
             </b>
-            {device && (
+            {scanner && (
               <button className="btn" type="button" disabled={busy} onClick={() => scan()}>
                 扫描串码
               </button>

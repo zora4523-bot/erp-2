@@ -1,10 +1,9 @@
 import { useState } from 'react'
 import { Link, useLocation } from 'react-router'
 import { ScanLine } from 'lucide-react'
-import { device } from '../android'
 import { download, post, refresh, useGet, type Row } from '../api'
 import { time } from '../format'
-import { inApp } from '../native'
+import { inApp, scanner } from '../native'
 import { useMe } from '../session'
 import { safeLink } from '../info'
 import { Support } from '../support'
@@ -25,7 +24,7 @@ function Phone() {
   const [ticket, setTicket] = useState(''),
     [info, setInfo] = useState<Row>()
   const [check, pending] = useSubmit(async (scan: boolean) => {
-    const code = scan ? (await device?.scan({ maxLength: 160 }))?.code : ticket
+    const code = scan ? (await scanner?.scan({ maxLength: 160 }))?.code : ticket
     if (scan && !code) return
     const id = (code ?? '').trim().replace(/^erp2:login:/, '')
     if (!/^[\w-]{32}$/.test(id)) throw new Error('请扫描电脑登录页的二维码，或输入 32 位配对串')
@@ -70,7 +69,7 @@ function Phone() {
         ) : (
           <>
             <p className="soft">打开电脑网页登录页，点「手机扫码登录」。请勿扫描别人转发的登录码。</p>
-            {device && (
+            {scanner && (
               <button className="btn main big block" disabled={pending} onClick={() => check(true)}>
                 <ScanLine size={18} />
                 扫描电脑登录码

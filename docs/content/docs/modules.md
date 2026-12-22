@@ -61,6 +61,7 @@ Capacitor 9 的工程，只是个壳：把 `apps/web` 打包好的页面装进�
 |---|---|
 | `ios/App/App/NativeBars.swift` | iOS 半原生外壳：原生导航栏、标签栏和 `Bars` 插件 |
 | `ios/App/App/FaceLogin.swift` | 面容 ID 登录和记住密码 |
+| `ios/App/App/ScanPlugin.swift`、`PrintPlugin.swift`、`FileExportPlugin.swift`、`SessionVaultPlugin.swift` | iOS 的相机扫码、AirPrint、存储到文件、登录凭证，各有一份检查在 `ios/Checks` |
 | `ios/App/App/Updater.swift` | 远程下发：下载、验签、退回自带页面、清理旧版本 |
 | `ios/App/App/Info.plist`、`Assets.xcassets` | 权限说明、网络设置，图标和启动图 |
 | `android/.../MainActivity.java`、`BarsPlugin.java` | 安卓：注册插件、原生导航栏和标签栏、系统返回、键盘与系统栏留白 |
@@ -69,6 +70,7 @@ Capacitor 9 的工程，只是个壳：把 `apps/web` 打包好的页面装进�
 | `android/.../InputPlugin.java`、`SharePlugin.java` | 手持机广播、生成临时图片并调用系统分享 |
 | `android/.../RadioPlugin.java`、`PrintFrame.java` | 经典与低功耗蓝牙发现和连接、写入通道、分包及超时 |
 | `android/.../SessionStore.java`、`ReminderJob.java` | 加密存取登录凭证、后台检查待办 |
+| `android/.../FaceLoginPlugin.java`、`FaceVault.java` | 指纹登录：弹系统指纹框，设备钥匙加密后存在本机 |
 | `android/.../UpdaterPlugin.java` | 远程下发：下载、验签、退回自带页面、清理旧版本 |
 | `android/app/src/test`、`android/app/src/androidTest` | JVM 单元测试、模拟器或专用测试机的设备测试 |
 
@@ -82,10 +84,10 @@ Capacitor 9 的工程，只是个壳：把 `apps/web` 打包好的页面装进�
 | `features/business-pages.tsx` | 扩展页面的菜单分组、访问权限和按需加载 |
 | `shell.tsx` | 电脑的侧边菜单，手机的底部导航和“开单”按钮 |
 | `api.ts` | 调接口、出错提示、安全重试、缓存刷新；App 里带凭证和版本号，处理版本过旧和登录失效 |
-| `native.ts` | 和平台有关的事都在这里：在网页、iOS、安卓还是 Windows，连哪台服务器，凭证放哪，文件怎么存，怎么打印，要不要升级，返回顺序，原生导航栏和标签栏显示什么，以及面容 ID 的钥匙串和请 iPhone 记住密码 |
+| `native.ts` | 和平台有关的事都在这里：在网页、iOS、安卓还是 Windows，连哪台服务器，凭证放哪，文件怎么存，怎么打印，要不要升级，返回顺序，原生导航栏和标签栏显示什么，扫码用哪个相机，以及刷脸或指纹登录的钥匙和请 iPhone 记住密码 |
 | `android.ts` | 安卓设备接口：凭证、文件、打印、扫码、提醒 |
 | `mobile.tsx` | 页面中的扫码按钮和待办提醒开关 |
-| `face.ts` | 面容 ID 登录的开启、关闭，改密码后换新钥匙，密码登录后问要不要开 |
+| `face.ts` | 刷脸和指纹登录的开启、关闭，改密码后换新钥匙，密码登录后问要不要开 |
 | `update.ts` | [远程下发](/docs/remote/)：看服务器说该用哪一版，网页找时机刷新，App 下载、试用、跑通才固定，失败退回 |
 | `info.ts`、`support.tsx` | 读运营后台填的软件名称、客服、帮助链接、公告和协议网址，显示在登录页、公告条和到期提醒里；登录前请人勾选同意协议 |
 | `outside.tsx` | 页面以外的三件事：拨号、用浏览器打开网址、在这台设备上记一笔。鸿蒙用自己的同名文件替换 |
@@ -156,6 +158,7 @@ Capacitor 9 的工程，只是个壳：把 `apps/web` 打包好的页面装进�
 | `tools/print_box.py` | [云打印接收端](/docs/printing/)，支持写文件验证和发送到局域网打印机 |
 | `tools/app_openapi.py` | 从程序导出接口说明到 `docs/static/openapi/app.json`，每个接口一句中文说明 |
 | `tools/docs.sh`、`tools/check_site.py` | 生成文档站、检查站内链接 |
+| `tools/ios_check.sh` | 编译 iOS 工程，在模拟器里跑 `ios/Checks` 的原生检查 |
 | `tools/bundle.py` | 把打包好的页面做成远程下发的压缩包，离线签名 |
 | `docs/` | 本站源文件。生成的 `docs/public/` 不入库 |
 | `Makefile` | 常用命令，`make help` 可以列出来 |

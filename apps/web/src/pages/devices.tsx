@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
-import { device, input, radio, type LinkState, type Peer, type Transport } from '../android'
+import { input, radio, type LinkState, type Peer, type Transport } from '../android'
 import { api, ApiError, newKey, post, put, refresh, useGet, type Row } from '../api'
 import { time } from '../format'
 import { KINDS } from '../kinds'
+import { scanner } from '../native'
 import { initialPda, planFor, readOption, useBarcode, usePeripheralKey, type PrinterPlan } from '../peripherals'
 import { type Settings, useMe } from '../session'
 import { ask, Badge, Empty, Field, FormSheet, Page, Pager, Pick, Sheet, Text, Toggle, toast, useSame, useSubmit } from '../ui'
@@ -278,7 +279,7 @@ function Boxes() {
     toast(id ? '已停用' : '已绑定')
   })
   const [scan, scanning] = useSubmit(async () => {
-    const p = await device?.scan({ maxLength: 160 })
+    const p = await scanner?.scan({ maxLength: 160 })
     if (p?.code) set(p.code)
   })
   return (
@@ -310,7 +311,7 @@ function Boxes() {
               <Text value={pair} autoCapitalize="none" autoComplete="off" onChange={set} />
             </Field>
             <div className="row">
-              {device && (
+              {scanner && (
                 <button className="btn" disabled={busy || scanning} onClick={() => scan()}>
                   扫码
                 </button>

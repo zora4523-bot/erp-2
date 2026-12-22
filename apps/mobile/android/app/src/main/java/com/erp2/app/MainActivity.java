@@ -18,8 +18,9 @@ public final class MainActivity extends BridgeActivity {
         SharePlugin share = new SharePlugin();
         RadioPlugin radio = new RadioPlugin();
         PrinterPlugin printer = new PrinterPlugin();
+        FaceLoginPlugin face = new FaceLoginPlugin();
         bridgeBuilder.addPluginInstance(radio).addPluginInstance(printer);
-        bridgeBuilder.addPluginInstance(input).addPluginInstance(share);
+        bridgeBuilder.addPluginInstance(input).addPluginInstance(share).addPluginInstance(face);
         bridgeBuilder.addPluginInstance(bars).addPluginInstance(device).addWebViewListener(new WebViewListener() {
             @Override public void onPageStarted(WebView view) {
                 bars.resetPage();
@@ -28,6 +29,7 @@ public final class MainActivity extends BridgeActivity {
                 share.resetPage();
                 radio.resetPage();
                 printer.resetPage();
+                face.resetPage();
             }
         });
         registerPlugin(UpdaterPlugin.class);

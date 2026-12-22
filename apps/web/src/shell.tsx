@@ -6,7 +6,7 @@ import { client, logout, post, useGet } from './api'
 import { money, qty } from './format'
 import { left, renewFace, turnOffFace, turnOnFace } from './face'
 import { Reminders } from './mobile'
-import { appVersion, BACK, canGoBack, bars, face, faceName, nativeBars, setTabs, useBack, useTabClick, type FaceKind, type Tab } from './native'
+import { appVersion, BACK, canGoBack, bars, face, faceLogin, nativeBars, setTabs, useBack, useTabClick, type FaceKind, type Tab } from './native'
 import { businessPages } from './features/business-pages'
 import { useMe } from './session'
 import { Notice, Support, useInfo } from './support'
@@ -261,26 +261,26 @@ export function More() {
   )
 }
 
-/** iOS App 的“更多”里开关面容 ID 登录。手机不支持或没录入面容就不显示 */
+/** 手机 App 的“更多”里开关刷脸或指纹登录。手机不支持或没录入就不显示 */
 function FaceSwitch({ phone }: { phone: string }) {
   const [kind, setKind] = useState<FaceKind | null>(null), [on, setOn] = useState(() => face.get()?.phone === phone), [busy, setBusy] = useState(false)
   useEffect(() => void face.kind().then(setKind), [])
   if (!kind) return null
-  const name = faceName(kind)
+  const name = faceLogin(kind)
   const flip = async (v: boolean) => {
     setBusy(true)
     if (v) {
       const ok = await turnOnFace(phone, kind)
       setOn(ok)
-      if (ok) toast(`已开启${name} 登录`)
+      if (ok) toast(`已开启${name}`)
     } else {
       await turnOffFace()
       setOn(false)
-      toast(`已关闭${name} 登录`)
+      toast(`已关闭${name}`)
     }
     setBusy(false)
   }
-  return <section className="card pad face-switch"><Toggle label={`${name} 登录`} hint={on ? '登录时不用输密码，刷一下就进来' : '开启后，登录时不用输密码'} on={on} disabled={busy} onChange={flip} /></section>
+  return <section className="card pad face-switch"><Toggle label={name} hint={on ? '登录时不用输密码，刷一下就进来' : '开启后，登录时不用输密码'} on={on} disabled={busy} onChange={flip} /></section>
 }
 
 function Password({ onClose }: { onClose: () => void }) {
@@ -289,7 +289,7 @@ function Password({ onClose }: { onClose: () => void }) {
     <FormSheet title="修改密码" onClose={onClose} onSave={async () => {
       if (a !== b) throw new Error('两次填的新密码不一样')
       await post('/password', { old, new: a })
-      await renewFace(account.phone)      // 这台手机开着面容 ID 登录的，换一把新钥匙接着用
+      await renewFace(account.phone)      // 这台手机开着刷脸或指纹登录的，换一把新钥匙接着用
       toast('密码已修改，其他设备需要重新登录')
     }}>
       <Field label="原密码" wide><Text type="password" autoComplete="current-password" value={old} onChange={setOld} autoFocus /></Field>

@@ -14,6 +14,7 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.widget.LinearLayout;
 import androidx.appcompat.widget.Toolbar;
+import androidx.biometric.BiometricManager;
 import androidx.core.content.FileProvider;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -277,6 +278,22 @@ public final class ShellTest {
             waitFor(scenario, "window.printerState && printerState.connected === false && printerState.busy === false");
             evaluate(scenario, radio + ".send({address:'',data:'QUJD'}).catch(e=>window.radioError=e.message)");
             waitFor(scenario, "window.radioError && window.radioError.indexOf('请先连接')>=0");
+        }
+    }
+
+    @Test public void faceLoginStaysOffWhenNothingIsEnrolled() throws Exception {
+        var context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        assumeTrue(BiometricManager.from(context).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) != BiometricManager.BIOMETRIC_SUCCESS);
+        try (var scenario = ActivityScenario.launch(MainActivity.class)) {
+            assumeTrue(ready(scenario));
+            String face = "window.Capacitor.Plugins.FaceLogin";
+            evaluate(scenario, face + ".check().then(r=>window.faceKind=r)");
+            waitFor(scenario, "window.faceKind && faceKind.ok === false && faceKind.kind === 'none' && faceKind.name.length > 0");
+            evaluate(scenario, face + ".load({key:'none|1',reason:'登录'}).then(r=>window.faceKey=r)");
+            waitFor(scenario, "window.faceKey && faceKey.missing === true");
+            evaluate(scenario, face + ".save({key:'none|1',value:'钥匙'}).catch(e=>window.faceError=e.message)");
+            waitFor(scenario, "window.faceError && faceError.indexOf('录入了指纹') >= 0");
+            assertFalse(FaceVault.prefs(context).contains("none|1"));
         }
     }
 

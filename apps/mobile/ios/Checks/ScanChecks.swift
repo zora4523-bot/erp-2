@@ -17,6 +17,7 @@ enum ScanChecks {
         try checkValidBarcodes()
         try checkInvalidBarcodes()
         try checkPickFirstValid()
+        try checkLongerCodes()
         try checkPreflight()
         try checkSessionStateTransitions()
         try checkSafeAreaGeometry()
@@ -106,10 +107,10 @@ enum ScanChecks {
             String(repeating: "📦", count: 21),
         ]
         for sample in tooLongCases {
-            try expect(ScanLogic.validate(sample) == .failure(.tooLong), "超长条码应拒绝")
+            try expect(ScanLogic.validate(sample) == .failure(.tooLong(40)), "超长条码应拒绝")
         }
 
-        for error in [ScanCodeError.empty, .controlCharacter, .tooLong] {
+        for error in [ScanCodeError.empty, .controlCharacter, .tooLong(40)] {
             try expect(!error.message.isEmpty, "非法条码错误提示不能为空")
         }
     }
@@ -133,6 +134,28 @@ enum ScanChecks {
             "6909999999999",
         ])
         try expect(mixed == .valid("0069012345678"), "应跳过非法候选，仅回传首个有效非空码并保留前导零")
+    }
+
+    /// 登录码 43 个字、串码最多 100、打印盒子配对码 92 左右：页面说了要多长，就按它放行。
+    private static func checkLongerCodes() throws {
+        try expect(ScanLogic.limit(nil) == 40, "页面没说长度时按商品条码")
+        try expect(ScanLogic.limit(100) == 100 && ScanLogic.limit(160) == 160, "页面要的长度应照办")
+        try expect(ScanLogic.limit(0) == 40 && ScanLogic.limit(-1) == 40, "不像样的长度按商品条码")
+        try expect(ScanLogic.limit(5000) == 160, "再长也有上限")
+
+        let login = "erp2:login:" + String(repeating: "a", count: 32)
+        try expect(ScanLogic.validate(login) == .failure(.tooLong(40)), "收商品条码的地方仍不收登录码")
+        try expect(ScanLogic.pickFirst(in: [login], limit: 160) == .valid(login), "登录码应能扫进来")
+        try expect(ScanLogic.validate(String(repeating: "S", count: 100), limit: 100) == .success(String(repeating: "S", count: 100)), "100 个字的串码应能扫进来")
+        try expect(ScanLogic.validate(String(repeating: "S", count: 101), limit: 100) == .failure(.tooLong(100)), "超过页面要的长度应拒绝")
+        try expect(ScanCodeError.tooLong(100).message.contains("100"), "提示里的长度应和页面要的一致")
+
+        var state = ScanSessionState()
+        guard let long = state.start(limit: 160) else { throw CheckError("首次启动扫码应成功") }
+        try expect(state.receive([login], token: long) == .finish(.code(login)), "会话应按这一次的长度判断")
+        state.completeClose(token: long)
+        guard let short = state.start() else { throw CheckError("关闭后应允许再次启动扫码") }
+        try expect(state.receive([login], token: short) == .rejectedCandidate(.tooLong(40)), "上一次放宽的长度不能带到下一次")
     }
 
     private static func checkPreflight() throws {

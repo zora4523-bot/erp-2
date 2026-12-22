@@ -45,7 +45,7 @@ export function useAgreement() {
   const [done, setDone] = useState(() => kept(AGREED) ?? ''), [ticked, tick] = useState('')
   const waiting = !!want && done !== want
   return {
-    /** 已经问清楚了，而且不用再同意：可以直接弹面容 ID */
+    /** 已经问清楚了，而且不用再同意：可以直接弹刷脸或指纹 */
     clear: !isLoading && !waiting,
     agree(): string {
       if (!waiting) return ''

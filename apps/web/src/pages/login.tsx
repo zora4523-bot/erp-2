@@ -2,7 +2,7 @@ import { FingerprintPattern, ScanFace } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { ApiError, client, post, useGet } from '../api'
 import { left, offerFace } from '../face'
-import { face, faceName, noBars, platform, rememberPassword, server, serverEditable, setServer, type FaceKind } from '../native'
+import { face, faceLogin, noBars, platform, rememberPassword, server, serverEditable, setServer, type FaceKind } from '../native'
 import type { Me } from '../session'
 import { changeCompany, leave } from '../shell'
 import { Notice, Support, useAgreement, useInfo } from '../support'
@@ -19,7 +19,7 @@ const enter = async () => {
   location.href = '/'
 }
 
-let tried = false      // 打开 App 时自动弹一次面容 ID，只弹这一次
+let tried = false      // 打开 App 时自动弹一次刷脸或指纹，只弹这一次
 
 export function Login() {
   useEffect(noBars, [])      // 手机 App 的登录页不要原生导航栏和标签栏
@@ -48,21 +48,21 @@ export function Login() {
       return
     }
     if (join || remember) await rememberPassword(f.phone, f.password)      // iPhone 弹出“存储密码”
-    await offerFace(f.phone).catch(() => {})         // 问要不要开面容 ID 登录
+    await offerFace(f.phone).catch(() => {})         // 问要不要开刷脸或指纹登录
     await enter()
   }
-  // 刷脸登录：从钥匙串取出设备钥匙，换一个登录
+  // 刷脸或指纹登录：取出设备钥匙，换一个登录
   const byFace = async (kind: FaceKind) => {
     const stop = legal.agree()
     setWrong(stop)
     if (stop) return
-    const k = await face.unlock('登录' + app), name = faceName(kind)
+    const k = await face.unlock('登录' + app), name = faceLogin(kind)
     if (k === 'canceled') return
     if (k === 'missing') {
       await face.forget()
-      return setWrong(`${name} 登录已经失效（可能重新录过${kind === 'face' ? '面容' : '指纹'}），请用密码登录，登录后可以重新开启`)
+      return setWrong(`${name}已经失效（可能重新录过${kind === 'face' ? '面容' : '指纹'}），请用密码登录，登录后可以重新开启`)
     }
-    if (k === 'failed') return setWrong(`这次没能用${name} 登录，请再试一次或用密码登录`)
+    if (k === 'failed') return setWrong(`这次没能用${name}，请再试一次或用密码登录`)
     setBusy(true)
     try {
       await post('/login/device', k)
@@ -75,7 +75,7 @@ export function Login() {
   }
   useEffect(() => void face.kind().then(setKind), [])
   useEffect(() => {
-    // 打开 App 发现登录过期了，直接弹面容 ID；自己点了“退出登录”的不弹，等他自己点按钮。协议还没同意的也不弹
+    // 打开 App 发现登录过期了，直接弹刷脸或指纹；自己点了“退出登录”的不弹，等他自己点按钮。协议还没同意的也不弹
     if (kind && legal.clear && face.get() && !tried && !left.get()) {
       tried = true
       void byFace(kind)
@@ -99,7 +99,7 @@ export function Login() {
         {wrong && <p className="wrong" role="alert">{wrong}</p>}
         <button className="btn main big" disabled={busy}>{busy ? '请稍等…' : join ? '注册并进入' : '登录'}</button>
         {!join && platform === 'web' && <button type="button" className="btn" disabled={busy} onClick={() => { const stop = legal.agree(); setWrong(stop); setQr(!stop) }}>手机扫码登录</button>}
-        {kind && device && <button type="button" className="btn big" disabled={busy} onClick={() => byFace(kind)}>{kind === 'face' ? <ScanFace size={20} /> : <FingerprintPattern size={20} />}用{faceName(kind)} 登录</button>}
+        {kind && device && <button type="button" className="btn big" disabled={busy} onClick={() => byFace(kind)}>{kind === 'face' ? <ScanFace size={20} /> : <FingerprintPattern size={20} />}用{faceLogin(kind)}</button>}
         {open.data?.signup && <p className="swap">{join ? '已经有账号？' : '还没有账号？'}<button type="button" className="link" onClick={() => (setJoin(!join), setWrong(''))}>{join ? '去登录' : '注册试用'}</button></p>}
         <Support />
       </form>

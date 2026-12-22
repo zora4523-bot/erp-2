@@ -2,13 +2,12 @@ import { Bell, ScanBarcode } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { client, REMINDERS } from './api'
 import { device } from './android'
-import { iosScan } from './ios'
+import { scanner } from './native'
 import { useMe } from './session'
 import { ask, toast, useSubmit } from './ui'
 
 /** 只填条码或复用扫码枪的精确查找，不把二维码当网址打开。 */
 export function Scan({ onCode, disabled, compact }: { onCode: (code: string) => unknown; disabled?: boolean; compact?: boolean }) {
-  const scanner = device ?? iosScan
   const [run, busy] = useSubmit(async () => {
     const code = (await scanner?.scan())?.code
     if (code) await onCode(code)

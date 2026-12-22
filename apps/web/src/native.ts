@@ -4,7 +4,7 @@
  * 手机 App 用 Capacitor 打包；Windows 客户端用 Electron 打包，它的预加载脚本会放一个 window.erpDesktop。
  */
 import { device, printer, saveDocument, validServer } from './android'
-import { airPrint, iosFiles, iosVault } from './ios'
+import { airPrint, iosFiles, iosScan, iosVault } from './ios'
 import { writeDocument } from './native-file'
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core'
 import { useEffect, useRef, useSyncExternalStore } from 'react'
@@ -28,6 +28,9 @@ export const platform: Platform = window.erpDesktop ? 'desktop' : Capacitor.isNa
 /** 在 App 里：页面和服务器不在同一个地址，登录不靠 Cookie，靠自己保管的凭证 */
 export const inApp = platform !== 'web'
 const sessionStore = device ?? iosVault
+
+/** 手机的相机扫码。网页和 Windows 没有，页面就不显示扫码按钮。商品条码不用给长度，串码给 100，登录码和打印盒子给 160 */
+export const scanner = device ?? iosScan
 
 export const appVersion = __APP_VERSION__
 
@@ -289,25 +292,25 @@ export function useTabClick(f: (id: string) => void) {
   }, [])
 }
 
-// ---------- 面容 ID 登录和记住密码（iOS） ----------
+// ---------- 刷脸和指纹登录，iOS 还能记住密码 ----------
 
 /**
- * 面容 ID 登录：服务器给这台手机发一把设备钥匙（/api/devices），存进钥匙串，设成刷脸才能取。
- * 下次在登录页刷一下脸，取出钥匙去 /api/login/device 换登录，不用再输密码。
+ * 服务器给这台手机发一把设备钥匙（/api/devices），存进 iOS 的钥匙串或安卓的密钥库，设成刷脸或按指纹才能取。
+ * 下次在登录页刷一下，取出钥匙去 /api/login/device 换登录，不用再输密码。iOS 是面容 ID 和触控 ID，安卓多数是指纹。
  * 钥匙在服务器上可以作废：本人在“更多”里关掉、改了密码、别人替他重设了密码。
- * 哪台服务器上开了、设备编号、是谁的手机号，记在 localStorage 里，按服务器分开；钥匙本身只在钥匙串里。
+ * 哪台服务器上开了、设备编号、是谁的手机号，记在 localStorage 里，按服务器分开；钥匙本身不在页面这边。
  * 开启、关闭这些要调接口的步骤在 face.ts。
  */
 type Loaded = { value?: string; canceled?: boolean; missing?: boolean; failed?: number }
 interface FaceLoginPlugin {
-  check(): Promise<{ ok: boolean; kind: 'face' | 'touch' | 'none' }>
+  check(): Promise<{ ok: boolean; kind: 'face' | 'touch' | 'none'; name?: string }>
   save(o: { key: string; value: string }): Promise<void>
   load(o: { key: string; reason: string }): Promise<Loaded>
   remove(o: { key: string }): Promise<void>
   savePassword(o: { host: string; user: string; password: string }): Promise<{ saved: boolean }>
 }
 
-const Face = platform === 'ios' && Capacitor.isPluginAvailable('FaceLogin') ? registerPlugin<FaceLoginPlugin>('FaceLogin') : null
+const Face = Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('FaceLogin') ? registerPlugin<FaceLoginPlugin>('FaceLogin') : null
 const DEVICES = 'erp.devices'
 export type FaceKind = 'face' | 'touch'
 type Device = { id: number; phone: string }
@@ -322,22 +325,24 @@ const devices = (): Record<string, Device> => {
 const keyOf = (d: Device) => `${server()}|${d.id}`
 
 export const face = {
-  /** 这台手机能用什么：face（面容 ID）、touch（触控 ID），用不了是 null */
+  /** 这台手机能用什么：face（刷脸）、touch（指纹），用不了是 null */
   async kind(): Promise<FaceKind | null> {
     const r = Face && (await Face.check().catch(() => null))
     return r?.ok && r.kind !== 'none' ? r.kind : null
   },
+  /** 记在服务器设备列表里的名字，安卓给型号 */
+  name: async () => (await Face?.check().catch(() => null))?.name?.slice(0, 40) || 'iPhone',
   /** 在当前服务器上开了没有，开给了哪个手机号 */
   get: (): Device | null => (Face && devices()[server()]) || null,
   /** 钥匙存进钥匙串，设备编号记下来。存的时候不用刷脸 */
   async turnOn(d: Device, secret: string) {
-    if (!Face) throw new Error('这台手机不能用面容 ID')
+    if (!Face) throw new Error('这台手机不能刷脸或用指纹登录')
     await Face.save({ key: keyOf(d), value: secret })
     localStorage.setItem(DEVICES, JSON.stringify({ ...devices(), [server()]: d }))
   },
   /**
-   * 刷脸取钥匙。拿到了给出设备编号和钥匙；用户取消或没认出来给 'canceled'；
-   * 钥匙已经没了（重新录过面容、关掉过锁屏密码）给 'missing'；别的原因取不出来给 'failed'
+   * 刷脸或按指纹取钥匙。拿到了给出设备编号和钥匙；用户取消给 'canceled'；
+   * 钥匙已经没了（重新录过面容或指纹、关掉过锁屏密码）给 'missing'；没认出来、被锁住这些给 'failed'
    */
   async unlock(reason: string): Promise<{ id: number; secret: string } | 'canceled' | 'missing' | 'failed'> {
     const d = face.get()
@@ -357,7 +362,8 @@ export const face = {
   },
 }
 
-export const faceName = (k: FaceKind) => (k === 'face' ? '面容 ID' : '触控 ID')
+/** 这种登录在这台手机上怎么叫，前面可以接“用”和“已开启” */
+export const faceLogin = (k: FaceKind) => platform === 'ios' ? `${k === 'face' ? '面容' : '触控'} ID 登录` : k === 'face' ? '人脸登录' : '指纹登录'
 
 /**
  * 登录成功后请 iPhone 记住账号密码（系统弹出“存储密码”），以后在这台手机和同一个 Apple 账号的设备上一键填入。
@@ -365,7 +371,7 @@ export const faceName = (k: FaceKind) => (k === 'face' ? '面容 ID' : '触控 I
  * 最多等半分钟，系统那边没回音也接着往下走。
  */
 export async function rememberPassword(user: string, password: string) {
-  if (!Face || serverEditable || !server().startsWith('https://')) return
+  if (platform !== 'ios' || !Face || serverEditable || !server().startsWith('https://')) return
   const saving = Face.savePassword({ host: new URL(server()).host, user, password }).catch(() => {})
   await Promise.race([saving, new Promise((r) => setTimeout(r, 30000))])
 }

@@ -4,6 +4,7 @@ import static org.junit.Assert.*;
 import android.Manifest;
 import android.app.Activity;
 import androidx.activity.result.ActivityResult;
+import androidx.biometric.BiometricPrompt;
 import com.google.zxing.client.android.Intents;
 import android.app.job.JobScheduler;
 import android.os.Build;
@@ -124,6 +125,49 @@ public final class DeviceTest {
         } finally {
             SessionStore.clear(context);
         }
+    }
+
+    /** 真正要按指纹的那一步在模拟器上手工走。这里核对加密参数两边一致、各把钥匙互不影响、删了就取不出。 */
+    @Test public void faceKeyIsSealedPerServerAndGoneAfterRemoval() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        String one = "https://one.example.com|7", two = "https://two.example.com|7", secret = java.util.UUID.randomUUID().toString().repeat(2);
+        try {
+            FaceVault.save(context, one, secret, false);
+            FaceVault.save(context, two, "另一把", false);
+            assertFalse(FaceVault.prefs(context).getAll().toString().contains(secret));
+            assertEquals(secret, FaceVault.read(context, one, FaceVault.open(context, one)));
+            assertEquals("另一把", FaceVault.read(context, two, FaceVault.open(context, two)));
+            assertThrows(java.security.GeneralSecurityException.class, () -> FaceVault.read(context, two, FaceVault.open(context, one)));
+            FaceVault.save(context, one, "换过的", false);
+            assertEquals("换过的", FaceVault.read(context, one, FaceVault.open(context, one)));
+            FaceVault.remove(context, one);
+            assertNull(FaceVault.open(context, one));
+            assertNotNull(FaceVault.open(context, two));
+        } finally {
+            FaceVault.remove(context, one);
+            FaceVault.remove(context, two);
+        }
+    }
+
+    @Test public void faceKeyWithoutItsSystemKeyCountsAsMissing() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        String name = "https://one.example.com|8";
+        try {
+            FaceVault.save(context, name, "钥匙", false);
+            var store = java.security.KeyStore.getInstance("AndroidKeyStore");
+            store.load(null);
+            store.deleteEntry("erp-face:" + name);
+            assertNull(FaceVault.open(context, name));
+        } finally {
+            FaceVault.remove(context, name);
+        }
+    }
+
+    @Test public void onlyLeavingThePromptCountsAsCanceled() {
+        for (int code : new int[] {BiometricPrompt.ERROR_USER_CANCELED, BiometricPrompt.ERROR_NEGATIVE_BUTTON, BiometricPrompt.ERROR_CANCELED})
+            assertTrue(FaceLoginPlugin.stopped(code).optBoolean("canceled"));
+        for (int code : new int[] {BiometricPrompt.ERROR_LOCKOUT, BiometricPrompt.ERROR_LOCKOUT_PERMANENT, BiometricPrompt.ERROR_TIMEOUT})
+            assertEquals(code, FaceLoginPlugin.stopped(code).optInt("failed"));
     }
 
     @Test public void schedulerIsBoundToTheCurrentAccountAndCompany() throws Exception {

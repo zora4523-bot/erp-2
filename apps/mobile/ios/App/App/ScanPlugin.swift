@@ -8,13 +8,13 @@ import UIKit
 enum ScanCodeError: Error, Equatable, Sendable {
     case empty
     case controlCharacter
-    case tooLong
+    case tooLong(Int)
 
     var message: String {
         switch self {
         case .empty: return "条码不能为空"
         case .controlCharacter: return "条码包含非法控制字符"
-        case .tooLong: return "条码长度不能超过 40 个字符"
+        case .tooLong(let limit): return "条码长度不能超过 \(limit) 个字符"
         }
     }
 }
@@ -50,8 +50,10 @@ enum ScanReceiveResult: Equatable, Sendable {
 /// 扫码纯逻辑：条码校验、权限/配置前置检查、取景框安全区排版、方向映射。
 /// 不依赖相机硬件与界面实例，供插件与检查程序共用。
 enum ScanLogic {
-    /// 与服务端 ProductIn/UnitIn、网页输入框和安卓扫码一致的条码最大长度。
+    /// 与服务端 ProductIn/UnitIn、网页输入框和安卓扫码一致的条码最大长度。页面没说要多长时用它。
     static let maxCodeLength = 40
+    /// 页面最多能要多长：串码 100，电脑登录码和打印盒子配对码 160，和安卓一致。
+    static let longestCodeLength = 160
 
     /// 常见零售与仓储一维码、二维码（实际配置前与相机能力取交集）。
     static let supportedTypes: [AVMetadataObject.ObjectType] = [
@@ -71,24 +73,29 @@ enum ScanLogic {
         static let cameraSetupFailed = "无法初始化相机，请重试或手动输入条码"
         static let cameraRuntimeFailed = "相机出现异常，请重试或手动输入条码"
         static let presenterUnavailable = "当前页面无法打开扫码，请稍后重试"
-        static let promptDefault = "请将商品条码放在框内"
+        static let promptDefault = "请将条码或二维码放在框内"
         static let interruptedSplitScreen = "分屏模式下无法使用相机，请全屏打开或取消后手动输入"
     }
 
+    static func limit(_ asked: Int?) -> Int {
+        guard let asked, asked > 0 else { return maxCodeLength }
+        return min(asked, longestCodeLength)
+    }
+
     /// 校验条码：原样保留前导零，拒绝空串、空白、控制字符与超长内容，绝不解析或打开网址。
-    static func validate(_ raw: String?) -> Result<String, ScanCodeError> {
+    static func validate(_ raw: String?, limit: Int = maxCodeLength) -> Result<String, ScanCodeError> {
         guard let raw, !raw.isEmpty else { return .failure(.empty) }
         if raw.unicodeScalars.contains(where: isControlScalar) { return .failure(.controlCharacter) }
         if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .failure(.empty) }
-        if raw.utf16.count > maxCodeLength { return .failure(.tooLong) }
+        if raw.utf16.count > limit { return .failure(.tooLong(limit)) }
         return .success(raw)
     }
 
     /// 从同帧多个识别结果中挑出首个有效非空码；全非法时返回首个原因，供取景器提示。
-    static func pickFirst(in candidates: [String?]) -> ScanPick {
+    static func pickFirst(in candidates: [String?], limit: Int = maxCodeLength) -> ScanPick {
         var firstError: ScanCodeError?
         for candidate in candidates {
-            switch validate(candidate) {
+            switch validate(candidate, limit: limit) {
             case .success(let code): return .valid(code)
             case .failure(let error): if firstError == nil { firstError = error }
             }
@@ -190,12 +197,15 @@ struct ScanSessionState: Sendable {
 
     private var phase: Phase = .idle
     private var nextToken: UInt64 = 0
+    /// 这一次扫码收多长的码，每次开始时重新定。
+    private(set) var limit = ScanLogic.maxCodeLength
 
     var isBusy: Bool { phase != .idle }
     func isActive(token: UInt64) -> Bool { phase == .active(token) }
 
-    mutating func start() -> UInt64? {
+    mutating func start(limit: Int = ScanLogic.maxCodeLength) -> UInt64? {
         guard phase == .idle else { return nil }
+        self.limit = limit
         nextToken &+= 1
         if nextToken == 0 { nextToken = 1 }
         phase = .active(nextToken)
@@ -204,7 +214,7 @@ struct ScanSessionState: Sendable {
 
     mutating func receive(_ candidates: [String?], token: UInt64) -> ScanReceiveResult {
         guard phase == .active(token) else { return .ignored }
-        switch ScanLogic.pickFirst(in: candidates) {
+        switch ScanLogic.pickFirst(in: candidates, limit: limit) {
         case .valid(let code):
             phase = .closing(token)
             return .finish(.code(code))
@@ -247,6 +257,7 @@ private enum ScanViewEvent: Sendable {
 /// 隔离管理 AVCaptureSession 与元数据回调队列，避免阻塞主线程与并发隔离冲突。
 private final class ScanCaptureSession: NSObject, AVCaptureMetadataOutputObjectsDelegate, @unchecked Sendable {
     let camera: AVCaptureDevice
+    let limit: Int
     let session = AVCaptureSession()
 
     private let metadataOutput = AVCaptureMetadataOutput()
@@ -257,8 +268,9 @@ private final class ScanCaptureSession: NSObject, AVCaptureMetadataOutputObjects
     private var didEmitValidCode = false      // 仅在 metadataQueue 访问
     private var onCandidates: (@Sendable ([String?]) -> Void)?
 
-    init(camera: AVCaptureDevice) {
+    init(camera: AVCaptureDevice, limit: Int) {
         self.camera = camera
+        self.limit = limit
         super.init()
     }
 
@@ -341,7 +353,7 @@ private final class ScanCaptureSession: NSObject, AVCaptureMetadataOutputObjects
     ) {
         guard !didEmitValidCode, let deliver = onCandidates else { return }
         let candidates = metadataObjects.map { ($0 as? AVMetadataMachineReadableCodeObject)?.stringValue }
-        switch ScanLogic.pickFirst(in: candidates) {
+        switch ScanLogic.pickFirst(in: candidates, limit: limit) {
         case .valid:
             didEmitValidCode = true
             onCandidates = nil
@@ -395,8 +407,8 @@ private final class ScanViewController: UIViewController {
 
     var onEvent: ((ScanViewEvent) -> Void)?
 
-    init(camera: AVCaptureDevice, onEvent: @escaping (ScanViewEvent) -> Void) {
-        self.capture = ScanCaptureSession(camera: camera)
+    init(camera: AVCaptureDevice, limit: Int, onEvent: @escaping (ScanViewEvent) -> Void) {
+        self.capture = ScanCaptureSession(camera: camera, limit: limit)
         self.onEvent = onEvent
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .fullScreen
@@ -477,7 +489,7 @@ private final class ScanViewController: UIViewController {
         guard now - lastInvalidPromptAt >= 0.4 else { return }
         lastInvalidPromptAt = now
 
-        let hint = "\(error.message)，请对准商品条码"
+        let hint = "\(error.message)，请换一个码"
         if promptLabel.text != hint { promptLabel.text = hint }
         resetPromptWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in
@@ -686,7 +698,7 @@ private final class ScanCoordinator {
     }
 
     func begin(_ call: CAPPluginCall, bridge: CAPBridgeProtocol?) {
-        guard let token = state.start() else {
+        guard let token = state.start(limit: ScanLogic.limit(call.getInt("maxLength"))) else {
             call.reject(ScanLogic.Message.busy)
             return
         }
@@ -728,7 +740,7 @@ private final class ScanCoordinator {
             return
         }
 
-        let scanner = ScanViewController(camera: camera) { [weak self] event in
+        let scanner = ScanViewController(camera: camera, limit: state.limit) { [weak self] event in
             self?.handleScannerEvent(event, token: token)
         }
         activeScanner = scanner
@@ -820,7 +832,7 @@ private final class ScanCoordinator {
 
 /// 商品条码与二维码扫码插件：只回传首个有效非空条码，不自动打开网址或提交。
 ///
-/// 公开 `scan()`：
+/// 公开 `scan({ maxLength })`，不给 `maxLength` 时按商品条码收 40 个字以内的：
 /// - 扫到有效码：`resolve(["code": code])`
 /// - 用户取消或应用进后台/关闭：`resolve([:])`
 /// - 权限拒绝、无相机、配置缺失或重复请求：`reject` 中文提示
