@@ -1422,7 +1422,7 @@ index 1987c2b..560bcae 100644
    return (
      <Page back title="初始化与恢复">
 diff --git a/pages/print.tsx b/pages/print.tsx
-index 9fe3370..df3a2cd 100644
+index af515e5..7a6016f 100644
 --- a/pages/print.tsx
 +++ b/pages/print.tsx
 @@ -1,13 +1,13 @@
@@ -1984,14 +1984,14 @@ index 0adc7ea..e7992b1 100644
  export function useMe() {
    const me = useContext(Box)!
 diff --git a/shell.tsx b/shell.tsx
-index e0791c4..28c97df 100644
+index 7f5e58a..28c97df 100644
 --- a/shell.tsx
 +++ b/shell.tsx
 @@ -1,17 +1,14 @@
 -import { Bell, BookOpen, CalendarClock, ContactRound, FileCheck2, Layers3, MonitorCheck, PackageOpen, PanelsTopLeft, Printer, ScanBarcode, Tags, Wrench, ArrowLeftRight, Boxes, ChartColumn, ChevronDown, ClipboardCheck, HandCoins, History, House, KeyRound, LayoutGrid, LogOut, Package, PackageMinus, PackagePlus, Plus, ReceiptText, Settings, ShoppingCart, Store, TrendingUp, Truck, Undo2, UserCog, Users, Wallet, type LucideIcon } from 'lucide-react'
 -import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 -import type { ExitGuard } from './use-exit-guard'
--import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
+-import { Link, NavLink, Outlet, useLocation, useNavigate, useNavigationType } from 'react-router'
 -import { client, logout, post, useGet } from './api'
 +import { Access, NativeTabs } from './harmony'
 +import { Bell, BookOpen, CalendarClock, ContactRound, FileCheck2, Layers3, MonitorCheck, PackageOpen, PanelsTopLeft, Printer, ScanBarcode, Tags, Wrench, ArrowLeftRight, Boxes, ChartColumn, ChevronDown, ClipboardCheck, HandCoins, History, House, KeyRound, LogOut, Package, PackageMinus, PackagePlus, Plus, ReceiptText, Settings, ShoppingCart, Store, TrendingUp, Truck, Undo2, UserCog, Users, Wallet, type LucideIcon } from 'lucide-react'
@@ -2012,7 +2012,7 @@ index e0791c4..28c97df 100644
  
  type Item = { to: string; name: string; icon: LucideIcon; perm?: string[] }
  
-@@ -91,73 +88,43 @@ const CREATE: [string, string, LucideIcon, string][] = [
+@@ -91,76 +88,43 @@ const CREATE: [string, string, LucideIcon, string][] = [
  ]
  
  export async function leave() {
@@ -2048,6 +2048,9 @@ index e0791c4..28c97df 100644
 -  const writing = /\/new$|\/edit$/.test(pathname), go = useNavigate()
 -  // 每换一页先给原生栏一套完整的默认值：有导航栏，除了首页都有返回，标题等页面加载出来再填。页面没加载出来、出了错，也退得回去
 -  useLayoutEffect(() => bars({ nav: true, title: '', back: pathname !== '/' }), [pathname])
+-  // 点进新的一页从头看。后退由浏览器回到原来的位置，不动它
+-  const moved = useNavigationType()
+-  useLayoutEffect(() => { if (moved !== 'POP') window.scrollTo(0, 0) }, [pathname]) // eslint-disable-line
 -  useBack(BACK.route, () => {
 -    if (canGoBack()) go(-1)
 -    else go('/', { replace: true })
@@ -2097,7 +2100,7 @@ index e0791c4..28c97df 100644
        {pass && <Password onClose={() => setPass(false)} />}
      </div>
    )
-@@ -177,62 +144,20 @@ function CreateMenu() {
+@@ -180,62 +144,20 @@ function CreateMenu() {
    return <Menu className="btn main block" button={<><Plus size={17} />开单</>}>{(close) => list.map(([t, name, Icon]) => <Link key={t} to={`/docs/${t}/new`} onClick={close}><Icon size={16} />{name}</Link>)}</Menu>
  }
  
@@ -2166,7 +2169,7 @@ index e0791c4..28c97df 100644
  export function More() {
    const nav = useNav(), { company, companies, invites, account } = useMe(), { name: app } = useInfo()
    const { data: h } = useGet('/home', undefined, { stale: 45_000 })
-@@ -247,49 +172,25 @@ export function More() {
+@@ -250,49 +172,25 @@ export function More() {
      <Page title="更多">
        <div className="card pad"><div className="line"><b>{company.name}</b><span className="soft">到期 {company.expires}</span></div><div className="line soft"><span>{company.member.name} · {company.member.role_name}</span><span>{account.phone}</span></div></div>
        {nav.filter((g) => g.title).map((g) => <section className="card" key={g.title}><h2 className="row">{g.title}<small className="soft">{summary(g.title!)}</small></h2><div className="more-grid">{g.items.map((x) => <Link key={x.to} to={x.to}><x.icon size={24} />{x.name}</Link>)}</div></section>)}
@@ -2223,10 +2226,10 @@ index e0791c4..28c97df 100644
      }}>
        <Field label="原密码" wide><Text type="password" autoComplete="current-password" value={old} onChange={setOld} autoFocus /></Field>
 diff --git a/style.css b/style.css
-index c1952a9..b7a8b5c 100644
+index 8f6ee88..e742e9d 100644
 --- a/style.css
 +++ b/style.css
-@@ -452,34 +452,6 @@ a.stat:hover { border-color: #aab3c0; }
+@@ -456,34 +456,6 @@ a.stat:hover { border-color: #aab3c0; }
    .paper { box-shadow: none; padding: 0 !important; width: auto !important; zoom: 1 !important; }
  }
  

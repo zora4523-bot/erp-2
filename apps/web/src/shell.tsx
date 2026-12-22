@@ -1,7 +1,7 @@
 import { Bell, BookOpen, CalendarClock, ContactRound, FileCheck2, Layers3, MonitorCheck, PackageOpen, PanelsTopLeft, Printer, ScanBarcode, Tags, Wrench, ArrowLeftRight, Boxes, ChartColumn, ChevronDown, ClipboardCheck, HandCoins, History, House, KeyRound, LayoutGrid, LogOut, Package, PackageMinus, PackagePlus, Plus, ReceiptText, Settings, ShoppingCart, Store, TrendingUp, Truck, Undo2, UserCog, Users, Wallet, type LucideIcon } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ExitGuard } from './use-exit-guard'
-import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
+import { Link, NavLink, Outlet, useLocation, useNavigate, useNavigationType } from 'react-router'
 import { client, logout, post, useGet } from './api'
 import { money, qty } from './format'
 import { left, renewFace, turnOffFace, turnOnFace } from './face'
@@ -120,6 +120,9 @@ export function Shell() {
   const writing = /\/new$|\/edit$/.test(pathname), go = useNavigate()
   // 每换一页先给原生栏一套完整的默认值：有导航栏，除了首页都有返回，标题等页面加载出来再填。页面没加载出来、出了错，也退得回去
   useLayoutEffect(() => bars({ nav: true, title: '', back: pathname !== '/' }), [pathname])
+  // 点进新的一页从头看。后退由浏览器回到原来的位置，不动它
+  const moved = useNavigationType()
+  useLayoutEffect(() => { if (moved !== 'POP') window.scrollTo(0, 0) }, [pathname]) // eslint-disable-line
   useBack(BACK.route, () => {
     if (canGoBack()) go(-1)
     else go('/', { replace: true })

@@ -99,6 +99,9 @@ div.main { min-width: 0; }  /* 只管页面主区。.btn.main 不能带上它，
 .input:disabled, .select select:disabled { background: var(--line-2); color: var(--ink-2); opacity: 1; }
 .input::placeholder { color: #8b93a0; opacity: 1; }
 .input.num { text-align: right; }
+/* iPhone 的日期框自带最小宽度，两列排的时候会顶出卡片，日期还居中 */
+.input[type="date"] { appearance: none; min-width: 0; }
+.input[type="date"]::-webkit-date-and-time-value { text-align: left; }
 textarea.input { min-height: 64px; resize: vertical; }
 .select { position: relative; display: inline-block; min-width: 0; }
 .select select { appearance: none; padding-right: 30px; text-overflow: ellipsis; }
