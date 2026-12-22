@@ -67,7 +67,7 @@ async def purge(plat, company: int, reason: str, agree) -> dict | None:
         if at["db"] not in books:
             raise RuntimeError(f"没有配置业务库 {at['db']}，清不干净")
         found, exported = await _look(company, books)
-        files = await asyncio.to_thread(storage.tally, company)
+        files = await storage.tally(company)
         last = await plat.fetchval("SELECT max(at) FROM vendor_audit WHERE target_company = $1 AND action = 'company.export'", company)
         done = await plat.fetchval("SELECT 1 FROM vendor_audit WHERE target_company = $1 AND action = 'company.purge'", company)
         if at["state"] == "closed" and done and not found and not files:
@@ -90,7 +90,7 @@ async def purge(plat, company: int, reason: str, agree) -> dict | None:
         async with _connect(url) as conn, conn.transaction():
             await conn.execute("SELECT pg_advisory_xact_lock($1)", company)
             gone += await clear(conn, company, await tables_of(conn))
-    files = await asyncio.to_thread(storage.wipe, company)
+    files = await storage.wipe(company)
     result = {"rows": gone, "files": files}
     await log_audit(plat, None, "company.purge", target_company=company, after_data=result, reason=reason)
     return result | {"accounts": len(only)}
@@ -107,9 +107,13 @@ async def forget(plat, phone: str, reason: str, agree) -> int | None:
             raise RuntimeError("这是我们自己人的账号，离职请由管理员在后台停用")
         if own := await plat.fetchrow("SELECT id, name FROM company WHERE owner = $1 AND state <> 'closed' ORDER BY id LIMIT 1", a["id"]):
             raise RuntimeError(f"他是企业 {own['id']}“{own['name']}”的老板，要先注销企业")
-        jobs = await plat.fetch("SELECT c.id, c.db, c.name FROM membership m JOIN company c ON c.id = m.company WHERE m.account = $1 ORDER BY c.id", a["id"])
-        if not await asyncio.to_thread(agree, a["name"], [j["name"] for j in jobs]):
+        find = "SELECT c.id, c.db, c.name FROM membership m JOIN company c ON c.id = m.company WHERE m.account = $1 ORDER BY c.id"
+        if not await asyncio.to_thread(agree, a["name"], [j["name"] for j in await plat.fetch(find, a["id"])]):
             return None
+        try:                # 核对的工夫里企业可能搬了家。正在搬的先不动，不然手机号会留在新库那份里
+            jobs = await plat.fetch(find + " FOR SHARE OF c NOWAIT", a["id"])
+        except asyncpg.LockNotAvailableError:
+            raise RuntimeError("有人正在处理他所在的企业，请稍后再试") from None
         for j in jobs:
             async with _connect(config.DB_OWNER_URLS[j["db"]]) as conn, conn.transaction():
                 if name := await conn.fetchval("UPDATE member SET active = false, phone = '' WHERE company = $1 AND account = $2 RETURNING name", j["id"], a["id"]):

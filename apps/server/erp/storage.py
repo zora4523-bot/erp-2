@@ -81,17 +81,21 @@ def _drop(key: str):
         (config.FILES_DIR / key).unlink(missing_ok=True)
 
 
-def tally(company: int) -> int:
-    """这家企业一共存了多少个附件。"""
-    return len(_names(company))
-
-
-def wipe(company: int) -> int:
-    """注销企业时删掉它的全部附件。要有列出和删除的权限；一个一个删，阿里云的批量删除要另算校验值。"""
+def _wipe(company: int) -> int:
     names = _names(company)
-    with ThreadPoolExecutor(8) as pool:
+    with ThreadPoolExecutor(8) as pool:         # 一个一个删：阿里云的批量删除要另算校验值
         for _ in pool.map(_drop, names):
             pass
     if not config.S3_BUCKET and (folder := config.FILES_DIR / str(company)).is_dir():
         folder.rmdir()
     return len(names)
+
+
+async def tally(company: int) -> int:
+    """这家企业一共存了多少个附件。"""
+    return len(await _run(_names, company))
+
+
+async def wipe(company: int) -> int:
+    """注销企业时删掉它的全部附件，返回删了几个。桶的密钥要有列出和删除的权限。"""
+    return await _run(_wipe, company)

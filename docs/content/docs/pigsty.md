@@ -39,7 +39,7 @@ type: docs
    - `python -m erp purge <企业编号> <原因>`：清除已暂停企业的业务数据、图片和登录账号。`DB_OWNER_URLS` 必须写全所有业务库，漏了会在动手前报错。
    - `python -m erp forget <手机号> <原因>`：注销一名员工的个人账号。
 
-   清除图片要有附件桶的 `ListBucket` 和 `DeleteObject` 权限。应用平时只需读写，不必给它；执行时临时用另一把有权限的 `S3_KEY`、`S3_SECRET`。
+   清除图片要有附件桶的 `ListBucket` 和 `DeleteObject` 权限。应用平时只需读写，不必给它；执行时临时用另一把有权限的 `ERP_S3_KEY`、`ERP_S3_SECRET`。
 4. 打开 `ERP_HTTPS`、关闭 `ERP_OPEN_SIGNUP`，不运行示例数据命令。按[配置表](/docs/architecture/#配置)设置附件桶。用 systemd 分别管理两个独立进程，由受信代理终止 HTTPS：
    - 客户主站：`ERP_ROLE=app uvicorn erp.main:app --host 127.0.0.1 --port 8000 --workers 4 --proxy-headers`
    - 运营后台：`ERP_ROLE=ops ERP_OPS_KEY=... ERP_OPS_WEB_DIR=/路径/apps/ops/dist uvicorn erp.main:app --host 127.0.0.1 --port 8001 --workers 2 --proxy-headers`

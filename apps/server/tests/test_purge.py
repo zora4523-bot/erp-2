@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -20,6 +21,7 @@ from .support import DB, Client, Fail, Shop, check, make_ops_staff, rows
 from erp import config, db, storage  # noqa: E402
 from erp import purge as close  # noqa: E402
 from erp.move import count, move, tables_of  # noqa: E402
+from erp.rules import Stop  # noqa: E402
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 100
 YES = lambda _: True  # noqa: E731
@@ -248,6 +250,30 @@ class Purge(unittest.TestCase):
         self.assertEqual(run(close.purge, gone.id, "注销", slow)["accounts"], 1)
         self.assertEqual([c["name"] for c in Client().login(own.phone).get("/me")["invites"]], ["新东家"])
 
+    def test_reopening_at_the_same_moment(self):
+        """开通卡住的企业，后台点“补开”和注销撞在一起：不会在清完以后又开出一套账，留下老板的姓名和手机号。"""
+        s, vendor = Shop("卡住的企业"), make_ops_staff("admin")
+        ref = rows("INSERT INTO company(name, owner, seats, expires, frozen) VALUES ('开到一半', $1, 1, '2099-01-01', true) RETURNING id", s.account, db_name="platform")[0]["id"]
+
+        async def go():
+            conn = await asyncpg.connect(DB.url("erp_owner", "biz0"))
+            try:
+                async with conn.transaction():      # 和注销一样：先关门，再等这把锁
+                    await conn.execute("SELECT pg_advisory_xact_lock($1)", ref)
+                    job = asyncio.create_task(asyncio.to_thread(vendor.post, f"/vendor/companies/{ref}/open"))
+                    for _ in range(100):
+                        await asyncio.sleep(0.02)
+                        if job.done() or await conn.fetchval("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"):
+                            break
+                    await asyncio.to_thread(rows, "UPDATE company SET state = 'closed' WHERE id = $1", ref, db_name="platform")
+                return (await asyncio.gather(job, return_exceptions=True))[0]
+            finally:
+                await conn.close()
+        got = asyncio.run(go())
+        self.assertEqual(left(ref), 0)
+        self.assertEqual((type(got), getattr(got, "status", None)), (Fail, 409))
+        self.assertEqual(rows("SELECT state FROM company WHERE id = $1", ref, db_name="platform")[0]["state"], "closed")
+
     def test_the_console_after_closing(self):
         """运营后台：默认列表和概览不再算它，按“已注销”能找到；除了补登退款，什么都不能改。"""
         s, vendor = self.filled("后台里看"), make_ops_staff("admin")
@@ -300,6 +326,30 @@ class Purge(unittest.TestCase):
         code, _, err = command("forget", ours.phone, "离职", say=ours.phone)
         self.assertEqual((code, "自己人" in err), (1, True), err)
 
+    def test_leaving_while_the_company_moves(self):
+        """核对的工夫里企业搬了家，要改的是新库那份；正在搬的时候不动手，免得手机号留在新库里。"""
+        s = self.filled()
+        first, second = s.staff("sales"), s.staff("keeper")
+
+        def moved(*_):
+            asyncio.run(move(s.id, "biz1"))
+            return True
+        self.assertEqual(run(close.forget, first.phone, "本人来电", moved), 1)
+        now = rows("SELECT active, phone FROM member WHERE company = $1 AND account = $2", s.id, first.account, db_name="biz1")[0]
+        self.assertEqual(tuple(now), (False, ""))
+
+        async def busy(plat):
+            other = await platform()
+            try:
+                async with other.transaction():
+                    await other.execute("SELECT 1 FROM company WHERE id = $1 FOR NO KEY UPDATE", s.id)
+                    await close.forget(plat, second.phone, "本人来电", lambda *_: True)
+            finally:
+                await other.close()
+        with self.assertRaisesRegex(RuntimeError, "正在处理"):
+            run(busy)
+        second.get("/me")
+
 
 async def plat_state(company):
     conn = await asyncpg.connect(DB.url("postgres", "platform"))
@@ -345,30 +395,53 @@ class Bucket(BaseHTTPRequestHandler):
 
 
 class Pictures(unittest.TestCase):
+    def setUp(self):
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Bucket)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.where = {"S3_BUCKET": "erp", "S3_ENDPOINT": f"http://127.0.0.1:{self.server.server_port}", "S3_REGION": "test", "S3_KEY": "k", "S3_SECRET": "s", "S3_STYLE": "path"}
+        Bucket.kept.clear()
+        storage._s3.cache_clear()
+
+    def tearDown(self):
+        storage._s3.cache_clear()
+        self.server.shutdown()
+        self.server.server_close()
+
     def test_object_storage(self):
         """对象存储里只删这一家的，编号开头相同的别家不受牵连；没有删除权限要说出来。"""
-        server = ThreadingHTTPServer(("127.0.0.1", 0), Bucket)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        where = {"S3_BUCKET": "erp", "S3_ENDPOINT": f"http://127.0.0.1:{server.server_port}", "S3_REGION": "test", "S3_KEY": "k", "S3_SECRET": "s", "S3_STYLE": "path"}
-        storage._s3.cache_clear()
-        try:
-            with mock.patch.multiple(config, **where):
-                async def fill():
-                    for company, n in ((71, 5), (712, 3)):
-                        for _ in range(n):
-                            await storage.save(company, PNG, "image/png")
-                asyncio.run(fill())
-                self.assertEqual((storage.tally(71), storage.tally(712), storage.tally(7)), (5, 3, 0))
-                with mock.patch.object(Bucket, "locked", True), self.assertRaisesRegex(Exception, "AccessDenied"):
-                    storage.wipe(71)
-                self.assertEqual(storage.tally(71), 5)
-                self.assertEqual(storage.wipe(71), 5)
-                self.assertEqual((storage.tally(71), storage.tally(712)), (0, 3))
-                self.assertEqual(storage.wipe(71), 0)
-        finally:
-            storage._s3.cache_clear()
-            server.shutdown()
-            server.server_close()
+        async def go():
+            for company, n in ((71, 5), (712, 3)):
+                for _ in range(n):
+                    await storage.save(company, PNG, "image/png")
+            self.assertEqual([await storage.tally(c) for c in (71, 712, 7)], [5, 3, 0])
+            with mock.patch.object(Bucket, "locked", True), self.assertLogs("erp", "ERROR") as seen, self.assertRaises(Stop):
+                await storage.wipe(71)
+            self.assertIn("AccessDenied", seen.output[0])
+            self.assertEqual(await storage.tally(71), 5)
+            self.assertEqual(await storage.wipe(71), 5)
+            self.assertEqual([await storage.tally(c) for c in (71, 712)], [0, 3])
+            self.assertEqual(await storage.wipe(71), 0)
+        with mock.patch.multiple(config, **self.where):
+            asyncio.run(go())
+
+    def test_storage_trouble_on_the_command_line(self):
+        """附件桶连不上或没有权限：命令行说清楚停在哪、为什么，不甩一屏英文；修好了接着做完。"""
+        s = Shop("附件在桶里")
+        s.call("POST", "/files", content=PNG)
+        name = rows("SELECT name FROM file WHERE company = $1", s.id)[0]["name"]
+        Bucket.kept[f"/erp/{s.id}/{name}"] = PNG
+        there = {"ERP_" + k: v for k, v in self.where.items()}
+        with tempfile.TemporaryDirectory() as folder:
+            code, out, err = command("export", s.id, Path(folder) / "带走.zip", "核对", **there | {"ERP_S3_ENDPOINT": "http://127.0.0.1:9"})
+            self.assertEqual((code, "没有导出：" in err, "Traceback" in err, os.listdir(folder)), (1, True, False, []), err)
+        rows("UPDATE company SET frozen = true WHERE id = $1", s.id, db_name="platform")
+        code, out, err = command("purge", s.id, "注销", say="附件在桶里", **there | {"ERP_S3_ENDPOINT": "http://127.0.0.1:9"})
+        self.assertEqual((code, "没有做完：" in err, "Traceback" in err, left(s.id) > 0), (1, True, False, True), err)
+        with mock.patch.object(Bucket, "locked", True):
+            code, out, err = command("purge", s.id, "注销", say="附件在桶里", **there)
+        self.assertEqual((code, "没有做完：" in err, "AccessDenied" in err, "Traceback" in err, left(s.id)), (1, True, True, False, 0), err)
+        code, out, err = command("purge", s.id, "注销", say="附件在桶里", **there)
+        self.assertEqual((code, Bucket.kept), (0, {}), out + err)
 
 
 if __name__ == "__main__":

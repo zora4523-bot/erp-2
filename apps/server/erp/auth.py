@@ -548,10 +548,11 @@ async def create_company(
 
 async def open_books(company: int):
     c = await platform().fetchrow("SELECT c.*, a.name AS person, a.phone FROM company c JOIN account a ON a.id = c.owner WHERE c.id = $1", company)
-    if c["state"] == "closed":
-        raise Stop(409, "这家企业已经注销")
     async with books(c["db"]).acquire() as conn, conn.transaction():
-        await conn.execute("SELECT set_config('app.company', $1, true)", str(company))
+        await conn.execute("SELECT set_config('app.company', $1, true), pg_advisory_xact_lock_shared($2)", str(company), company)
+        # 注销是先改平台库，再拿这把锁清数据。拿到锁再看状态，就不会在清完以后又开出一套账
+        if await platform().fetchval("SELECT state FROM company WHERE id = $1", company) == "closed":
+            raise Stop(409, "这家企业已经注销")
         new = await conn.fetchval("INSERT INTO tenant(id, name) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING RETURNING id", company, c["name"])
         if new:
             await conn.execute("INSERT INTO member(company, account, name, phone, role, see_cost) VALUES ($1, $2, $3, $4, 'owner', true)", company, c["owner"], c["person"], c["phone"])

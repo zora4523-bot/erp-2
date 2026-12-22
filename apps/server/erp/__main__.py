@@ -10,6 +10,7 @@ import sys
 import asyncpg
 
 from . import config, db
+from .rules import Stop
 
 
 def _platform_owner_url() -> str:
@@ -240,7 +241,7 @@ async def export(company: int, path: str, reason: str):
     plat = await _platform_owner()
     try:
         rows, count = await save(plat, company, Path(path), reason)
-    except (RuntimeError, OSError) as e:
+    except (RuntimeError, OSError, asyncpg.PostgresError, Stop) as e:
         sys.exit(f"没有导出：{e}")
     finally:
         await plat.close()
@@ -272,7 +273,7 @@ async def purge(company: int, reason: str):
     plat = await _platform_owner()
     try:
         done = await go(plat, company, reason, agree)
-    except (RuntimeError, OSError, asyncpg.PostgresError) as e:
+    except (RuntimeError, OSError, asyncpg.PostgresError, Stop) as e:
         sys.exit(f"没有做完：{e}")
     finally:
         await plat.close()
