@@ -147,6 +147,11 @@ async def read_rows(request: Request, cols: list[str]) -> list[tuple[int, dict]]
     return await asyncio.to_thread(parse)
 
 
+async def queue(w: Work):
+    """同一家企业的导入排队做。两个人同时导同一个文件，后一个要看得见前一个刚导进来的，才拦得住重复。不影响别人开单。"""
+    await w.db.execute("SELECT 1 FROM tenant WHERE id = $1 FOR NO KEY UPDATE", w.company)
+
+
 async def everything(read, most: int = 20000) -> list[dict]:
     """把一页一页的结果取齐。太多就明说，不能悄悄少导。"""
     rows, page, expected = [], 1, None
@@ -212,6 +217,7 @@ def report(bad: list[str]):
 @route(router, "POST", "/products/import", "product.edit")
 async def import_products(w: Work, request: Request):
     rows = await read_rows(request, PRODUCT_COLS)
+    await queue(w)
     groups = {r["name"]: r["id"] for r in await w.db.fetch("SELECT id, name FROM category")}
     used = {c for r in await w.db.fetch("SELECT code, barcode FROM product UNION ALL SELECT '', barcode FROM product_unit") for c in (("c", r["code"]), ("b", r["barcode"])) if c[1]}
     used |= {("n", r["name"], r["spec"], r["brand"], tuple(sorted(r["attributes"].items()))) for r in await w.db.fetch("SELECT name, spec, brand, attributes FROM product")}
@@ -275,6 +281,7 @@ async def import_products(w: Work, request: Request):
 async def import_parties(w: Work, request: Request, kind: Literal["customer", "supplier"]):
     party_gate(w, kind)
     rows = await read_rows(request, PARTY_COLS)
+    await queue(w)
     names = {r["name"] for r in await w.db.fetch("SELECT name FROM party WHERE kind = $1", kind)}
     people: dict[str, list[int]] = {}
     for r in await w.db.fetch("SELECT account AS id, name FROM member WHERE active UNION ALL SELECT id, name FROM salesperson WHERE active"):

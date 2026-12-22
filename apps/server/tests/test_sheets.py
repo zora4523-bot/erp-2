@@ -2,6 +2,7 @@
 import asyncio
 import io
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from decimal import ROUND_HALF_UP
 from random import Random
 from unittest.mock import patch
@@ -10,7 +11,7 @@ from openpyxl import Workbook, load_workbook
 
 from erp.rules import Pool, Stop, spread
 
-from .support import D, Fail, Shop, check, rows
+from .support import Client, D, Fail, Shop, check, rows
 from erp import catalog
 from erp.sheets import PARTY_COLS, PRODUCT_COLS, SAMPLE, everything  # 要排在 support 后面
 
@@ -121,6 +122,26 @@ class Sheets(unittest.TestCase):
             s.call("POST", "/products/import", content=raw)
         self.assertIn("“可乐 330ml”已经有了", e.exception.body["error"])
         self.assertEqual(s.get("/products")["count"], 2)
+
+    def test_two_people_import_the_same_file_at_once(self):
+        """两个人同时导同一个文件，或者网断了又点一次：只进一份，期初库存和期初欠款不会翻倍。"""
+        s = Shop()
+        s.put("/settings", {"duplicate_customer": True})        # 允许客户重名时，库里没有别的东西拦着
+        other = Client().login(s.phone)
+        goods = book(("商品名称*", "基本单位*", "期初数量", "期初成本"), *((f"新货 {i}", "个", 10, 2) for i in range(60)))
+        people = book(("名称*", "电话", "期初欠款"), *((f"客户 {i}", "", 100) for i in range(60)))
+        for path, raw, want in (("/products/import", goods, 60), ("/parties/import?kind=customer", people, 60)):
+            def go(who):
+                try:
+                    return who.call("POST", path, content=raw)["count"]
+                except Fail as e:
+                    return e.status, "已经有了" in e.body["error"]
+            with self.subTest(path), ThreadPoolExecutor(2) as pool:
+                self.assertCountEqual(pool.map(go, (s, other)), [want, (422, True)])
+        self.assertEqual(s.get("/products")["count"], 60)
+        self.assertEqual(D(s.get("/stock")["qty"]), 600)
+        self.assertEqual(sum(D(r["balance"]) for r in s.get("/parties", kind="customer", q="客户", size=200)["rows"]), 6000)
+        check(self, s.id)
 
     def fails(self, s, path, raw):
         with self.assertRaises(Fail) as e:
