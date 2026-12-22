@@ -10,6 +10,33 @@ export const sheets = {
 export type Sheet = keyof typeof sheets
 export type Line = { id: number; qty: number }
 export type Sample = { paper: Sheet; prices: boolean; rows: Line[] }
+/** 新预览响应可能晚于关闭、编辑或已取消的旧请求。仅接受当前请求，并拒绝已关闭的标识。 */
+export class PreviewRequest {
+  private epoch = 0
+  private pending = false
+  private closed = new Set<string>()
+  begin() {
+    this.closed.clear()
+    this.pending = true
+    return ++this.epoch
+  }
+  close(id:string) {
+    if (this.pending) this.closed.add(id)
+  }
+  cancel() {
+    ++this.epoch
+    this.closed.clear()
+    this.pending=false
+  }
+  accept(epoch:number,id:string) {
+    if (epoch !== this.epoch || !this.pending) return false
+    this.pending=false
+    const valid=!!id && !this.closed.has(id)
+    this.closed.clear()
+    return valid
+  }
+}
+
 export type Output = { id: string; message: string }
 export interface Bridge {
   preview(sample: Sample): Promise<Output>

@@ -1,6 +1,6 @@
 {
   "name": "erp2-windows-lab",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "private": true,
   "license": "Apache-2.0",
   "description": "ERP 2 Windows 第一阶段 · 离线样张与设备验证",

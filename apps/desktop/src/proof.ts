@@ -1,7 +1,7 @@
 /** 仅用于技术验证版，固定样例和输出目录。普通启动不采集、不触发回放。 */
 import { app, BrowserWindow, Menu, Tray } from 'electron'
 import { strict as assert } from 'node:assert'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, renameSync, watch, writeFileSync } from 'node:fs'
 import { execFileSync, spawn } from 'node:child_process'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -9,7 +9,7 @@ import { setTimeout as pause } from 'node:timers/promises'
 import { type Sample, type PrintMode, type PrintResult, sampleRows, installScanProbe } from './domain'
 
 export function checkOptions(args: string[]) {
-  const match = args.map(a => /^--sample=(cold|check|missing|memory|windows|system|confirm|pdfcancel|direct|directmany|directhidden|directstatement|idle)-([0-9a-f]{32})$/.exec(a)).find(Boolean)
+  const match = args.map(a => /^--sample=(cold|check|missing|memory|windows|system|confirm|pdfcancel|direct|directmany|directhidden|directstatement|idle|observe)-([0-9a-f]{32})$/.exec(a)).find(Boolean)
   return match ? { mode:match[1], run:match[2] } : undefined
 }
 type Options = NonNullable<ReturnType<typeof checkOptions>>
@@ -17,8 +17,74 @@ type Host = {
   win:BrowserWindow; started:number; second:() => number
   preview:(input:unknown, show:boolean) => Promise<{win:BrowserWindow;id:string;width:number;height:number}>
   submit:(id:string, mode:PrintMode, queue?:string) => Promise<PrintResult>
-  revoke:() => void
+  revoke:() => void; discard:() => void; cleared:() => Promise<void>; state:() => WindowState
 }
+
+type WindowState = {
+  id:string|null; viewId:number|null; busy:boolean; printing:boolean; generation:number; visible:boolean; windows:number
+}
+function runFolder(opt:Options) {
+  const folder=join(homedir(),'ERP2-Sample-Results',opt.run)
+  mkdirSync(folder,{recursive:true})
+  return folder
+}
+
+// 身份查询或无桥渲染卡住时，外层仍可读取已完成的步骤。
+export function progress(opt:Options|undefined, stage:string) {
+  if (opt && ['check','missing','cold'].includes(opt.mode)) {
+    const data={mode:opt.mode,run:opt.run,pid:process.pid,stage,at:new Date().toISOString(),ms:performance.now()}
+    appendFileSync(join(runFolder(opt),'boot.jsonl'),JSON.stringify(data)+'\n')
+  }
+}
+
+/** 仅供主动启动的样单观察模式使用。按序号报告固定字段，不接受脚本、文件名或业务操作。 */
+export function observe(opt:Options,win:BrowserWindow,state:()=>WindowState) {
+  const folder=runFolder(opt)
+  const file=(name:string)=>join(folder,name)
+  const save=(name:string,v:unknown)=>{
+    writeFileSync(file(name+'.partial'),JSON.stringify(v),{flag:'wx'})
+    renameSync(file(name+'.partial'),file(name+'.json'))
+  }
+  let last=0, running=false, stopped=false
+  async function snapshot(seq:number) {
+    const before=state()
+    const at=new Date().toISOString()
+    try {
+      const query=win.webContents.executeJavaScript(`(() => {
+        const b=document.querySelector('#print'), p=document.querySelector('#preview')
+        return { ready:b.dataset.ready==='true', busy:b.dataset.busy==='true',
+          disabled:b.disabled, aria:b.getAttribute('aria-disabled'), previewDisabled:p.disabled,
+          status:document.querySelector('#status').textContent, focused:document.hasFocus(), time:new Date().toISOString() }
+      })()`)
+      let timer:NodeJS.Timeout|undefined
+      const deadline=new Promise<never>((_,reject)=>{
+        timer=setTimeout(()=>reject(new Error('读取页面超时')),1800)
+      })
+      const dom=await Promise.race([query,deadline]).finally(()=>clearTimeout(timer))
+      save('pair-'+seq,{seq,at,before,dom,after:state(),finished:new Date().toISOString()})
+    } catch (error) {
+      const reason=error instanceof Error ? error.message.slice(0,240) : '预览观察失败'
+      save('fault-'+seq,{seq,at,before,after:state(),reason})
+    }
+  }
+  // 观察指令只允许连续编号。即使系统合并或漏发通知，仍能顺序读完留在磁盘上的请求。
+  async function drain() {
+    if (running || stopped) return
+    running=true
+    try {
+      while(!stopped && last<9999 && existsSync(file('inspect-'+(last+1)))) await snapshot(++last)
+    } finally { running=false }
+  }
+  const reader=watch(folder,(_event,name)=>{
+    if (!name || name.startsWith('inspect-')) void drain()
+  })
+  reader.on('error',()=>reader.close())
+  const timer=setInterval(()=>void drain(),125)
+  win.once('closed',()=>{ stopped=true; clearInterval(timer); reader.close() })
+  save('observer',{pid:process.pid,version:app.getVersion(),packaged:app.isPackaged,store:!!process.windowsStore,
+    run:opt.run,at:new Date().toISOString()})
+}
+
 
 function windowsPS(expression:string) {
   return execFileSync('powershell.exe', ['-NoProfile','-NonInteractive','-Command',
@@ -57,8 +123,7 @@ export async function runChecks(options: Options, h: Host) {
   const {win, preview, revoke, submit} = h
   const wc = win.webContents
   const {mode,run} = options
-  const folder = join(homedir(), 'ERP2-Sample-Results', run)
-  mkdirSync(folder, { recursive:true })
+  const folder = runFolder(options)
   const save = (file:string, bytes:Buffer | string) => writeFileSync(join(folder,file),bytes,{flag:'wx'})
   const data: Record<string, unknown> = {
     mode, run, version:app.getVersion(), pid:process.pid, electron:process.versions.electron,
@@ -82,8 +147,14 @@ export async function runChecks(options: Options, h: Host) {
       assert.match(msg,/缺少 Windows 设备接口/)
       assert.equal(await evaluate('localStorage.length + sessionStorage.length'),0)
       data.missingBridge = msg
+      data.noBarcode=true
+      data.emptyStorage=true
+      progress(options,'blocked')
       save('missing.png',(await wc.capturePage()).toPNG())
+      progress(options,'screenshot')
+      progress(options,'query-identity')
       data.identity=installedIdentity()
+      progress(options,'verified')
       data.ok=true
       return
     }
@@ -107,11 +178,23 @@ export async function runChecks(options: Options, h: Host) {
       assert.ok(await evaluate("window.erpSample.preview({paper:'a4',prices:true,rows:[{id:1,qty:2}],url:'forbidden'}).then(()=>false,()=>true)"))
       // 真的运行第二个进程，要求首实例收到唤醒，且仍只有一个窗口。
       const another = spawn(process.execPath, [], {stdio:'ignore', windowsHide:true})
-      for (let i=0;i<100 && !h.second();i++) await pause(100)
-      data.secondSignals = h.second()
-      assert.equal(h.second(), 1)
-      assert.equal(BrowserWindow.getAllWindows().length, 1)
-      another.unref()
+      let childError: Error|undefined
+      another.once('error', e=>{ childError=e })
+      try {
+        for (let i=0;i<120 && !childError && (!h.second() || another.exitCode===null);i++) await pause(100)
+        if (childError) throw childError
+        data.secondExit=another.exitCode
+        data.secondSignals=h.second()
+        assert.equal(another.exitCode,0,'second instance did not exit cleanly')
+        assert.equal(h.second(),1)
+        assert.equal(BrowserWindow.getAllWindows().length,1)
+        progress(options,'second-exited')
+      } finally {
+        if (another.pid && another.exitCode===null) {
+          another.kill()
+          for (let i=0;i<40 && another.exitCode===null;i++) await pause(50)
+        }
+      }
       win.focus()
       await evaluate("document.querySelector('#clear').click();document.querySelector('#confirm').click();document.querySelector('#barcode').focus()")
       await frames()
@@ -243,6 +326,13 @@ export async function runChecks(options: Options, h: Host) {
       for (const [name,sample] of Object.entries(papers)) {
         const v = await preview(sample,false)
         const pw = v.win.webContents
+        assert.notEqual(pw.session,wc.session)
+        assert.notEqual(pw.getOSProcessId(),wc.getOSProcessId())
+        assert.equal(v.win.getTitle(),name==='statement'?'ERP 2 · 客户对账单样张':'ERP 2 · 销售单样张')
+        if(name==='triple') {
+          assert.equal(pw.getZoomLevel(),0)
+          assert.deepEqual(v.win.getSize(),[980,760])
+        }
         assert.equal(await pw.executeJavaScript("typeof window.erpSample"),'undefined')
         const layout = await pw.executeJavaScript("({overflow:document.querySelector('table').scrollWidth-document.querySelector('main').clientWidth,rows:document.querySelectorAll('tbody tr').length})")
         assert.ok(layout.overflow<=0)
@@ -252,23 +342,56 @@ export async function runChecks(options: Options, h: Host) {
         const pdf = await pw.printToPDF({preferCSSPageSize:true, printBackground:false})
         save(name+'.pdf',pdf)
         reports.push({name, w:v.width, h:v.height, bytes:pdf.length, layout, rule})
+        if(name==='a4') { v.win.setSize(800,625); pw.setZoomLevel(0.5) }
         revoke()
+        await h.cleared()
+        assert.equal(h.state().id,null)
+        assert.ok(!v.win.isVisible())
+        assert.equal(await pw.executeJavaScript("document.body.childElementCount===0 && document.styleSheets.length===0"),true)
         await assert.rejects(submit(v.id,'system'))
       }
-      assert.equal(BrowserWindow.getAllWindows().length,1)
+      assert.equal(BrowserWindow.getAllWindows().length,2)
+      data.paperCleared=reports.length
+      data.paperIsolated=true
+      data.resetSizeAndZoom=true
       data.samples=reports
       const ipcResult = await evaluate("window.erpSample.preview({paper:'a4',prices:true,rows:[{id:1,qty:1}]})")
       assert.ok(ipcResult.id)
       await evaluate("window.erpSample.dismiss()")
-      assert.equal(BrowserWindow.getAllWindows().length,1)
+      assert.equal(h.state().id,null)
+      assert.equal(h.state().visible,false)
       data.previewRoundTrip=true
       await evaluate("document.querySelector('#preview').click()")
       for (let i=0;i<80 && await evaluate("document.querySelector('#print').disabled");i++) await pause(50)
       assert.equal(await evaluate("document.querySelector('#print').disabled"),false)
-      revoke()
+      for (let i=0;i<80 && !h.state().visible;i++) await pause(50)
+      assert.equal(h.state().visible,true,'ready did not show preview')
+      const firstId=h.state().id!
+      const firstHost=h.state().viewId!
+      BrowserWindow.fromId(firstHost)!.close()
+      await h.cleared()
       await frames()
       assert.equal(await evaluate("document.querySelector('#print').disabled"),true)
+      assert.equal(h.state().id,null)
+      assert.equal(h.state().visible,false)
       data.closeInvalidatesPreview=true
+      await evaluate("document.querySelector('#preview').click()")
+      for (let i=0;i<80 && !h.state().visible;i++) await pause(50)
+      const secondView=h.state()
+      assert.ok(secondView.id && secondView.id!==firstId && secondView.visible)
+      assert.equal(secondView.viewId,firstHost)
+      await assert.rejects(submit(firstId,'system'))
+      await evaluate("document.querySelector('#prices').click()")
+      for (let i=0;i<80 && h.state().visible;i++) await pause(50)
+      await h.cleared()
+      await frames()
+      assert.equal(h.state().id,null)
+      await assert.rejects(submit(secondView.id,'system'))
+      assert.equal(await evaluate("document.querySelector('#print').disabled"),true)
+      data.reuseRevokesOldId=true
+      h.discard()
+      assert.equal(BrowserWindow.getAllWindows().length,1)
+      data.destroyedAtEnd=true
       data.memory=memory()
     }
     if (mode === 'memory') {
@@ -297,12 +420,26 @@ export async function runChecks(options: Options, h: Host) {
       data.workload='clear-reload-synthetic-sale'
     }
     if (mode === 'windows') {
-      // 单独检查跨进程预览的销毁。与主窗口清空重载的六个采样点分开记录。
+      // 每次撤销旧句柄、擦除文档。保留唯一只读空窗，独立记录最后销毁后的读数。
+      const entry=memory()
+      let host=0, renderer=0, cleared=0
+      let previous=''
       const cycle=async () => {
         const view=await preview(a4,false)
+        if (!host) host=view.win.id
+        assert.equal(view.win.id,host)
+        if (!renderer) renderer=view.win.webContents.getOSProcessId()
+        assert.ok(renderer>0 && renderer!==wc.getOSProcessId())
+        assert.equal(view.win.webContents.getOSProcessId(),renderer)
+        assert.notEqual(view.id,previous)
+        previous=view.id
         revoke()
-        assert.ok(view.win.isDestroyed())
-        assert.equal(BrowserWindow.getAllWindows().length,1)
+        await h.cleared()
+        assert.equal(h.state().id,null)
+        assert.ok(!view.win.isDestroyed() && !view.win.isVisible())
+        assert.equal(await view.win.webContents.executeJavaScript("!document.body.childElementCount && !document.styleSheets.length"),true)
+        assert.equal(BrowserWindow.getAllWindows().length,2)
+        cleared++
       }
       for (let i=0;i<5;i++) await cycle()
       await pause(60000)
@@ -316,7 +453,12 @@ export async function runChecks(options: Options, h: Host) {
       }
       await pause(60000)
       marks.push(memory())
-      Object.assign(data, {marks,warmups:5,repetitions:100,workload:'open-revoke-a4-preview'})
+      h.discard()
+      assert.equal(BrowserWindow.getAllWindows().length,1)
+      await pause(5000)
+      const released=memory()
+      Object.assign(data, {marks,warmups:5,repetitions:100,workload:'open-revoke-a4-preview',
+        viewer:{host,renderer,rootRenderer:wc.getOSProcessId(),cleared,entry,released,destroyed:true}})
     }
     if (mode === 'idle') {
       const icon = await app.getFileIcon(process.execPath, {size:'small'})
@@ -361,15 +503,22 @@ export async function runChecks(options: Options, h: Host) {
       data.print=await submit(v.id,direct?'direct':'system',queue)
       data.resolvedAt=new Date().toISOString()
       data.printMs=performance.now()-t
+      assert.equal(v.win.isDestroyed(),true)
+      assert.equal(h.state().viewId,null)
+      assert.equal(h.state().id,null)
+      data.disposedAfterSubmit=true
       // PDF 保存框取消的回调因驱动而异。只记录实际回调，另核对操作时间、文件和队列。
       if (mode==='pdfcancel') data.observationOnly=true
       else if (mode!=='system') assert.equal(data.print,'accepted')
       else assert.equal(data.print,'cancelled')
       if(!direct) assert.ok(Number(data.printMs)>=45000,'wait at least 45 s before answering')
     }
+    progress(options,'query-identity')
     data.identity=installedIdentity()
+    progress(options,'verified')
     data.ok=true
   } catch (e) {
+    progress(options,'error')
     data.ok=false
     data.message=e instanceof Error ? e.message : String(e)
     data.body=await evaluate("document.body.innerText.slice(0,600)").catch(()=>null)

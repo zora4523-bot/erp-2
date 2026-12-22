@@ -3,6 +3,7 @@
 import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { resource } from './resource.mjs'
+import { verifyBoot } from './boot.mjs'
 import assert from 'node:assert/strict'
 const dir=process.argv[2]??'dist/evidence'
 const before=process.argv[3]==='--before-idle'
@@ -22,6 +23,8 @@ function runs(mode,count=1) {
     assert.match(row.run,/^[a-f0-9]{32}$/)
     assert.ok(!seen.has(row.run),'duplicate run')
     seen.add(row.run)
+    verifyBoot(row)
+    assert.equal(row.electron,'45.8.2')
     assert.deepEqual(row.identity,{packageFullName:'ERP2.Windows.Stage1_'+info.version+'.0_x64__7v1p1gn2kqzh8',
       publisher:'CN=ERP2 Windows Stage1 Lab',executable:'ERP2Lab.exe',matchesInstallLocation:true})
     assert.match(row.signer,/^[0-9a-f]{40}$/i)
@@ -46,6 +49,12 @@ assert.ok(check.pasteAfterComposition===true && check.rescanAfterChoice===true)
 assert.deepEqual(check.choiceCleanup,['escape','cancel','select'].map(action=>({action,left:'',open:false,qty:action==='select'?108:107})))
 assert.equal(check.previewRoundTrip,true)
 assert.equal(check.closeInvalidatesPreview,true)
+assert.equal(check.paperCleared,7)
+assert.equal(check.paperIsolated,true)
+assert.equal(check.resetSizeAndZoom,true)
+assert.deepEqual(check.samples.map(s=>s.name),['a4','triple','r80','r58','statement','hidden','many'])
+assert.equal(check.reuseRevokesOldId,true)
+assert.equal(check.destroyedAtEnd,true)
 for (const k of ['imeEventSuppressed','scanWhileChoosingSuppressed','fullWidthDigits','repeatedKeySuppressed']) assert.equal(check[k],true)
 assert.ok(check.twoScansMs>0 && check.twoScansMs<1000)
 assert.match(runs('missing')[0].missingBridge,/缺少 Windows 设备接口/)
@@ -53,6 +62,7 @@ const print={}
 for (const mode of ['direct','directmany','directhidden','directstatement','system','confirm','pdfcancel']){
   const direct=mode.startsWith('direct')
   const [r]=runs(mode)
+  assert.equal(r.disposedAfterSubmit,true)
   assert.ok(Number.isFinite(r.printMs) && r.printMs>0)
   assert.ok(Math.abs(Date.parse(r.resolvedAt)-Date.parse(r.submittedAt)-r.printMs)<1000)
   if(!direct) assert.ok(r.printMs>=45000)

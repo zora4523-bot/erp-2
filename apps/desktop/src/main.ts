@@ -1,21 +1,22 @@
-import { app, BrowserWindow, ipcMain, powerMonitor, protocol, session, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, ipcMain, powerMonitor, protocol, session, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { dispatch, parseSample, type PrintMode, type Sample } from './domain'
 import { pageRule, renderPaper } from './paper'
-import { checkOptions, runChecks } from './proof'
+import { checkOptions, runChecks, progress, observe } from './proof'
 
 const home = 'erpapp://ui/index.html'
 const partition = 'erp2-lab'
 const check = checkOptions(process.argv.slice(1))
 const started = performance.now()
+progress(check, 'start')
 let second = 0
 let busy = false
 let generation = 0
 let printing: AbortController | undefined
 type View = {
-  win: BrowserWindow; id: string; html: string; sample: Sample; width: number; height: number
+  win: BrowserWindow; id: string; sample: Sample; width: number; height: number
 }
 let current: View | undefined
 let root: BrowserWindow | undefined
@@ -35,14 +36,97 @@ const prefs = {
   webSecurity: true, webviewTag: false, devTools: false, spellcheck: false
 }
 
-function revoke() {
+// 仅在本次合成样单会话内保留一个无桥、无脚本的只读窗口。每次预览都重新生成纸样与标识。
+const paperHome = 'erpapp://sheet/view.html'
+const paperPartition = 'erp2-lab-paper'
+let viewer: BrowserWindow | undefined
+let clearing: Promise<void> = Promise.resolve()
+let expire: NodeJS.Timeout | undefined
+let acknowledge: NodeJS.Timeout | undefined
+
+function dispose(win: BrowserWindow) {
+  if (viewer === win) {
+    viewer = undefined
+    clearTimeout(expire)
+  }
+  if (!win.isDestroyed()) win.destroy()
+}
+
+function revoke(hard = false) {
   generation++
-  printing?.abort()
+  clearTimeout(acknowledge)
   const old = current
   current = undefined
-  if (old && !old.win.isDestroyed()) old.win.destroy()
-  if (old && root && !root.isDestroyed() && !root.webContents.isDestroyed()) root.webContents.send('sample:closed', old.id)
+  printing?.abort()
+  if (old && root && !root.isDestroyed() && !root.webContents.isDestroyed()) {
+    root.webContents.send('sample:closed', old.id)
+  }
+  const win = viewer
+  if (!win) return
+  if (hard || busy || printing || win.isDestroyed() || win.webContents.isDestroyed()) {
+    dispose(win)
+    return
+  }
+  if (!old) return
+  win.hide()
+  win.setTitle('打印预览')
+  // 令牌已同步作废。复用必须等旧内容、纸型规则和标题清空。清空失败即销毁。
+  const guard=setTimeout(() => { if (!current && viewer === win) dispose(win) }, 5000)
+  clearing = win.webContents.executeJavaScript(`(() => {
+    document.documentElement.replaceChildren(document.createElement('head'), document.createElement('body'))
+    document.title = '打印预览'
+    window.getSelection()?.removeAllRanges()
+    return document.body.childElementCount === 0 && !document.styleSheets.length
+  })()`).then(clean => {
+    if (!clean) dispose(win)
+  }).catch(() => dispose(win)).finally(() => clearTimeout(guard))
+  clearTimeout(expire)
+  expire = setTimeout(() => {
+    if (!current && viewer === win) dispose(win)
+  }, 300000)
 }
+function discard() { revoke(true) }
+
+function reveal(v: View) {
+  if (v !== current || v.win !== viewer || !v.width || v.win.isDestroyed()) return
+  clearTimeout(acknowledge)
+  if (v.win.isMinimized()) v.win.restore()
+  v.win.showInactive()
+}
+
+async function prepareViewer(width: number, revision:number) {
+  await clearing
+  if (revision !== generation) throw new Error('预览已失效')
+  clearTimeout(expire)
+  if (viewer && !viewer.isDestroyed()) {
+    if (viewer.isMinimized()) viewer.restore()
+    if (viewer.isMaximized()) viewer.unmaximize()
+    const [w,h]=viewer.getSize()
+    if (w!==width || h!==760) viewer.setSize(width,760)
+    if (viewer.webContents.getZoomLevel()!==0) viewer.webContents.setZoomLevel(0)
+    return viewer
+  }
+  const win = new BrowserWindow({
+    title:'打印预览', width, height:760, show:false, backgroundColor:'#ffffff',
+    webPreferences:{...prefs, partition:paperPartition, backgroundThrottling:false}
+  })
+  viewer = win
+  protect(win)
+  win.on('page-title-updated', event => { event.preventDefault() })
+  win.on('close', event => {
+    if (viewer !== win) return
+    event.preventDefault()
+    revoke()
+  })
+  win.once('closed', () => {
+    if (viewer === win) viewer = undefined
+    if (current?.win === win) discard()
+  })
+  win.webContents.on('render-process-gone', () => { if (viewer === win) discard() })
+  await win.loadURL(paperHome)
+  return win
+}
+
 
 function protect(win: BrowserWindow) {
   win.removeMenu()
@@ -61,15 +145,21 @@ async function preview(input: unknown, show = true) {
   const revision = generation
   busy = true
   try {
-    const win = new BrowserWindow({
-      title: '打印预览', width: sample.paper === 'triple' ? 980 : 880, height: 760,
-      show:false, backgroundColor:'#ffffff', webPreferences:prefs
-    })
-    protect(win)
-    const view: View = { win, id:randomUUID(), sample, html:renderPaper(sample), width:0, height:0 }
+    const win = await prepareViewer(sample.paper === 'triple' ? 980 : 880, revision)
+    if (revision !== generation || viewer !== win || win.isDestroyed()) throw new Error('预览已失效')
+    const view: View = { win, id:randomUUID(), sample, width:0, height:0 }
     current = view
-    win.on('closed', () => { if (current === view) revoke() })
-    await win.loadURL('erpapp://ui/print/' + view.id)
+    // renderPaper 只使用 parseSample 验过的封闭样品号、数值和预置模板。仅导入样式与纸样节点。
+    win.setTitle(sample.paper==='statement' ? 'ERP 2 · 客户对账单样张' : 'ERP 2 · 销售单样张')
+    const markup = JSON.stringify(renderPaper(sample))
+    await win.webContents.executeJavaScript(`(() => {
+      const sheet = new DOMParser().parseFromString(${markup}, 'text/html')
+      const title = sheet.title
+      document.documentElement.replaceChildren(sheet.head, sheet.body)
+      document.title = title
+      scrollTo(0,0)
+      document.body.offsetHeight
+    })()`)
     const measured: number = await win.webContents.executeJavaScript(
       "document.fonts.ready.then(() => document.querySelector('main').getBoundingClientRect().height)")
     if (!Number.isFinite(measured) || measured <= 0) throw new Error('纸高无效')
@@ -82,7 +172,10 @@ async function preview(input: unknown, show = true) {
     if (overflow) throw new Error('内容不适合当前纸宽，请改用宽纸')
     if (generation !== revision || current !== view) throw new Error('预览已失效')
     Object.assign(view, {width:rule.width, height:rule.height})
-    if (show) win.showInactive()
+    // 下一帧先绘制新纸样，防止再次显示时闪现上一张内容。
+    await win.webContents.executeJavaScript("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
+    if (revision !== generation || current !== view) throw new Error('预览已失效')
+    if (show) reveal(view)
     return view
   } catch (err) {
     if (generation === revision) revoke()
@@ -109,26 +202,27 @@ async function submit(id: string, mode: PrintMode, testQueue?: string) {
     return result
   } finally {
     printing = undefined
-    if (current === v) revoke()
+    // 任何提交过驱动的宿主都退出复用池，含回调迟到、结果不明和用户取消。
+    if (current === v) discard()
   }
 }
 
-function allowed(e: IpcMainInvokeEvent) {
+function allowed(e: IpcMainInvokeEvent | IpcMainEvent) {
   if (!root || root.isDestroyed() || e.sender !== root.webContents ||
       !e.senderFrame || e.senderFrame !== e.sender.mainFrame || e.senderFrame.url !== home) {
     throw new Error('来源不符')
   }
 }
 
-async function launch() {
-  const ses = session.fromPartition(partition, { cache:false })
+function setupSession(forPaper: boolean) {
+  const ses = session.fromPartition(forPaper ? paperPartition : partition, { cache:false })
   ses.setPermissionRequestHandler((_w, _name, cb) => cb(false))
   ses.setPermissionCheckHandler(() => false)
   ses.on('will-download', e => e.preventDefault())
-  ses.webRequest.onBeforeRequest((req, cb) => cb({cancel: !req.url.startsWith('erpapp://ui/')}))
+  ses.webRequest.onBeforeRequest((req, cb) => cb({cancel:forPaper ? req.url!==paperHome : !resources.has(req.url)}))
   ses.protocol.handle('erpapp', request => {
-    const item = resources.get(request.url)
-    const paper = current && request.url === 'erpapp://ui/print/' + current.id ? current.html : null
+    const item = forPaper ? undefined : resources.get(request.url)
+    const paper = forPaper && request.url === paperHome ? '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>打印预览</title><body></body></html>' : null
     if (request.method !== 'GET' || (!item && !paper)) return new Response('', { status:404 })
     const csp = "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; " +
       (paper ? "style-src 'unsafe-inline'" : "script-src 'self'; style-src 'self'")
@@ -137,16 +231,28 @@ async function launch() {
         'X-Content-Type-Options':'nosniff', 'Cache-Control':'no-store' }
     })
   })
+}
+
+async function launch() {
+  progress(check, 'app-ready')
+  setupSession(false)
+  setupSession(true)
   ipcMain.handle('sample:preview', async (e, data) => {
     allowed(e)
     try {
-      const v = await preview(data)
+      const v = await preview(data, false)
+      acknowledge=setTimeout(() => { if (current === v && !v.win.isVisible()) revoke() },5000)
       return {id:v.id, message:'请保留预览窗口，在开单窗口选择“系统打印”。'}
     } catch { return null }
   })
-  ipcMain.handle('sample:dismiss', e => { allowed(e); if (!printing) revoke() })
+  ipcMain.on('sample:visible', (e, id) => {
+    allowed(e)
+    if (!busy && !printing && current && current.id === id) reveal(current)
+  })
+  ipcMain.handle('sample:dismiss', e => { allowed(e); if (!printing) revoke(); return clearing })
   ipcMain.handle('sample:system', async (e, id) => {
     allowed(e)
+    if (!current || current.id !== id || !current.win.isVisible()) throw new Error('请重新预览')
     const result = await submit(id, 'system')
     return result === 'accepted' ? '系统已接单，请核对出纸。' :
       result === 'cancelled' ? '已取消打印。' : '结果不明，请核实队列和出纸后再操作。'
@@ -157,14 +263,24 @@ async function launch() {
   })
   root = win
   protect(win)
-  win.on('closed', () => { root = undefined; revoke(); app.quit() })
-  win.webContents.on('render-process-gone', () => { revoke(); app.quit() })
-  powerMonitor.on('lock-screen', revoke)
-  powerMonitor.on('suspend', revoke)
+  win.on('closed', () => { root = undefined; discard(); app.quit() })
+  win.webContents.on('render-process-gone', () => { discard(); app.quit() })
+  powerMonitor.on('lock-screen', discard)
+  powerMonitor.on('suspend', discard)
+  app.on('before-quit', discard)
   await win.loadURL(home)
   win.show()
+  progress(check, 'window-shown')
+  const state=() => ({id:current?.id ?? null, busy, printing:!!printing, generation,
+    visible:!!viewer && !viewer.isDestroyed() && viewer.isVisible(),
+    windows:BrowserWindow.getAllWindows().length, viewId:viewer?.id ?? null})
+  if (check?.mode === 'observe') {
+    observe(check,win,state)
+    return
+  }
   if (check) {
-    await runChecks(check, {win, preview, submit, revoke, started, second:() => second})
+    await runChecks(check, {win, preview, submit, revoke, started, second:() => second, state, discard,
+      cleared:() => clearing})
     app.quit()
   }
 }
@@ -180,6 +296,7 @@ else {
     root.focus()
   })
   app.whenReady().then(launch).catch(err => {
+    progress(check, 'failed')
     console.error(err)
     app.exit(1)
   })

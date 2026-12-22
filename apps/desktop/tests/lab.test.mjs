@@ -1,8 +1,31 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { add, createScanGuard, dispatch, goods, identify, money, parseSample, sampleRows, sheets, sum } from '../dist/app/domain.js'
+import { add, createScanGuard, PreviewRequest, dispatch, goods, identify, money, parseSample, sampleRows, sheets, sum } from '../dist/app/domain.js'
 import { pageRule, renderPaper } from '../dist/app/paper.js'
+
+test('已关闭的预览即使迟到也不能启用打印',()=>{
+  const ticket=new PreviewRequest()
+  const first=ticket.begin()
+  ticket.close('a')
+  assert.equal(ticket.accept(first,'a'),false)
+  assert.equal(ticket.accept(first,'a'),false)
+  const second=ticket.begin()
+  ticket.close('a')
+  assert.equal(ticket.accept(second,'b'),true)
+  assert.equal(ticket.accept(second,'b'),false)
+})
+test('被取代或编辑撤销的预览不能确认下一次请求',()=>{
+  const ticket=new PreviewRequest()
+  const first=ticket.begin()
+  const second=ticket.begin()
+  assert.equal(ticket.accept(first,'a'),false)
+  assert.equal(ticket.accept(second,'b'),true)
+  const third=ticket.begin()
+  ticket.cancel()
+  assert.equal(ticket.accept(third,'c'),false)
+  assert.equal(ticket.accept(ticket.begin(),''),false)
+})
 
 const example = { paper:'a4', prices:true, rows:sampleRows() }
 

@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ScanBarcode, Printer, Eye, Trash2, FileText, Store, PackageOpen, Plus, Minus, ArrowRight, X } from 'lucide-react'
-import { goods, add, createScanGuard, identify, money, sum, sheets, sampleRows, type Bridge, type Line, type Sheet } from './domain'
+import { goods, add, createScanGuard, PreviewRequest, identify, money, sum, sheets, sampleRows, type Bridge, type Line, type Sheet } from './domain'
 import './ui.css'
 
 declare global { interface Window { erpSample?: Bridge } }
@@ -14,6 +14,8 @@ function App() {
   const [choices, setChoices] = useState<number[]>([])
   const [message, setMessage] = useState('扫码或手输条码后按回车。按 F2 回到输入框。')
   const [busy, setBusy] = useState(false)
+  const [ticket] = useState(() => new PreviewRequest())
+  const inFlight = useRef(false)
   const [ready, setReady] = useState('')
   const input = useRef<HTMLInputElement>(null)
   const [guard] = useState(() => createScanGuard())
@@ -24,6 +26,7 @@ function App() {
   const blocked = busy || !!choices.length
 
   function invalidate() {
+    ticket.cancel()
     setReady('')
     void api?.dismiss().catch(() => setMessage('请先关闭旧预览。'))
   }
@@ -53,46 +56,65 @@ function App() {
     else { setChoices(res.ids); setMessage('条码对应多个单位，请选择后再扫。') }
   }
   async function preview() {
-    if (blocked || !rows.length || !api) return
+    if (blocked || inFlight.current || !latest.current.length || !api) return
+    const turn = ticket.begin()
+    inFlight.current = true
+    setReady('')
     setBusy(true)
     try {
-      const result = await api.preview({ rows, paper, prices })
-      setReady(result.id)
-      setMessage(result.message)
-    } catch { setReady(''); setMessage('不能生成样张，请改用宽纸或减少行数后重试。') }
-    finally { setBusy(false) }
+      const result = await api.preview({ rows: latest.current, paper, prices })
+      if (ticket.accept(turn, result.id)) {
+        setReady(result.id)
+        setMessage(result.message)
+      } else {
+        setMessage('预览已关闭，请重新预览。')
+      }
+    } catch {
+      ticket.cancel()
+      setMessage('不能生成样张，请改用宽纸或减少行数后重试。')
+    } finally {
+      inFlight.current = false
+      setBusy(false)
+    }
   }
   async function print() {
-    if (!ready || blocked || !api) return
+    if (!ready || blocked || inFlight.current || !api) return
+    inFlight.current = true
     setBusy(true)
     try { setMessage(await api.system(ready)) }
     catch { setMessage('预览已失效，请重新预览。') }
-    finally { setBusy(false); setReady('') }
+    finally { inFlight.current = false; setBusy(false); setReady('') }
   }
-  useEffect(() => {
+  // 先让 React 提交就绪状态和新按钮，再请求主进程展示相同代次的只读窗口。
+  useLayoutEffect(() => {
+    if (ready && !blocked) window.dispatchEvent(new CustomEvent('sample-ready', {detail:ready}))
+  }, [ready, blocked])
+  useLayoutEffect(() => {
     const close = (e: Event) => {
       const id = (e as CustomEvent).detail
+      ticket.close(id)
       setReady(previous => previous === id ? '' : previous)
     }
     window.addEventListener('sample-closed', close)
     return () => window.removeEventListener('sample-closed', close)
-  }, [])
-  useEffect(() => {
-    function shortcut(event: KeyboardEvent) {
-      if (event.key === 'Escape' && !event.isComposing && !guard.composing() && choices.length) {
-        closeChoices()
-        setMessage('已取消本次扫码。')
-      }
-      if (event.key === 'F2' || (event.ctrlKey && ['p','s'].includes(event.key.toLowerCase()))) {
-        event.preventDefault()
-        if (event.repeat || event.isComposing || guard.composing() || blocked || confirmRef.current?.open) return
-        if (event.key === 'F2') input.current?.focus()
-        if (event.key.toLowerCase() === 'p') void preview()
-      }
+  }, [ticket])
+  const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key === 'Escape' && !event.isComposing && !guard.composing() && choices.length) {
+      closeChoices()
+      setMessage('已取消本次扫码。')
     }
+    if (event.key === 'F2' || (event.ctrlKey && ['p','s'].includes(event.key.toLowerCase()))) {
+      event.preventDefault()
+      if (event.repeat || event.isComposing || guard.composing() || blocked || confirmRef.current?.open) return
+      if (event.key === 'F2') input.current?.focus()
+      if (event.key.toLowerCase() === 'p') void preview()
+    }
+  })
+  useEffect(() => {
+    const shortcut=(event: KeyboardEvent) => handleShortcut(event)
     window.addEventListener('keydown', shortcut)
     return () => window.removeEventListener('keydown', shortcut)
-  })
+  }, [])
   return <>
     <header><div className="brand"><i/><strong>ERP 2</strong><span>Windows 技术验证</span></div>
       <div className="shop"><Store size={16}/> 青禾商行 <span className="flag">样例门店</span></div></header>
@@ -144,11 +166,11 @@ function App() {
               <td><strong>{item.name}</strong><small>{item.code}　/　{item.unit}</small></td>
               <td>{money(item.cents)}</td>
               <td><div className="step">
-                <button disabled={blocked || r.qty <= 1} aria-label={'减少' + item.name} onClick={() => update(rows.map(t => t === r ? {...r, qty:r.qty - 1} : t))}><Minus size={13}/></button>
+                <button disabled={blocked || r.qty <= 1} aria-label={'减少' + item.name} onClick={() => update(latest.current.map(t => t.id === r.id && t.qty > 1 ? {...t, qty:t.qty - 1} : t))}><Minus size={13}/></button>
                 <b>{r.qty}</b><button disabled={blocked} aria-label={'增加' + item.name} onClick={() => scan(r.id)}><Plus size={13}/></button>
               </div></td>
               <td>{money(r.qty * item.cents)}</td>
-              <td><button className="icon" disabled={blocked} aria-label={'移除' + item.name} onClick={() => update(rows.filter(t => t !== r))}><X size={16}/></button></td>
+              <td><button className="icon" disabled={blocked} aria-label={'移除' + item.name} onClick={() => update(latest.current.filter(t => t.id !== r.id))}><X size={16}/></button></td>
             </tr>
           })}</tbody></table>
           {!rows.length && <div className="empty"><PackageOpen size={32}/>请扫描商品，或载入样单</div>}</div>
@@ -169,7 +191,8 @@ function App() {
             <label className="check"><input id="prices" type="checkbox" checked={prices} disabled={blocked || paper === 'statement'}
               onChange={e => { invalidate(); setPrices(e.target.checked) }}/>打印价格和金额</label>
             <button className="wide" id="preview" disabled={blocked || !rows.length} onClick={preview}><Eye size={17}/>预览样张 <kbd>Ctrl P</kbd></button>
-            <button className="wide primary" id="print" disabled={blocked || !ready} onClick={print}>系统打印 <ArrowRight size={18}/></button>
+            <button className="wide primary" id="print" key={ready || 'idle'}
+              data-ready={!!ready} data-busy={busy} aria-disabled={blocked || !ready} disabled={blocked || !ready} onClick={print}>系统打印 <ArrowRight size={18}/></button>
             <small>请先预览。样单打印不修改任何单据。</small>
           </div>
         </aside>

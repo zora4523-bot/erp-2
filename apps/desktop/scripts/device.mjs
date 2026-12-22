@@ -1,5 +1,6 @@
 /** 专用 Windows 测试账户。每个模式都启动新进程，失败或无证据时以非零状态退出。 */
 import assert from 'node:assert/strict'
+import { bootModes, startupLimit, verifyBoot } from './boot.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { spawn, execFileSync } from 'node:child_process'
 import { homedir } from 'node:os'
@@ -37,6 +38,25 @@ if (!modes.length) modes.push('check','missing','cold','memory')
 function ps(script,file) {
   execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',"$ErrorActionPreference='Stop';"+script],{stdio:'inherit',windowsHide:true,env:{...process.env,ERP2_LAB_PDF:file}})
 }
+// 驱动在终止进程前保留当前步骤和子树计数，不采集命令行、路径或其他程序的内容。
+function processTree(pid) {
+  if (!Number.isSafeInteger(pid) || pid<=0) return []
+  return JSON.parse(execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',`
+    $ErrorActionPreference='Stop'
+    $all=@(Get-CimInstance Win32_Process -Filter "Name='ERP2Lab.exe' OR Name='powershell.exe'")
+    $ids=@(${pid})
+    do {
+      $prev=$ids.Count
+      $ids+=@($all|Where-Object {($_.ParentProcessId -in $ids) -and ($_.ProcessId -notin $ids)}|ForEach-Object {$_.ProcessId})
+    }while($prev -lt $ids.Count)
+    $rows=@($all|Where-Object {$_.ProcessId -in $ids}|Select-Object ProcessId,ParentProcessId,Name,ThreadCount,HandleCount,WorkingSetSize,KernelModeTime,UserModeTime)
+    ConvertTo-Json -Compress -InputObject $rows`],{encoding:'utf8',windowsHide:true,timeout:8000}))
+}
+function bootData(folder) {
+  const text=readFileSync(join(folder,'boot.jsonl'),'utf8').trim()
+  return text.split(/\r?\n/).map(line=>JSON.parse(line))
+}
+mkdirSync('dist/evidence',{recursive:true})
 for (const mode of modes) {
   const direct=['direct','directmany','directhidden','directstatement'].includes(mode)
   assert.ok(direct || ['check','cold','memory','windows','system','confirm','pdfcancel','missing','idle'].includes(mode))
@@ -50,7 +70,9 @@ for (const mode of modes) {
     const pair=`$q='${queue}';$file=$env:ERP2_LAB_PDF;`
     let child
     let portCreated=false
-    const now=Date.now()
+    const timeout=direct?60000:{cold:startupLimit, check:100000, memory:230000, windows:360000,
+      system:180000,confirm:180000,pdfcancel:180000,missing:startupLimit, idle:29200000}[mode]
+    let now=performance.now()
     try {
       if(direct) {
         ps(pair+`
@@ -62,14 +84,15 @@ for (const mode of modes) {
         ps(pair+"Add-Printer -Name $q -DriverName 'Microsoft Print To PDF' -PortName $file -Shared:$false",pdf)
       }
       console.log(mode,run)
-      const timeout=direct?60000:{cold:20000, check:100000, memory:230000, windows:360000, system:180000,confirm:180000,pdfcancel:180000,missing:20000, idle:29200000}[mode]
+      now=performance.now()
       child=spawn(exe,['--sample='+mode+'-'+run],{stdio:'inherit'})
       child.once('error', e=>console.error(e.message))
       const result=join(output,'result.json')
-      while(!existsSync(result) && Date.now()-now<timeout) {
-        if (child.exitCode!==null && Date.now()-now>3000) break
+      while(!existsSync(result) && performance.now()-now<timeout) {
+        if (child.exitCode!==null && performance.now()-now>3000) break
         await pause(mode==='idle'?5000:250)
       }
+      const responseMs=performance.now()-now
       assert.ok(existsSync(result),'no result: exit='+child.exitCode)
       await pause(200)
       const record=JSON.parse(readFileSync(result,'utf8'))
@@ -100,17 +123,38 @@ for (const mode of modes) {
         }
         assert.ok(complete,'PDF missing, incomplete or still locked')
       }
-      mkdirSync('dist/evidence',{recursive:true})
+      for(let n=0;child.exitCode===null && n<80;n++) await pause(100)
+      assert.equal(child.exitCode,0,'client did not exit cleanly')
+      assert.equal(record.pid,child.pid)
+      Object.assign(record,{exitCode:child.exitCode,responseMs,elapsedMs:performance.now()-now,timeoutMs:timeout})
+      if (bootModes.includes(mode)) {
+        record.boot=bootData(output)
+        copyFileSync(join(output,'boot.jsonl'),join('dist/evidence','boot-'+run+'.jsonl'))
+      }
+      verifyBoot(record)
       for(const file of ['a4.pdf','statement.pdf','many.pdf','hidden.pdf','r58.pdf','r80.pdf','triple.pdf','printed.pdf','window.png','missing.png']) {
         const target=file==='printed.pdf' && direct && mode!=='direct' ? mode+'.pdf' : file
         if(existsSync(join(output,file))) copyFileSync(join(output,file),join('dist/evidence',target))
       }
       summary.push(record)
-      for(let n=0;child.exitCode===null && n<80;n++) await pause(100)
-      assert.equal(child.exitCode,0,'client did not exit cleanly')
-      console.log(mode, i+1, 'OK', record.startToUsableMs ? record.startToUsableMs+'ms' : 'blocked as expected')
+      if (bootModes.includes(mode)) {
+        writeFileSync(join('dist/evidence','start-'+run+'.json'),JSON.stringify(record,null,2),{flag:'wx'})
+        if (mode==='missing') copyFileSync(join(output,'missing.png'),join('dist/evidence','missing-'+run+'.png'))
+      }
+      console.log(mode, i+1, 'OK', record.startToUsableMs ? record.startToUsableMs+'ms' : 'blocked as expected',
+        'exit='+record.exitCode, 'elapsed='+Math.round(record.elapsedMs)+'ms')
+    } catch (error) {
+      const failure={run,mode,at:new Date().toISOString(),elapsedMs:performance.now()-now,
+        timeoutMs:timeout,pid:child?.pid,exitCode:child?.exitCode,hasResult:existsSync(join(output,'result.json'))}
+      try { failure.boot=bootData(output) } catch { failure.boot=null }
+      try { failure.processes=child?.exitCode===null ? processTree(child.pid) : [] } catch { failure.processes=null }
+      writeFileSync(join('dist/evidence','failure-'+run+'.json'),JSON.stringify(failure,null,2),{flag:'wx'})
+      throw error
     } finally {
-      if(child && child.exitCode===null) child.kill()
+      if(child?.pid && child.exitCode===null && child.signalCode===null) {
+        child.kill()
+        for(let n=0;child.exitCode===null && child.signalCode===null && n<80;n++) await pause(100)
+      }
       if(portCreated) ps(pair+`
         $printer=Get-Printer -Name $q -ErrorAction SilentlyContinue
         if($printer -and $printer.PortName -eq $file){Remove-Printer -Name $q}

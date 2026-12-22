@@ -67,3 +67,6 @@ const info={ version:pkg.version, runtime:digest(input), lock:digest('package-lo
   arch:process.arch, asar:digest('dist/app.asar'), msix:digest(outfile), bytes:statSync(outfile).size }
 writeFileSync('dist/package-info.json',JSON.stringify(info,null,2))
 console.log(info)
+const limit=150*1048576
+if (info.bytes>=limit*0.95) console.warn('MSIX exceeds 95% of 150 MiB budget, remaining bytes',limit-info.bytes)
+assert.ok(info.bytes<=limit,'test MSIX exceeds 150 MiB budget')

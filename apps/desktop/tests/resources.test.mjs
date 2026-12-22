@@ -64,3 +64,33 @@ test('复核拒绝漏采提交内存、加总不符和偷偷替换的进程', ()
     assert.throws(()=>resource('idle',src))
   }
 })
+
+// 添加和退出的辅助进程不代表预览进程。按真实页面 PID 检查生命周期。
+function viewerFixture() {
+  const point=(time,ids)=>({
+    time:new Date(time).toISOString(),ids,missed:[],privateMiB:ids.length-1,commitMiB:ids.length*2,handles:120*ids.length,
+    rows:ids.map(Id=>({Id,Private:Id===3?0:1048576,Commit:2097152,Handles:120}))
+  })
+  return {pid:1,warmups:5,repetitions:100,workload:'open-revoke-a4-preview',
+    marks:[1,2,3,4,5,65].map(n=>point(n*1000,[1,2,3,4,6])),
+    viewer:{host:15,renderer:6,rootRenderer:4,cleared:105,destroyed:true,
+      entry:point(0,[1,2,3,4,5]),released:point(70000,[1,2,3,4])}}
+}
+
+test('按真实预览进程核对复用，允许首尾短命辅助进程退出',()=>{
+  const r=resource('windows',viewerFixture())
+  assert.equal(r.handleDelta,0)
+  assert.ok(r.trend.ok)
+})
+test('拒绝旧纸未清、共享进程、预览进程中途重启或销毁未完成',()=>{
+  for (const change of [
+    r=>{r.viewer.cleared--}, r=>{r.viewer.renderer=4},
+    r=>{r.marks[2].ids[4]=8;r.marks[2].rows[4].Id=8},
+    r=>{r.viewer.released={...r.marks[5],time:new Date(70000).toISOString()}},
+    r=>{r.viewer.destroyed=false}, r=>{r.viewer.released.handles++}
+  ]) {
+    const input=viewerFixture()
+    change(input)
+    assert.throws(()=>resource('windows',input))
+  }
+})
