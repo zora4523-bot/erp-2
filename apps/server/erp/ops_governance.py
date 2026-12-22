@@ -528,6 +528,9 @@ async def company_action(who: Annotated[StaffWho, require_staff()], ref: int, bo
         )
         if old is None:
             raise Stop(404, "找不到这家企业")
+        # 钱的更正照样能记：注销以后才退款、补登也很常见
+        if body.action != "adjust" and await c.fetchval("SELECT state = 'closed' FROM company WHERE id = $1", ref):
+            raise Stop(409, "这家企业已经注销，数据已经清掉，不能再改")
         if body.request and (done := await c.fetchrow("SELECT company, actor, kind, request_mark FROM company_ledger WHERE request = $1", body.request)):
             if (done["company"], done["actor"], done["kind"]) != (ref, who.account, body.action):
                 raise Stop(409, "提交编号重复，请关掉表单重新填写", code="request_used")

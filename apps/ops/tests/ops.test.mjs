@@ -203,6 +203,7 @@ test('企业状态标签：边界日期与服务端一致，几项同时成立�
   assert.equal(at('2026-12-27'), 'expired')
   assert.equal(at('2026-12-27', { frozen: true }), 'frozen')
   assert.equal(at('2026-12-27', { frozen: true, opening_stuck: true }), 'stuck')
+  assert.equal(at('2027-01-05', { frozen: true, state: 'closed' }), 'closed')
   assert.equal(isCompanyStatus('stuck'), true)
   for (const bad of ['', 'toString', 'unknown', undefined, 1]) assert.equal(isCompanyStatus(bad), false)
 })
@@ -280,7 +281,7 @@ test('审计详情里的代码换成中文', () => {
 test('审计动作、台账类型和配置项与后端一一对应', () => {
   const server = path.resolve(here, '../../server/erp')
   const read = (name) => readFileSync(path.join(server, name), 'utf8')
-  const source = ['__main__.py', 'ops_auth.py', 'ops_config.py', 'ops_governance.py', 'ops_ledger.py', 'vendor.py'].map(read).join('\n')
+  const source = ['__main__.py', 'archive.py', 'ops_auth.py', 'ops_config.py', 'ops_governance.py', 'ops_ledger.py', 'purge.py', 'vendor.py'].map(read).join('\n')
   // 权限名和审计动作写法一样，先排除
   const permissions = new Set(ALL_OPS_PERMISSIONS)
   const written = new Set([...source.matchAll(/"((?:account|bundle|company|config|ledger|staff)\.[a-z_]+)"/g)].map((m) => m[1]).filter((x) => !permissions.has(x) && !/\.(json|sig)$/.test(x)))

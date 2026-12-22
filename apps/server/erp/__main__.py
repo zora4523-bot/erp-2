@@ -1,4 +1,4 @@
-"""命令行：python -m erp migrate | vendor 手机号 姓名 角色 | vendor-disable 手机号 [原因] | vendor-reset-totp 手机号 [原因] | demo | move 企业编号 业务库 | restore 企业编号"""
+"""命令行：python -m erp migrate | vendor 手机号 姓名 角色 | vendor-disable 手机号 [原因] | vendor-reset-totp 手机号 [原因] | demo | move 企业编号 业务库 | restore 企业编号 | export 企业编号 文件.zip 原因 | purge 企业编号 原因 | forget 手机号 原因"""
 import asyncio
 import getpass
 import os
@@ -230,6 +230,82 @@ async def restore(company: int):
     print("没有动任何数据" if n is None else f"企业 {company} 已恢复，复制来源 {n} 行。请核对员工、附件、单据和账目后再开放")
 
 
+async def export(company: int, path: str, reason: str):
+    """替客户导出全部数据：企业已经到期或暂停、登录不了，或者数据多到网页导不完时用。每次都记审计。"""
+    from pathlib import Path
+
+    from .archive import save
+    if not (reason := reason.strip()):
+        sys.exit("请写明原因，例如客户哪天提出的申请")
+    plat = await _platform_owner()
+    try:
+        rows, count = await save(plat, company, Path(path), reason)
+    except (RuntimeError, OSError) as e:
+        sys.exit(f"没有导出：{e}")
+    finally:
+        await plat.close()
+    print(f"企业 {company} 已导出到 {path}，共 {rows} 行，图片 {count} 张。里面有客户和员工的资料，交付后请删除")
+
+
+def _typed(want: str, ask: str) -> bool:
+    print(f"60 秒内输入{ask}确认，其他输入取消：", end="", flush=True)
+    return bool(select.select([sys.stdin], [], [], 60)[0]) and sys.stdin.readline().strip() == want
+
+
+async def purge(company: int, reason: str):
+    """注销企业：业务数据、图片和员工登录账号全部清掉，不能恢复。要先在运营后台暂停。"""
+    from .purge import purge as go
+
+    if not (reason := reason.strip()):
+        sys.exit("请写明原因，例如客户哪天提出的申请")
+
+    def agree(it) -> bool:
+        print(f"企业 {company}“{it['name']}”，老板 {it['owner']}，到期日 {it['expires']}")
+        for name, tables in it["books"].items():
+            print(f"{name}：共 {sum(tables.values())} 行，其中单据 {tables.get('doc', 0)}、商品 {tables.get('product', 0)}、往来单位 {tables.get('party', 0)}")
+        print(f"图片和附件 {it['files']} 个")
+        print(f"登录账号注销 {it['accounts']} 个，另有 {it['kept']} 个还有别的用处，保留")
+        print(f"最近一次导出全部数据：{it['exported'].astimezone(db.ZONE):%Y-%m-%d %H:%M}" if it["exported"] else "从来没有导出过全部数据，请先问客户要不要")
+        print("清掉以后不能恢复。", end="")
+        return _typed(it["name"], "企业名称全文")
+
+    plat = await _platform_owner()
+    try:
+        done = await go(plat, company, reason, agree)
+    except (RuntimeError, OSError, asyncpg.PostgresError) as e:
+        sys.exit(f"没有做完：{e}")
+    finally:
+        await plat.close()
+    if done is None:
+        print("没有动任何数据")
+    elif not done:
+        print(f"企业 {company} 已经注销过，没有剩下的数据")
+    else:
+        print(f"企业 {company} 已注销：清掉 {done['rows']} 行、{done['files']} 个图片和附件，注销 {done['accounts']} 个登录账号")
+
+
+async def forget(phone: str, reason: str):
+    """员工要求注销个人账号。老板要注销的是企业，用 purge。"""
+    from .purge import forget as go
+
+    if not (reason := reason.strip()):
+        sys.exit("请写明原因，例如本人哪天提出的申请")
+
+    def agree(name, companies) -> bool:
+        print(f"{name}，在 {len(companies)} 家企业上班：{'、'.join(companies) or '无'}")
+        print("注销后他在这些企业里都会停用，不能恢复。", end="")
+        return _typed(phone, "他的手机号")
+
+    plat = await _platform_owner()
+    try:
+        n = await go(plat, phone, reason, agree)
+    except (RuntimeError, OSError, asyncpg.PostgresError) as e:
+        sys.exit(f"没有注销：{e}")
+    finally:
+        await plat.close()
+    print("没有动任何数据" if n is None else f"账号 {phone} 已注销，在 {n} 家企业里停用")
+
+
 match sys.argv[1:]:
     case ["migrate"]:
         asyncio.run(migrate())
@@ -249,5 +325,11 @@ match sys.argv[1:]:
         asyncio.run(move(int(company), to))
     case ["restore", company]:
         asyncio.run(restore(int(company)))
+    case ["export", company, path, reason]:
+        asyncio.run(export(int(company), path, reason))
+    case ["purge", company, reason]:
+        asyncio.run(purge(int(company), reason))
+    case ["forget", phone, reason]:
+        asyncio.run(forget(phone, reason))
     case _:
         sys.exit(__doc__)

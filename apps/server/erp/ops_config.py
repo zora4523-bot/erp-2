@@ -16,32 +16,37 @@ router = APIRouter(prefix="/api")
 
 # 企业状态的判定条件：概览的数字和企业列表的筛选共用这一份，点进去的家数才对得上。c 是 company，{today} 换成日期参数。
 # 几项可以同时成立：正常使用里包含 7 天内到期的，卡住的也可能快到期。
+OPEN = "c.state <> 'closed'"      # 已注销的只在专门查它时才列出来，概览里都不算
 COMPANY_STATUS = {
     "active": "c.state = 'active' AND NOT c.frozen AND c.expires >= {today}",
     "expiring": "NOT c.frozen AND c.expires BETWEEN {today} AND {today}::date + 7",
     "expired": "NOT c.frozen AND c.expires < {today}",
-    "frozen": "c.frozen",
+    "frozen": f"c.frozen AND {OPEN}",
     "stuck": "c.state = 'opening' AND c.created_at < now() - interval '10 minutes'",
+    "closed": "c.state = 'closed'",
 }
 
-CONFIG_KEYS = ("app_name", "support_phone", "support_note", "notice", "help_url")
+CONFIG_KEYS = ("app_name", "support_phone", "support_note", "notice", "help_url", "terms_url", "privacy_url")
+LINKS = {"help_url": "帮助链接", "terms_url": "用户协议链接", "privacy_url": "隐私政策链接"}
 MAX_LENGTHS = {
     "app_name": 60,
     "support_phone": 40,
     "support_note": 200,
     "notice": 500,
     "help_url": 500,
+    "terms_url": 500,
+    "privacy_url": 500,
 }
 
 
 def _validate_value(key: str, raw: str) -> str:
-    if key == "help_url":
+    if label := LINKS.get(key):
         if not raw:
             return ""
         if any(ord(c) < 0x20 or ord(c) == 0x7F or c.isspace() or c == "\\" for c in raw):
-            raise Stop(422, "帮助链接不能包含控制字符、空白或反斜杠")
+            raise Stop(422, f"{label}不能包含控制字符、空白或反斜杠")
         if len(raw) > MAX_LENGTHS[key]:
-            raise Stop(422, f"帮助链接不能超过 {MAX_LENGTHS[key]} 个字符")
+            raise Stop(422, f"{label}不能超过 {MAX_LENGTHS[key]} 个字符")
         # 客户站（info.ts 的 safeLink）认不出的网址不收，不然保存成功了客户却看不到
         try:
             parts = urlsplit(raw)
@@ -49,7 +54,7 @@ def _validate_value(key: str, raw: str) -> str:
         except ValueError:
             ok = False
         if not ok:
-            raise Stop(422, "帮助链接必须是有效的 https:// 网址，不能带账号密码")
+            raise Stop(422, f"{label}必须是有效的 https:// 网址，不能带账号密码")
         return raw
 
     value = raw.strip()
@@ -175,10 +180,10 @@ async def overview(who: Annotated[StaffWho, require_staff("company.read")]):
                (SELECT count(*) FROM account) AS total_accounts,
                (SELECT count(*) FROM account WHERE vendor) AS vendor_accounts,
                (SELECT count(*) FROM account WHERE disabled) AS disabled_accounts,
-               (SELECT count(*) FROM company) AS total_companies,
-               (SELECT count(*) FROM company WHERE purpose = 'customer') AS customer_companies,
-               (SELECT count(*) FROM company WHERE purpose = 'test') AS test_companies,
-               (SELECT count(*) FROM company WHERE purpose = 'demo') AS demo_companies,
+               (SELECT count(*) FROM company c WHERE {OPEN}) AS total_companies,
+               (SELECT count(*) FROM company c WHERE {OPEN} AND purpose = 'customer') AS customer_companies,
+               (SELECT count(*) FROM company c WHERE {OPEN} AND purpose = 'test') AS test_companies,
+               (SELECT count(*) FROM company c WHERE {OPEN} AND purpose = 'demo') AS demo_companies,
                (SELECT count(*) FROM company c WHERE purpose = 'customer' AND {is_['active']}) AS active_companies,
                (SELECT count(*) FROM company WHERE purpose = 'customer' AND (trial OR sub_kind = 'trial') AND NOT frozen AND expires >= $1) AS trial_companies,
                (SELECT count(*) FROM company c WHERE purpose = 'customer' AND {is_['expiring']}) AS expiring_7d,

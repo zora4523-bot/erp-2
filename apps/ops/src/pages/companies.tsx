@@ -471,7 +471,8 @@ function CompanyDetailSheet({
   const [tab, setTab] = useState<'detail' | 'ledger'>('detail')
   const [activeAction, setActiveAction] = useState<CompanyActionKind | null>(null)
   // GET /vendor/companies/{ref} 仅返回使用量统计，不覆盖 company 的基础元数据
-  const usageQuery = useGet<VendorCompanyUsage>(vendorCompanyPath(company.id), undefined, { keep: false })
+  const closed = company.state === 'closed'
+  const usageQuery = useGet<VendorCompanyUsage>(closed ? null : vendorCompanyPath(company.id), undefined, { keep: false })
   const [ledgerPage, setLedgerPage] = useState(1)
   const ledgerQuery = useGet<VendorPaged<VendorLedgerEntry>>(
     tab === 'ledger' ? vendorCompanyLedgerPath(company.id, ledgerPage) : null,
@@ -490,7 +491,7 @@ function CompanyDetailSheet({
     onUpdated({ state: 'active', opening_stuck: false })
     await refresh()
   })
-  const hasAnyAction = canBilling || canNote || canFreeze
+  const hasAnyAction = canBilling || (!closed && (canNote || canFreeze))
 
   return (
     <>
@@ -543,6 +544,9 @@ function CompanyDetailSheet({
                   </button>
                 )}
               </div>
+            )}
+            {closed && (
+              <div className="v-banner-warn">这家企业已经注销，业务数据、图片和员工账号都已清除，只留台账和审计。退款或补登金额仍可用“更正金额”。</div>
             )}
             {usageQuery.error && (
               <div className="v-banner-warn">使用量加载失败：{usageQuery.error.message}</div>
@@ -602,7 +606,7 @@ function CompanyDetailSheet({
               <>
                 <div className="v-section-title">独立变更动作（均需填写变更原因并写入台账）</div>
                 <div className="v-action-grid">
-                  {canBilling && (
+                  {canBilling && !closed && (
                     <>
                       <button type="button" className="btn main" onClick={() => setActiveAction('renew')}>
                         续期
@@ -619,17 +623,19 @@ function CompanyDetailSheet({
                       <button type="button" className="btn" onClick={() => setActiveAction('sub_kind')}>
                         改订阅
                       </button>
-                      <button type="button" className="btn" onClick={() => setActiveAction('adjust')}>
-                        更正金额
-                      </button>
                     </>
                   )}
-                  {canNote && (
+                  {canBilling && (
+                    <button type="button" className="btn" onClick={() => setActiveAction('adjust')}>
+                      更正金额
+                    </button>
+                  )}
+                  {canNote && !closed && (
                     <button type="button" className="btn" onClick={() => setActiveAction('note')}>
                       改备注
                     </button>
                   )}
-                  {canFreeze &&
+                  {canFreeze && !closed &&
                     (company.frozen ? (
                       <button type="button" className="btn" onClick={() => setActiveAction('unfreeze')}>
                         恢复使用

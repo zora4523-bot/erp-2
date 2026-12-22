@@ -201,7 +201,7 @@ class OpsConfigTest(unittest.TestCase):
             self.assertEqual(r.status_code, 200)
             self.assertEqual(r.headers.get("cache-control"), "no-store")
             body = r.json()
-            self.assertEqual(set(body.keys()), {"app_name", "support_phone", "support_note", "notice", "help_url"})
+            self.assertEqual(set(body.keys()), {"app_name", "support_phone", "support_note", "notice", "help_url", "terms_url", "privacy_url"})
             self.assertTrue(all(isinstance(v, str) for v in body.values()))
         finally:
             c.close()
@@ -234,7 +234,7 @@ class OpsConfigTest(unittest.TestCase):
         finally:
             vendor.close()
 
-    def test_help_url_validation_rejects_bad_values(self):
+    def test_link_validation_rejects_bad_values(self):
         vendor = _client("13900000001")
         bad_urls = (
             "javascript:alert(1)",
@@ -257,9 +257,15 @@ class OpsConfigTest(unittest.TestCase):
             "https://[abc",
         )
         try:
-            for bad_url in bad_urls:
-                r = vendor.put("/vendor/config/help_url", json={"value": bad_url, "version": 1, "reason": "bad url"})
-                self.assertEqual(r.status_code, 422, (bad_url, r.status_code, r.text))
+            for key, label in (("help_url", "帮助链接"), ("terms_url", "用户协议链接"), ("privacy_url", "隐私政策链接")):
+                for bad_url in bad_urls:
+                    r = vendor.put(f"/vendor/config/{key}", json={"value": bad_url, "version": 1, "reason": "bad url"})
+                    self.assertEqual((r.status_code, r.json().get("error", "").startswith(label)), (422, True), (key, bad_url, r.text))
+                current = next(x for x in vendor.get("/vendor/config").json()["rows"] if x["key"] == key)["version"]
+                good = f"https://example.com/{key}?v=1"
+                self.assertEqual(vendor.put(f"/vendor/config/{key}", json={"value": good, "version": current, "reason": "上线"}).status_code, 200)
+                self.assertEqual(vendor.get("/public/info").json()[key], good)
+                self.assertEqual(vendor.put(f"/vendor/config/{key}", json={"value": "", "version": current + 1, "reason": "清空"}).status_code, 200)
         finally:
             vendor.close()
 
@@ -273,7 +279,7 @@ class OpsConfigTest(unittest.TestCase):
             self.assertEqual(vendor.put("/vendor/config/notice", json={"value": "g" * 501, "version": 1}).status_code, 422)
 
             rows = {r["key"]: r for r in vendor.get("/vendor/config").json()["rows"]}
-            self.assertEqual(set(rows.keys()), {"app_name", "support_phone", "support_note", "notice", "help_url"})
+            self.assertEqual(set(rows.keys()), {"app_name", "support_phone", "support_note", "notice", "help_url", "terms_url", "privacy_url"})
 
             v0 = rows["app_name"]["version"]
             r1 = vendor.put("/vendor/config/app_name", json={"value": "星云商贸 ERP", "version": v0, "reason": "初始化名称"})
@@ -283,7 +289,7 @@ class OpsConfigTest(unittest.TestCase):
             # /public/info 立即反映且无内部字段
             pub = anon.get("/public/info").json()
             self.assertEqual(pub["app_name"], "星云商贸 ERP")
-            self.assertEqual(set(pub.keys()), {"app_name", "support_phone", "support_note", "notice", "help_url"})
+            self.assertEqual(set(pub.keys()), {"app_name", "support_phone", "support_note", "notice", "help_url", "terms_url", "privacy_url"})
 
             # 有效 https://help_url 允许写入与清空
             vh = rows["help_url"]["version"]

@@ -146,6 +146,9 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'company.note': '改企业备注',
   'company.adjust': '更正登记金额',
   'company.open': '补完开通',
+  'company.export': '代客户导出数据',
+  'company.close': '注销企业',
+  'company.purge': '清除企业数据',
   'account.name': '改账号姓名',
   'account.phone': '更换手机号',
   'account.password_reset': '重设密码',
@@ -153,6 +156,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'account.revoke': '强制下线',
   'account.disable': '停用账号',
   'account.enable': '恢复账号',
+  'account.forget': '注销个人账号',
   'bundle.upload': '上传页面',
   'bundle.state': '改页面版本状态',
   'config.update': '改软件配置',
@@ -226,6 +230,16 @@ export const VENDOR_CONFIG_META: Record<string, VendorConfigMeta> = {
     description: '和客服电话一起显示的使用手册链接，必须以 https:// 开头',
     maxLength: 500,
   },
+  terms_url: {
+    label: '用户协议链接',
+    description: '填了以后，客户登录和注册前要先勾选同意，登录后在会员服务、消息与帮助里也能打开。内容有重要改动时换一个网址，例如末尾加 ?v=2，客户会重新确认一次。必须以 https:// 开头',
+    maxLength: 500,
+  },
+  privacy_url: {
+    label: '隐私政策链接',
+    description: '和用户协议一起请客户勾选同意，用法相同。App 上架前必须填好。必须以 https:// 开头',
+    maxLength: 500,
+  },
 }
 
 export function getVendorConfigMeta(key: string): VendorConfigMeta {
@@ -247,6 +261,7 @@ export const COMPANY_STATUS_LABELS: Record<CompanyStatus, string> = {
   expired: '已到期',
   frozen: '已暂停',
   stuck: '开通卡住',
+  closed: '已注销',
 }
 
 export function isCompanyStatus(value: unknown): value is CompanyStatus {
@@ -255,9 +270,10 @@ export function isCompanyStatus(value: unknown): value is CompanyStatus {
 
 /** 列表里每家只显示一个状态，几项同时成立时取最需要处理的 */
 export function resolveCompanyStatus(
-  company: Pick<VendorCompany, 'opening_stuck' | 'frozen' | 'expires'>,
+  company: Pick<VendorCompany, 'opening_stuck' | 'frozen' | 'expires'> & { state?: string },
   today: string,
 ): CompanyStatus {
+  if (company.state === 'closed') return 'closed'
   if (company.opening_stuck) return 'stuck'
   if (company.frozen) return 'frozen'
   if (company.expires < today) return 'expired'
@@ -467,7 +483,11 @@ const AUDIT_FIELD_LABELS: Record<string, string> = {
   created: '新建',
   totp_reset: '重置动态码',
   amount: '登记金额',
-  rows: '导出条数',
+  rows: '条数',
+  files: '图片和附件',
+  pictures: '图片和附件',
+  accounts: '注销账号数',
+  stopped: '停用员工身份数',
   q: '关键词',
   kind: '变更类型',
   since: '开始日期',
@@ -486,6 +506,7 @@ const AUDIT_VALUE_LABELS: Record<string, Record<string, string>> = {
     ...Object.fromEntries(Object.entries(BUNDLE_STATE_LABELS).map(([k, v]) => [k, v[0]])),
     opening: '开通中',
     active: '已开通',
+    closed: '已注销',
   },
 }
 

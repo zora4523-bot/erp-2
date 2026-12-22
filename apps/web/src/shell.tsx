@@ -129,8 +129,8 @@ export function Shell() {
     <div className="shell" onClickCapture={(event) => {
       if (!guard.current || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
       const link = event.target instanceof Element && event.target.closest<HTMLAnchorElement>('a[href]')
-      // 打电话不会离开页面，不用拦
-      if (!link || link.protocol === 'tel:' || link.target === '_blank' || link.hasAttribute('download') || link.pathname === pathname) return
+      // 打电话这类不是网址的不会离开页面，不用拦
+      if (!link || !link.protocol.startsWith('http') || link.target === '_blank' || link.hasAttribute('download') || link.pathname === pathname) return
       if (guard.current()) {
         event.preventDefault()
         event.stopPropagation()

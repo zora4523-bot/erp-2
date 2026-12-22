@@ -9210,6 +9210,53 @@
     ]
    }
   },
+  "/api/export/all": {
+   "get": {
+    "operationId": "everything_api_export_all_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "files",
+      "required": false,
+      "schema": {
+       "default": true,
+       "title": "Files",
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       },
+       "application/zip": {
+        "schema": {
+         "format": "binary",
+         "type": "string"
+        }
+       }
+      },
+      "description": "全部数据的压缩包：每张表一个 CSV，外加图片"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "老板导出全部数据，每张表一个 CSV 外加图片，打成压缩包",
+    "tags": [
+     "Excel"
+    ]
+   }
+  },
   "/api/export/cash": {
    "get": {
     "operationId": "export_cash_api_export_cash_get",
@@ -21126,7 +21173,7 @@
   },
   "/api/vendor/companies": {
    "get": {
-    "description": "可以按完整手机号搜，但不管什么角色，返回的手机号都只有脱敏后的。\nstatus 和概览的数字同一口径：正常使用、7 天内到期、已到期、已暂停、开通卡住。查 7 天内到期时先到期的排前面。",
+    "description": "可以按完整手机号搜，但不管什么角色，返回的手机号都只有脱敏后的。\nstatus 和概览的数字同一口径：正常使用、7 天内到期、已到期、已暂停、开通卡住。查 7 天内到期时先到期的排前面。\n已注销的平时不列出来，要查时选“已注销”。",
     "operationId": "companies_api_vendor_companies_get",
     "parameters": [
      {
@@ -21193,7 +21240,8 @@
           "expiring",
           "expired",
           "frozen",
-          "stuck"
+          "stuck",
+          "closed"
          ],
          "type": "string"
         },

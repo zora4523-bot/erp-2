@@ -548,6 +548,8 @@ async def create_company(
 
 async def open_books(company: int):
     c = await platform().fetchrow("SELECT c.*, a.name AS person, a.phone FROM company c JOIN account a ON a.id = c.owner WHERE c.id = $1", company)
+    if c["state"] == "closed":
+        raise Stop(409, "这家企业已经注销")
     async with books(c["db"]).acquire() as conn, conn.transaction():
         await conn.execute("SELECT set_config('app.company', $1, true)", str(company))
         new = await conn.fetchval("INSERT INTO tenant(id, name) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING RETURNING id", company, c["name"])
@@ -558,7 +560,7 @@ async def open_books(company: int):
             await conn.execute("INSERT INTO party(company, kind, name, level, is_default, pinyin, walkin) VALUES ($1, 'customer', '散客', 'retail', true, 'SK',true)", company)
             await conn.executemany("INSERT INTO cash_item(company, kind, name) VALUES ($1, $2, $3)", [(company, k, n) for k, n in
                                    (("expense", "房租"), ("expense", "工资"), ("expense", "水电"), ("expense", "运费"), ("expense", "其他费用"), ("income", "其他收入"))])
-    await platform().execute("UPDATE company SET state = 'active' WHERE id = $1", company)
+    await platform().execute("UPDATE company SET state = 'active' WHERE id = $1 AND state = 'opening'", company)
 
 
 # ---------- 员工 ----------

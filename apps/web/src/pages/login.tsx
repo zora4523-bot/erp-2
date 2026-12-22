@@ -5,7 +5,7 @@ import { left, offerFace } from '../face'
 import { face, faceName, noBars, platform, rememberPassword, server, serverEditable, setServer, type FaceKind } from '../native'
 import type { Me } from '../session'
 import { changeCompany, leave } from '../shell'
-import { Notice, Support, useInfo } from '../support'
+import { Notice, Support, useAgreement, useInfo } from '../support'
 import { Field, Text, useSubmit } from '../ui'
 
 const ComputerLogin = lazy(() => import('./computer-login'))
@@ -27,7 +27,7 @@ export function Login() {
   const [remember, setRemember] = useState(() => localStorage.getItem('login:autofill') !== 'off')
   const [join, setJoin] = useState(false), [f, setF] = useState({ phone: face.get()?.phone ?? '', password: '', name: '', company: '' }), [wrong, setWrong] = useState(''), [busy, setBusy] = useState(false)
   const [kind, setKind] = useState<FaceKind | null>(null), device = kind && !join ? face.get() : null
-  const { name: app } = useInfo()
+  const { name: app } = useInfo(), legal = useAgreement()
   useEffect(() => void (document.title = app), [app])
   const [address, setAddress] = useState(server()), [checked, setChecked] = useState(server())
   // 测试包改了服务器地址，就去新地址问一下开不开放注册
@@ -37,6 +37,8 @@ export function Login() {
   const go = async (e: React.FormEvent) => {
     e.preventDefault()
     if (serverEditable) setServer(address)
+    const stop = legal.agree()
+    if (stop) return setWrong(stop)
     setBusy(true)
     try {
       await post(join ? '/signup' : '/login', join ? f : { phone: f.phone, password: f.password })
@@ -51,7 +53,9 @@ export function Login() {
   }
   // 刷脸登录：从钥匙串取出设备钥匙，换一个登录
   const byFace = async (kind: FaceKind) => {
-    setWrong('')
+    const stop = legal.agree()
+    setWrong(stop)
+    if (stop) return
     const k = await face.unlock('登录' + app), name = faceName(kind)
     if (k === 'canceled') return
     if (k === 'missing') {
@@ -69,16 +73,14 @@ export function Login() {
       setBusy(false)
     }
   }
+  useEffect(() => void face.kind().then(setKind), [])
   useEffect(() => {
-    face.kind().then((k) => {
-      setKind(k)
-      // 打开 App 发现登录过期了，直接弹面容 ID；自己点了“退出登录”的不弹，等他自己点按钮
-      if (k && face.get() && !tried && !left.get()) {
-        tried = true
-        void byFace(k)
-      }
-    })
-  }, []) // eslint-disable-line
+    // 打开 App 发现登录过期了，直接弹面容 ID；自己点了“退出登录”的不弹，等他自己点按钮。协议还没同意的也不弹
+    if (kind && legal.clear && face.get() && !tried && !left.get()) {
+      tried = true
+      void byFace(kind)
+    }
+  }, [kind, legal.clear]) // eslint-disable-line
   if (qr) return <Suspense fallback={<div className="center-page">正在打开扫码登录…</div>}><ComputerLogin onBack={() => setQr(false)} /></Suspense>
   return (
     <div className="login">
@@ -93,9 +95,10 @@ export function Login() {
           setRemember(e.target.checked)
           localStorage.setItem('login:autofill', e.target.checked ? 'on' : 'off')
         }} />使用系统密码管理器记住密码</label>}
+        {legal.box}
         {wrong && <p className="wrong" role="alert">{wrong}</p>}
         <button className="btn main big" disabled={busy}>{busy ? '请稍等…' : join ? '注册并进入' : '登录'}</button>
-        {!join && platform === 'web' && <button type="button" className="btn" disabled={busy} onClick={() => setQr(true)}>手机扫码登录</button>}
+        {!join && platform === 'web' && <button type="button" className="btn" disabled={busy} onClick={() => { const stop = legal.agree(); setWrong(stop); setQr(!stop) }}>手机扫码登录</button>}
         {kind && device && <button type="button" className="btn big" disabled={busy} onClick={() => byFace(kind)}>{kind === 'face' ? <ScanFace size={20} /> : <FingerprintPattern size={20} />}用{faceName(kind)} 登录</button>}
         {open.data?.signup && <p className="swap">{join ? '已经有账号？' : '还没有账号？'}<button type="button" className="link" onClick={() => (setJoin(!join), setWrong(''))}>{join ? '去登录' : '注册试用'}</button></p>}
         <Support />

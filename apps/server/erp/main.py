@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from starlette.exceptions import HTTPException
 
 from . import printing, books, portal, recognize, vouchers, wallet, directory, tracking, ops_auth, ops_governance, ops_config, ops_ledger
-from . import exchange_import, profit_sources, return_import, sales_activity, line_import, money_export, product_batch, transfer_log, auth, bundles, catalog, commission, config, customer_prices, db, docs, exchange, inventory_flow, invoices, money, order_report, product_kits, profit_export, reports, retail, retail_core, retail_picks, sheets, trade_compare, vendor
+from . import archive, exchange_import, profit_sources, return_import, sales_activity, line_import, money_export, product_batch, transfer_log, auth, bundles, catalog, commission, config, customer_prices, db, docs, exchange, inventory_flow, invoices, money, order_report, product_kits, profit_export, reports, retail, retail_core, retail_picks, sheets, trade_compare, vendor
 from .rules import Stop
 
 log = logging.getLogger("erp")
@@ -175,7 +175,7 @@ def create_app(role: str | None = None) -> FastAPI:
         redoc_url=None,
     )
     # sheets 里有 /products/import 这样的固定路径，要排在 /products/{编号} 前面
-    for part in (printing, books, portal, recognize, vouchers, wallet, directory, tracking, auth, sheets, exchange_import, profit_sources, return_import, sales_activity, line_import, money_export, product_batch, transfer_log, profit_export, docs, catalog, money, reports, retail_core, retail, retail_picks, exchange, product_kits, invoices, order_report, trade_compare, commission, inventory_flow, customer_prices, bundles):
+    for part in (printing, books, portal, recognize, vouchers, wallet, directory, tracking, auth, sheets, archive, exchange_import, profit_sources, return_import, sales_activity, line_import, money_export, product_batch, transfer_log, profit_export, docs, catalog, money, reports, retail_core, retail, retail_picks, exchange, product_kits, invoices, order_report, trade_compare, commission, inventory_flow, customer_prices, bundles):
         target.include_router(part.router)
     target.include_router(ops_config.public_router)
 

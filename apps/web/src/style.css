@@ -340,6 +340,8 @@ a.stat:hover { border-color: #aab3c0; }
 .login .logo img { width: 36px; }
 .login .wrong { color: var(--bad); background: var(--bad-l); border-radius: 8px; padding: 8px 12px; }
 .login .swap { text-align: center; color: var(--ink-2); }
+.login .agree { display: flex; align-items: flex-start; gap: 8px; font-size: 13.5px; line-height: 1.6; }
+.login .agree input { flex: none; margin-top: 4px; }
 
 /* ---------- 手机 ---------- */
 @media (max-width: 899px) {

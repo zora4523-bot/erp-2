@@ -2,12 +2,13 @@ import { useState } from 'react'
 import { Link, useLocation } from 'react-router'
 import { ScanLine } from 'lucide-react'
 import { device } from '../android'
-import { post, refresh, useGet, type Row } from '../api'
+import { download, post, refresh, useGet, type Row } from '../api'
 import { time } from '../format'
+import { inApp } from '../native'
 import { useMe } from '../session'
 import { safeLink } from '../info'
 import { Support } from '../support'
-import { ask, Badge, Empty, Field, FormSheet, Loading, Page, Pager, Pick, Sheet, Text, toast, useSubmit } from '../ui'
+import { ask, Badge, Empty, Field, FormSheet, Loading, Page, Pager, Pick, Sheet, Text, toast, Toggle, useSubmit } from '../ui'
 
 export default function Portal() {
   const { pathname } = useLocation()
@@ -273,6 +274,7 @@ function Service() {
       ) : !data ? (
         <Loading />
       ) : (
+        <>
         <section className="card pad stack">
           <h2>
             {data.name} <Badge tone="main">{data.trial ? '试用' : '正式'}</Badge>
@@ -289,8 +291,40 @@ function Service() {
           <Support />
           <Link to="/members">查看员工和权限</Link>
         </section>
+        <Leaving />
+        </>
       )}
     </Page>
+  )
+}
+
+/** 把数据带走，和不用以后怎么注销 */
+function Leaving() {
+  const [files, setFiles] = useState(true)
+  const [pack, busy] = useSubmit(async () => {
+    await download('/export/all', { files: files ? 1 : 0 })
+    toast('已导出，请到浏览器的下载里查看')
+  })
+  return (
+    <>
+      <section className="card pad stack">
+        <h2>导出全部数据</h2>
+        <p className="soft">商品、往来单位、库存、单据、收付款、凭证和操作记录各存一张表格，用 Excel 或 WPS 就能打开，打成一个压缩包。归档过的账套也在里面。</p>
+        {inApp ? (
+          <p>压缩包比较大，请用电脑浏览器登录后在这里导出。</p>
+        ) : (
+          <>
+            <Toggle label="带上图片和附件" on={files} disabled={busy} onChange={setFiles} />
+            <button className="btn main" disabled={busy} onClick={() => pack()}>{busy ? '正在打包，请不要关闭页面…' : '导出全部数据'}</button>
+          </>
+        )}
+      </section>
+      <section className="card pad stack">
+        <h2>注销企业</h2>
+        <p className="soft">不再使用时，请先导出数据，再联系客服申请注销。核对身份后 15 个工作日内处理：业务数据、图片和只属于这家企业的员工账号全部清除，不能恢复。法律要求留存的记录除外。</p>
+        <p className="soft">员工只想注销自己的账号，也请联系客服，单据上的经手人姓名会保留。</p>
+      </section>
+    </>
   )
 }
 

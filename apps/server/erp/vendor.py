@@ -12,7 +12,7 @@ from .auth import PHONE, clear_guard, create_company, make_password, open_books,
 from .catalog import take
 from .db import ZONE, Args, Reply, books, home, platform
 from .ops_auth import StaffWho, check_perm, is_staff_or_vendor, require_staff
-from .ops_config import COMPANY_STATUS
+from .ops_config import COMPANY_STATUS, OPEN
 from .ops_governance import Amount, RequestKey, contains, request_mark
 from .rules import Stop
 
@@ -25,17 +25,18 @@ async def companies(
     q: str = "",
     purpose: Literal["customer", "test", "demo"] | None = None,
     sub_kind: Literal["trial", "paid", "gift"] | None = None,
-    status: Literal["active", "expiring", "expired", "frozen", "stuck"] | None = None,
+    status: Literal["active", "expiring", "expired", "frozen", "stuck", "closed"] | None = None,
     page: Annotated[int, Query(ge=1)] = 1,
     size: Annotated[int, Query(ge=1, le=200)] = 30,
 ):
     """可以按完整手机号搜，但不管什么角色，返回的手机号都只有脱敏后的。
-    status 和概览的数字同一口径：正常使用、7 天内到期、已到期、已暂停、开通卡住。查 7 天内到期时先到期的排前面。"""
+    status 和概览的数字同一口径：正常使用、7 天内到期、已到期、已暂停、开通卡住。查 7 天内到期时先到期的排前面。
+    已注销的平时不列出来，要查时选“已注销”。"""
     from .ops_governance import mask_phone
 
     today = dt.datetime.now(ZONE).date()
     a = Args()
-    conds = ["true"]
+    conds = ["true" if status == "closed" else OPEN]
     if q := q.strip():
         like = a(contains(q))
         conds.append(f"(c.name ILIKE {like} OR a.phone LIKE {like} OR a.name ILIKE {like} OR c.note ILIKE {like} OR c.id::text = {a(q)})")
@@ -159,6 +160,8 @@ async def reopen(who: Annotated[StaffWho, require_staff("company.create")], ref:
     state = await platform().fetchval("SELECT state FROM company WHERE id = $1", ref)
     if state is None:
         raise Stop(404, "找不到这家企业")
+    if state == "closed":
+        raise Stop(409, "这家企业已经注销，不能再开通")
     if state == "opening":
         await open_books(ref)
         await log_audit(platform(), who.account, "company.open", target_company=ref, before_data={"state": "opening"}, after_data={"state": "active"})

@@ -12,7 +12,7 @@ from . import config
 from .db import BLOCK
 
 
-async def _tables(conn) -> list[str]:
+async def tables_of(conn) -> list[str]:
     """这家企业的数据在哪些表里，被引用的排前面。tenant 用 id 认企业，其他表用 company。"""
     names = set()
     for row in await conn.fetch("""SELECT c.relname::text AS t, bool_or(a.attname = CASE
@@ -49,6 +49,11 @@ async def count(conn, company: int, tables) -> dict[str, int]:
     return {t: await conn.fetchval(f"SELECT count(*) FROM {_mine(t)}$1", company) for t in tables}
 
 
+async def clear(conn, company: int, tables) -> int:
+    """删掉这家在这个库里的全部行，引用别人的先删。"""
+    return sum([int((await conn.execute(f"DELETE FROM {_mine(t)}{int(company)}")).split()[-1]) for t in reversed(tables)])
+
+
 async def _same_version(src, dst):
     a, b = [{r["name"] for r in await c.fetch("SELECT name FROM schema_version")} for c in (src, dst)]
     if a != b:
@@ -63,8 +68,8 @@ async def copy(src, dst, company: int, *, agree=None, owner=None) -> int | None:
         if not await src.fetchval("SELECT pg_try_advisory_xact_lock_shared($1)", company):
             raise RuntimeError("来源和目标是同一个库，或来源正在维护")
         await _same_version(src, dst)
-        tables = await _tables(dst)
-        if tables != await _tables(src):
+        tables = await tables_of(dst)
+        if tables != await tables_of(src):
             raise RuntimeError("两边的业务表或外键依赖不同")
         frozen = await src.fetchval("SELECT frozen FROM tenant WHERE id = $1", company)
         if frozen is None:
@@ -90,8 +95,7 @@ async def copy(src, dst, company: int, *, agree=None, owner=None) -> int | None:
             await dst.execute("CREATE TEMP TABLE live_member ON COMMIT DROP AS SELECT * FROM member WHERE company = $1", company)
             await dst.execute("CREATE TEMP TABLE issued ON COMMIT DROP AS SELECT * FROM counter WHERE company = $1", company)
             await dst.execute("CREATE TEMP TABLE live_box ON COMMIT DROP AS SELECT * FROM printer_box WHERE company = $1", company)
-        for t in reversed(tables):
-            await dst.execute(f"DELETE FROM {_mine(t)}{int(company)}")
+        await clear(dst, company, tables)
         for t in tables:
             cols = [r["n"] for r in await dst.fetch("SELECT attname::text AS n FROM pg_attribute WHERE attrelid = $1::text::regclass AND attnum > 0 AND NOT attisdropped AND attgenerated = '' ORDER BY attnum", t)]
             with tempfile.TemporaryFile() as f:
@@ -155,7 +159,7 @@ async def _route(company):
     async with _connect(config.DB_OWNER_URLS["platform"]) as plat, plat.transaction():
         at = await plat.fetchrow("SELECT db, state, owner FROM company WHERE id = $1 FOR NO KEY UPDATE NOWAIT", company)
         if at is None or at["state"] != "active":
-            raise RuntimeError(f"企业 {company} 不存在，或者还没开通完")
+            raise RuntimeError(f"企业 {company} 不存在、还没开通完，或者已经注销")
         name = at["db"]
         if name == "platform" or name not in config.DB_OWNER_URLS:
             raise RuntimeError(f"没有配置业务库 {name}")

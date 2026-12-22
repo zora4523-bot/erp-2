@@ -34,6 +34,12 @@ type: docs
    - `python -m erp vendor <手机号> <姓名> <角色>`：创建或更新运营账号（角色为 `admin`、`support`、`finance`、`release`）。每次都会重设密码、解除封禁，并退出该账号的全部登录。首次创建时只打印一次 `otpauth://` 动态码绑定地址，重复执行会保留原有 `totp_nonce`。
    - `python -m erp vendor-disable <手机号> [原因]`：停用该运营账号并清理其全部 `staff_session` 会话。只停后台权限，客户主站仍能登录；员工离职请由管理员在后台停用整个账号。
    - `python -m erp vendor-reset-totp <手机号> [原因]`：更换 `totp_nonce`、归零 `totp_step`、清理全部会话，并打印一次新的 `otpauth://` 绑定地址。
+   客户要求带走数据或注销时，在同一环境执行，做法见[企业开通与账号](/docs/saas/#注销)：
+   - `python -m erp export <企业编号> <文件.zip> <原因>`：导出一家的全部数据和图片，文件只有当前用户能读，已有同名文件时拒绝。
+   - `python -m erp purge <企业编号> <原因>`：清除已暂停企业的业务数据、图片和登录账号。`DB_OWNER_URLS` 必须写全所有业务库，漏了会在动手前报错。
+   - `python -m erp forget <手机号> <原因>`：注销一名员工的个人账号。
+
+   清除图片要有附件桶的 `ListBucket` 和 `DeleteObject` 权限。应用平时只需读写，不必给它；执行时临时用另一把有权限的 `S3_KEY`、`S3_SECRET`。
 4. 打开 `ERP_HTTPS`、关闭 `ERP_OPEN_SIGNUP`，不运行示例数据命令。按[配置表](/docs/architecture/#配置)设置附件桶。用 systemd 分别管理两个独立进程，由受信代理终止 HTTPS：
    - 客户主站：`ERP_ROLE=app uvicorn erp.main:app --host 127.0.0.1 --port 8000 --workers 4 --proxy-headers`
    - 运营后台：`ERP_ROLE=ops ERP_OPS_KEY=... ERP_OPS_WEB_DIR=/路径/apps/ops/dist uvicorn erp.main:app --host 127.0.0.1 --port 8001 --workers 2 --proxy-headers`
@@ -49,6 +55,6 @@ type: docs
 
 ## 运维与恢复
 
-pgBackRest 周一全备，其他日增量并持续归档 WAL，备份加密，目标覆盖最近 35 天。备份桶和附件桶分别开启版本控制，限制删除历史版本，密钥另行加密保管。验证实际可恢复范围，包括最早可用全备、连续 WAL 和附件版本。演练备份过期、归档中断、磁盘不足和告警送达。模板的两条备份告警需要另接通知渠道。
+pgBackRest 周一全备，其他日增量并持续归档 WAL，备份加密，目标覆盖最近 35 天。备份桶和附件桶分别开启版本控制，限制删除历史版本，密钥另行加密保管。附件桶另设一条生命周期规则：被删除或覆盖的历史版本 35 天后清除，和数据库备份同时过期，注销企业才算清干净。验证实际可恢复范围，包括最早可用全备、连续 WAL 和附件版本。演练备份过期、归档中断、磁盘不足和告警送达。模板的两条备份告警需要另接通知渠道。
 
 误删单户时在隔离环境按时间点恢复当时的集群，再按[单企业恢复流程](/decisions/tenant/)只替换目标企业。每季度以及升级、扩容后重做演练。按[上线清单](/verify/gates/)记录实测结果，单机与双机降级期间不承诺零丢失。

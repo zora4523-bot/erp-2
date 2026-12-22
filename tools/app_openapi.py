@@ -149,6 +149,7 @@ NAMES = {
     "GET /api/export/sales": "导出销售统计",
     "GET /api/export/profit": "导出经营利润",
     "GET /api/export/statement/{ref}": "导出对账单",
+    "GET /api/export/all": "老板导出全部数据，每张表一个 CSV 外加图片，打成压缩包",
     "GET /api/vendor/companies": "厂商后台：企业列表",
     "POST /api/vendor/companies": "厂商后台：开通企业",
     "GET /api/vendor/companies/{ref}": "厂商后台：一家企业的情况",

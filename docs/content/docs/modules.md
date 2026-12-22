@@ -45,11 +45,13 @@ type: docs
 | `erp/ops_governance.py` | 运营后台：续期、改席位等[企业变更](/docs/saas/)、更正金额、用户管理、更换手机号、操作审计。提交编号和审计脱敏也在这里 |
 | `erp/ops_ledger.py` | 运营后台：跨企业的变更台账、登记金额合计和 Excel 导出 |
 | `erp/ops_config.py` | 运营后台概览和软件配置，以及公开给客户页面的 `/api/public/info` |
-| `erp/move.py` | 把一家企业整个拷到另一个业务库，或从备份库拷回来 |
-| `erp/storage.py` | 图片存取：对象存储，或本机文件夹 |
+| `erp/move.py` | 把一家企业整个拷到另一个业务库，或从备份库拷回来。按外键顺序列表、清空一家也在这里，注销时共用 |
+| `erp/archive.py` | [导出全部数据](/docs/saas/#注销)：逐表转成中文表头的 CSV，边读边压缩，带上图片。新表要在这里起中文名，否则测试不过 |
+| `erp/purge.py` | [注销企业和个人账号](/docs/saas/#注销)，只能从命令行执行 |
+| `erp/storage.py` | 图片存取和按企业清除：对象存储，或本机文件夹 |
 | `erp/bundles.py` | [远程下发](/docs/remote/)的页面版本：校验上传的包，解包到本机，按企业挑版本，发 `/b/` 下的文件 |
 | `erp/demo.py` | 示例企业和示例单据 |
-| `erp/migrations/` | 平台库和业务库的建表脚本，按编号执行。平台库含 `0005_ops_governance.sql`（操作审计、变更台账，企业的用途、订阅类型和版本，账号封禁）、`0006_ops_config.sql`（软件配置和变更历史）、`0007_ops_sub_kind_backfill.sql`（历史试用企业回填 `sub_kind` 并允许 `plan` 流水）、`0008_ops_staff.sql`（`staff` 与 `staff_session` 表及 `erp_app` 最小权限）、`0009_ops_ledger_adjust.sql`（台账允许 `adjust` 更正，增加提交编号和内容指纹） |
+| `erp/migrations/` | 平台库和业务库的建表脚本，按编号执行。平台库含 `0005_ops_governance.sql`（操作审计、变更台账，企业的用途、订阅类型和版本，账号封禁）、`0006_ops_config.sql`（软件配置和变更历史）、`0007_ops_sub_kind_backfill.sql`（历史试用企业回填 `sub_kind` 并允许 `plan` 流水）、`0008_ops_staff.sql`（`staff` 与 `staff_session` 表及 `erp_app` 最小权限）、`0009_ops_ledger_adjust.sql`（台账允许 `adjust` 更正，增加提交编号和内容指纹）、`0011_company_close.sql`（企业可以是已注销，软件配置加两个协议网址）。`0010` 留给 Windows 客户端 |
 
 ## 手机 App `apps/mobile`
 
@@ -85,7 +87,8 @@ Capacitor 9 的工程，只是个壳：把 `apps/web` 打包好的页面装进�
 | `mobile.tsx` | 页面中的扫码按钮和待办提醒开关 |
 | `face.ts` | 面容 ID 登录的开启、关闭，改密码后换新钥匙，密码登录后问要不要开 |
 | `update.ts` | [远程下发](/docs/remote/)：看服务器说该用哪一版，网页找时机刷新，App 下载、试用、跑通才固定，失败退回 |
-| `info.ts`、`support.tsx` | 读运营后台填的软件名称、客服、帮助链接和公告，显示在登录页、公告条和到期提醒里 |
+| `info.ts`、`support.tsx` | 读运营后台填的软件名称、客服、帮助链接、公告和协议网址，显示在登录页、公告条和到期提醒里；登录前请人勾选同意协议 |
+| `outside.tsx` | 页面以外的三件事：拨号、用浏览器打开网址、在这台设备上记一笔。鸿蒙用自己的同名文件替换 |
 | `session.tsx` | 当前账号、企业、权限，以及零点刷新“今天” |
 | `ui.tsx` | 通用部件：选择框（手机上是从底部弹出的列表）、对话框、提示 |
 | `format.ts` | 金额、数量、日期的显示 |
@@ -129,6 +132,7 @@ Capacitor 9 的工程，只是个壳：把 `apps/web` 打包好的页面装进�
 | `test_queries.py` | 所有查询接口的所有筛选条件都试一遍，新接口会自动加入 |
 | `test_load.py` | 很多人同时用：不超卖、不重复开单、不卡死，账始终对得上 |
 | `test_move.py` | 搬家、从备份找回一家、图片放对象存储 |
+| `test_archive.py`、`test_purge.py` | 导出全部数据、注销企业和个人账号 |
 | `test_sheets.py` | Excel 导入导出，以及算钱用的小函数 |
 | `test_acceptance_batches.py`、`test_tracking.py` | 批次、效期、串码、副数量、调拨、盘点及组装拆卸 |
 | `test_business.py`、`test_directory.py` | 文字开单、单号、资料和数据范围 |
@@ -162,4 +166,4 @@ Capacitor 9 的工程，只是个壳：把 `apps/web` 打包好的页面装进�
 - 新的钱的单：在 `rules.py` 的 `CASHES` 里登记，记账写在 `engine.py`。
 - 新的权限：加进 `rules.py` 的 `PERMS`，再决定哪些岗位默认带上。页面按权限显示菜单。
 - 新的报表：写在 `reports.py`，只读已审核的单据和流水，不另存一份数字。
-- 新的表或字段：在 `migrations/biz/` 新增脚本。新明细表用 `company` 隔离，企业主表用 `tenant.id`。启用 RLS，逐表授予 `erp_app` 最小权限，核对外键复制顺序和[恢复测试](/verify/labs/)。
+- 新的表或字段：在 `migrations/biz/` 新增脚本。新明细表用 `company` 隔离，企业主表用 `tenant.id`。启用 RLS，逐表授予 `erp_app` 最小权限，核对外键复制顺序和[恢复测试](/verify/labs/)。指向大表的外键要有对应索引，否则恢复和注销时每删一行都要扫整张表。

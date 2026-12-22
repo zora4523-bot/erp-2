@@ -59,7 +59,7 @@ export type CompanyActionKind =
 export type CompanyFilterScope = 'customer' | 'test' | 'demo' | 'trial' | 'all'
 
 /** 与概览数字同一口径，服务端 ops_config.COMPANY_STATUS 是唯一定义 */
-export type CompanyStatus = 'active' | 'expiring' | 'expired' | 'frozen' | 'stuck'
+export type CompanyStatus = 'active' | 'expiring' | 'expired' | 'frozen' | 'stuck' | 'closed'
 
 export interface VendorOverview {
   today: string
@@ -102,7 +102,7 @@ export interface VendorCompany {
   sub_kind: CompanySubKind
   version: number
   created_at: string
-  /** opening 表示已登记、业务库还没开好 */
+  /** opening 表示已登记、业务库还没开好；closed 表示已经注销，业务数据都清掉了 */
   state: string
   /** 超过 10 分钟还没开完账 */
   opening_stuck: boolean

@@ -1,10 +1,12 @@
 """附件放在哪里。正式环境放对象存储，几台程序主机看到的是同一份；没填桶名时放本机文件夹，只适合自己试。
 
 名字由程序随机生成，写进去就不改也不删，所以数据库退回到任何时刻，记录里的附件都还在。
+只有注销企业时才整家删掉。
 """
 import asyncio
 import logging
 import secrets
+from concurrent.futures import ThreadPoolExecutor
 from functools import cache
 
 from . import config
@@ -62,3 +64,34 @@ async def save(company: int, body: bytes, kind: str) -> str:
 
 async def load(company: int, name: str) -> bytes | None:
     return await _run(_get, f"{company}/{name}")
+
+
+def _names(company: int) -> list[str]:
+    if config.S3_BUCKET:
+        pages = _s3().get_paginator("list_objects_v2").paginate(Bucket=config.S3_BUCKET, Prefix=f"{company}/")
+        return [x["Key"] for page in pages for x in page.get("Contents", [])]
+    folder = config.FILES_DIR / str(company)
+    return [f"{company}/{p.name}" for p in folder.iterdir()] if folder.is_dir() else []
+
+
+def _drop(key: str):
+    if config.S3_BUCKET:
+        _s3().delete_object(Bucket=config.S3_BUCKET, Key=key)
+    else:
+        (config.FILES_DIR / key).unlink(missing_ok=True)
+
+
+def tally(company: int) -> int:
+    """这家企业一共存了多少个附件。"""
+    return len(_names(company))
+
+
+def wipe(company: int) -> int:
+    """注销企业时删掉它的全部附件。要有列出和删除的权限；一个一个删，阿里云的批量删除要另算校验值。"""
+    names = _names(company)
+    with ThreadPoolExecutor(8) as pool:
+        for _ in pool.map(_drop, names):
+            pass
+    if not config.S3_BUCKET and (folder := config.FILES_DIR / str(company)).is_dir():
+        folder.rmdir()
+    return len(names)
