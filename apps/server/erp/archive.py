@@ -298,13 +298,13 @@ async def everything(w: Work, files: bool = True):
                 raise Stop(413, "数据比较多，网页上导不完。请联系客服，由后台帮你导出") from e
             raise
     await w.log("导出全部数据", "", f"{total} 行，图片 {len(wanted)} 张" if files else f"{total} 行，没有选图片")
+    out.to = io.BytesIO()       # 剩下的写在内存里，边写边发。下载到一半断开时，压缩包的结尾也写在这里，不会去碰关掉的文件
 
     async def body():
         with file:
             file.seek(0)
             while part := await asyncio.to_thread(file.read, PIECE):
                 yield part
-            out.to = io.BytesIO()
             async for _ in pictures(box, w.company, wanted):
                 yield out.to.getvalue()
                 out.to = io.BytesIO()

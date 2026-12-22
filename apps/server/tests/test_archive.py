@@ -1,6 +1,8 @@
 """导出全部数据：老板在网页上导，运维用命令行导，内容要全、只有自己家的。"""
 import asyncio
 import csv
+import datetime as dt
+import gc
 import io
 import os
 import subprocess
@@ -10,6 +12,7 @@ import unittest
 import uuid
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import asyncpg
@@ -185,6 +188,29 @@ class Archive(unittest.TestCase):
         self.assertEqual((e.exception.status, "联系客服" in e.exception.body["error"]), (413, True))
         self.assertIsNone(export(s).testzip())         # 上一次没打完，不影响下一次
         self.assertEqual([r["action"] for r in s.get("/logs")["rows"]].count("导出全部数据"), 1)
+
+    def test_a_cut_download_ends_quietly(self):
+        """还没开始下载、下载到一半就断开：临时文件收掉，日志里不留下看着像故障的报错。"""
+        s, noise = self.filled(), []
+
+        async def go():
+            conn = await asyncpg.connect(DB.url("erp_app", "biz0"))
+            try:
+                async with conn.transaction():
+                    await conn.fetchrow("SELECT * FROM enter($1, $2)", s.id, s.account)
+                    w = SimpleNamespace(me={"role": "owner", "tenant_name": "演练", "name": "老板"}, db=conn, company=s.id, today=dt.date.today(), log=mock.AsyncMock())
+                    for pieces in (0, 1):
+                        body = (await archive.everything(w)).body_iterator
+                        for _ in range(pieces):
+                            self.assertTrue(await anext(body))
+                        await body.aclose()
+                        del body
+                        gc.collect()
+            finally:
+                await conn.close()
+        with mock.patch.object(sys, "unraisablehook", lambda x: noise.append(str(x.exc_value))), mock.patch.object(archive, "PIECE", 100):
+            asyncio.run(go())
+        self.assertEqual(noise, [])
 
     def test_queries_do_not_slow_down_quadratically(self):
         """行级隔离的条件会让数据库把单据估成一行、选中嵌套循环，20 万张单就导不完。直接看执行计划，不靠计时。"""
