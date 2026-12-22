@@ -61,8 +61,12 @@ def exercise(driver, shop):
         driver.wait('存草稿','button')
         # Include input overhead, the driver's settling pause and OS accessibility polling.
         def wait_amount(total):
-            for _ in range(8):
+            tries, begun = 8, time.monotonic()
+            while tries:
                 driver.refresh()
+                if driver.partial(begun):
+                    continue
+                tries -= 1
                 # ArkWeb can expose the currency sign and the number as two adjacent text nodes.
                 visible = [label.replace(',', '').replace(' ', '') for label,_,box in driver.nodes
                            if box[3] - box[1] > 16 and label.strip()]
@@ -73,7 +77,10 @@ def exercise(driver, shop):
             raise RuntimeError('Updated order total not visible')
 
         wait_amount(1500)
+        # 含系统读取控件和截屏的时间，不是页面本身的打开速度。partialReads 是其中读不全的次数。
         checks['observedOpenMs'] = round(1000*(time.monotonic()-started))
+        checks['partialReads'] = driver.partials
+        assert checks['observedOpenMs'] < 45000
         driver.record('editor','编辑页合计 1,500 元')
         for change in range(1,6):
             driver.press(driver.wait('增加','button'))

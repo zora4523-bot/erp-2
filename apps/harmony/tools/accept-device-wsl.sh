@@ -14,11 +14,9 @@ hap=$(realpath "$1")
 out=$(realpath -m "$2")
 matrix=$(realpath "$3")
 [[ $out =~ ^/mnt/[a-z]/.+ && $hap =~ ^/mnt/[a-z]/.+ ]] || { echo 'Use Windows-mounted paths for HAP and results'; exit 2; }
-# 模拟器可能和别的项目共用。有设备测试在跑时装包、启动都会盖住对方的页面，造成对方误报失败。
-if pgrep -af 'hdc(\.exe)? .*(aa test|[^a-z]install )' >&2; then
-  echo 'Another device test is using an emulator. Wait for it to finish.' >&2
-  exit 3
-fi
+# 测试机可能和别的项目共用。同一台模拟器上有设备测试在跑时，装包、启动会盖住对方的页面，造成误报失败。
+# 要同时测试，请另开一台模拟器，用 ERP_HARMONY_EMULATOR 指定。
+bash "$app/tools/emulator-free.sh" "$target"
 export PYTHONDONTWRITEBYTECODE=1
 python3 -c 'from PIL import Image'
 curl -fsS --max-time 5 --noproxy "*" -i http://127.0.0.1:18084/api/open | grep -i '^x-erp-fixture: harmony-disposable[[:space:]]*$'

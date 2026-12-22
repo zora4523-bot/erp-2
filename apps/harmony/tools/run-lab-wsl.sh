@@ -20,7 +20,7 @@ model=$(target_hdc shell 'param get const.product.model' | tr -d '\r')
 [[ $model =~ ^[[:blank:]]*emulator[[:blank:]]*$ ]] || { echo "Use the dedicated HarmonyOS emulator only."; exit 1; }
 bundle=com.erp2.harmony.integration.lab
 if [[ "${1:-}" == "--start" ]]; then
-  if pgrep -af 'hdc(\.exe)? .*aa test' >&2; then echo 'Another device test is using an emulator. Wait for it to finish.' >&2; exit 3; fi
+  bash apps/harmony/tools/emulator-free.sh "$target"
   report=$(target_hdc shell "bm dump -n $bundle")
   if [[ "$report" != *"$bundle"* || "$report" != *'"updateTime"'* ]]; then
     echo "Install the matching debug lab HAP before using --start."

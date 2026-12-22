@@ -41,6 +41,8 @@ ERRORS = ('请求处理失败', '没有这个页面', '没有权限', '请求无
 
 class Driver:
     expected_errors = ()
+    hollow = False      # 控件树里网页容器是空的
+    partials = 0
 
     def __init__(self, opts):
         self.opts = opts
@@ -90,6 +92,7 @@ class Driver:
         text = self.shell('uitest dumpLayout -b ' + BUNDLE + ' -p ' + path + ' >/dev/null && cat ' + path + '; rm -f ' + path)
         self.nodes = []
         self.area = None
+        self.hollow = False
         try:
             tree = json.loads(text)
         except ValueError:
@@ -103,6 +106,7 @@ class Driver:
                 kind = info.get('type','')
                 if kind == 'Web' and label == 'resource://rawfile/index.html':
                     self.area = bounds
+                    self.hollow = not self.labelled(item)
                 if label in ERRORS and label not in self.expected_errors:
                     raise RuntimeError('Unexpected app state: ' + label)
                 self.nodes.append((label, kind, bounds))
@@ -116,11 +120,33 @@ class Driver:
                 return bounds
         return None
 
+    def labelled(self, item):
+        return any(child['attributes'].get('text','').strip() or self.labelled(child) for child in item.get('children',[]))
+
+    def partial(self, started):
+        # 五百行长单时，系统读取控件偶尔只交回空的网页容器，画面却是完整的。截屏确认有画面，才不计入次数。
+        # 空白页、黑屏和没有截屏的运行照常计数。一次等待最多宽限 30 秒，次数写进结果。
+        if not self.hollow or not self.opts.screens or time.monotonic() - started > 30:
+            return False
+        from frames import brightness, visible
+        image = self.out / 'partial.jpeg'
+        try:
+            self.capture(image)
+            if not visible(brightness(image)):
+                return False
+        finally:
+            image.unlink(missing_ok=True)
+        self.partials += 1
+        return True
+
     def wait(self, text, kind=None):
-        for _ in range(8):
+        tries, started = 8, time.monotonic()
+        while tries:
             self.refresh()
             if self.area and self.find(text, kind):
                 return self.find(text,kind)
+            if not self.partial(started):
+                tries -= 1
             time.sleep(0.32)
         raise RuntimeError('Expected control missing: ' + text)
 
@@ -137,30 +163,33 @@ class Driver:
     def key_back(self):
         self.action('keyEvent Back')
 
+    def capture(self, target):
+        path = TEMP + '.jpeg'
+        try:
+            self.shell('snapshot_display -f ' + path)
+            destination = str(target)
+            if self.opts.hdc.endswith('.exe') and str(self.out).startswith('/mnt/'):
+                destination = subprocess.check_output(['wslpath','-w',destination],text=True).strip()
+            self.hdc('file','recv',path,destination)
+            if not target.is_file() or target.stat().st_size < 2048:
+                raise RuntimeError('Image capture failed')
+        finally:
+            self.shell('rm -f ' + path)
+
     def record(self, tag, title):
         if not self.area:
             raise RuntimeError('Lost the trusted Web container')
         result = dict(screen=tag, expected=title)
         if self.opts.screens:
             image = tag + '.jpeg'
-            path = TEMP + '.jpeg'
-            try:
-                self.shell('snapshot_display -f ' + path)
-                target = self.out / image
-                destination = str(target)
-                if self.opts.hdc.endswith('.exe') and str(self.out).startswith('/mnt/'):
-                    destination = subprocess.check_output(['wslpath','-w',destination],text=True).strip()
-                self.hdc('file','recv',path,destination)
-                if not target.is_file() or target.stat().st_size < 2048:
-                    raise RuntimeError('Image capture failed')
-                # The accessibility tree can be healthy while the emulator still displays a black Web.
-                # Keep the failed capture and stop before sending another input.
-                from frames import brightness, visible
-                if not visible(brightness(target)):
-                    raise RuntimeError('Blank or dark frame: ' + image)
-                result['image'] = image
-            finally:
-                self.shell('rm -f ' + path)
+            target = self.out / image
+            self.capture(target)
+            # The accessibility tree can be healthy while the emulator still displays a black Web.
+            # Keep the failed capture and stop before sending another input.
+            from frames import brightness, visible
+            if not visible(brightness(target)):
+                raise RuntimeError('Blank or dark frame: ' + image)
+            result['image'] = image
         self.steps.append(result)
         print('PASS', tag, title, flush=True)
         self.save(False)
@@ -236,6 +265,8 @@ class Driver:
             title = label + '单' if tag in DOCS and not label.endswith('单') else HEADINGS.get(tag, label)
             self.wait(title, 'heading')
             self.record(tag,title)
+            if tag == 'opening':
+                self.key_back()      # 期初库存直接进开单页，没有底栏
             if tag in DOCS:
                 self.press(self.find('新开','link') or self.wait('新开','link'))
                 self.wait('新开'+title, 'heading')
