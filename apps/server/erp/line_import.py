@@ -336,6 +336,28 @@ def _strip_zero(s: str) -> str:
     return s.lstrip("0") or "0"
 
 
+def barcode_owners(goods: dict[int, dict], unit_rows) -> dict[str, dict[int, str | None]]:
+    """条码 → {商品: 大单位名，基本单位的条码记 None}。允许重码的企业里一个条码能对上几个商品，一个都不能丢。"""
+    found: dict[str, dict[int, str | None]] = {}
+    for p in goods.values():
+        if p["barcode"]:
+            found.setdefault(p["barcode"], {})[p["id"]] = None
+    for u in unit_rows:
+        if u["barcode"] and u["product"] in goods:
+            found.setdefault(u["barcode"], {})[u["product"]] = u["name"]
+    return found
+
+
+def in_use(hits: dict[int, str | None], goods: dict[int, dict]) -> dict[int, str | None]:
+    """几个商品同一个条码时只看在用的，和扫码开单一样；全停用了就照原样，好说明是停用。"""
+    return {pid: unit for pid, unit in hits.items() if goods[pid]["active"]} or hits
+
+
+def shared_barcode(value: str, hits, goods) -> str:
+    names = "、".join(goods[pid]["name"] for pid in list(hits)[:3])
+    return f"条码“{value}”用在了多个商品上（{names}），存在歧义，请填写商品编号"
+
+
 @route(
     router,
     "GET",
@@ -494,26 +516,18 @@ async def preview(
     )
     units_by_prod: dict[int, list[dict]] = {}
     units_by_pair: dict[tuple[int, str], dict] = {}
-    by_code: dict[str, dict] = {}
-    by_base_bar: dict[str, dict] = {}
-    by_unit_bar: dict[str, tuple[dict, dict]] = {}
-    for p in goods.values():
-        if p["code"]:
-            by_code[p["code"]] = p
-        if p["barcode"]:
-            by_base_bar[p["barcode"]] = p
+    by_code = {p["code"]: p for p in goods.values() if p["code"]}
+    by_bar = barcode_owners(goods, unit_rows)
     for u in unit_rows:
         ud = dict(u)
         units_by_prod.setdefault(ud["product"], []).append(ud)
         units_by_pair[(ud["product"], ud["name"])] = ud
-        if ud["barcode"] and ud["product"] in goods:
-            by_unit_bar[ud["barcode"]] = (goods[ud["product"]], ud)
 
     # 检测未匹配的全数字编号/条码是否疑似被 Excel 去掉前导零
     unmatched_digits = {
         _strip_zero(k_val)
         for k_val in all_keys
-        if k_val.isdigit() and k_val not in by_code and k_val not in by_base_bar and k_val not in by_unit_bar
+        if k_val.isdigit() and k_val not in by_code and k_val not in by_bar
     }
     zero_hints: dict[str, list[str]] = {}
     if unmatched_digits:
@@ -579,12 +593,8 @@ async def preview(
             val = item["key"]
             if val:
                 c_hit = by_code.get(val)
-                b_hit = by_base_bar.get(val)
-                u_hit = by_unit_bar.get(val)
-                prods: dict[int, dict] = {}
-                for p in (c_hit, b_hit, u_hit[0] if u_hit else None):
-                    if p is not None:
-                        prods[p["id"]] = p
+                hits = in_use(by_bar.get(val, {}), goods)
+                prods = {pid: goods[pid] for pid in hits} | ({c_hit["id"]: c_hit} if c_hit else {})
                 if not prods:
                     code_err, msg = not_found_msg(val, "编号或条码")
                     row_errs.append(("code_or_barcode", code_err, msg))
@@ -593,34 +603,33 @@ async def preview(
                     row_errs.append(("code_or_barcode", "ambiguous", f"编号或条码“{val}”同时匹配多个商品（{names}），存在歧义，请改用明确编号或分列填写"))
                 else:
                     matched_prod = next(iter(prods.values()))
-                    if c_hit and u_hit and not item["unit"]:
-                        row_errs.append(("unit", "ambiguous", f"编号或条码“{val}”同时匹配“{matched_prod['name']}”的商品编号和大单位“{u_hit[1]['name']}”条码，请明确填写单位"))
-                    elif u_hit and not c_hit:
-                        implied_unit = u_hit[1]["name"]
-                        matched_big_unit = u_hit[1]["name"]
+                    big = hits.get(matched_prod["id"])
+                    if c_hit and big and not item["unit"]:
+                        row_errs.append(("unit", "ambiguous", f"编号或条码“{val}”同时匹配“{matched_prod['name']}”的商品编号和大单位“{big}”条码，请明确填写单位"))
+                    elif big and not c_hit:
+                        implied_unit = matched_big_unit = big
                     else:
                         implied_unit = matched_prod["unit"]
         else:
             c_val, b_val = item["code"], item["barcode"]
             c_hit = by_code.get(c_val) if c_val else None
-            b_hit = by_base_bar.get(b_val) if b_val else None
-            u_hit = by_unit_bar.get(b_val) if b_val else None
+            hits = by_bar.get(b_val, {}) if b_val else {}
+            if c_hit is None:
+                hits = in_use(hits, goods)
             if c_val and c_hit is None:
                 code_err, msg = not_found_msg(c_val, "商品编号")
                 row_errs.append(("code", code_err, msg))
-            if b_val and b_hit is None and u_hit is None:
+            if b_val and not hits:
                 code_err, msg = not_found_msg(b_val, "条码")
                 row_errs.append(("barcode", code_err, msg))
-            bar_prod = b_hit or (u_hit[0] if u_hit else None)
-            if c_hit and bar_prod and c_hit["id"] != bar_prod["id"]:
+            if c_hit and hits and c_hit["id"] not in hits:
                 row_errs.append(("barcode", "ambiguous", f"商品编号“{c_val}”与条码“{b_val}”不是同一个商品，存在歧义"))
-            elif c_hit or bar_prod:
-                matched_prod = c_hit or bar_prod
-                if u_hit:
-                    implied_unit = u_hit[1]["name"]
-                    matched_big_unit = u_hit[1]["name"]
-                else:
-                    implied_unit = matched_prod["unit"]
+            elif not c_hit and len(hits) > 1:
+                row_errs.append(("barcode", "ambiguous", shared_barcode(b_val, hits, goods)))
+            elif c_hit or hits:
+                matched_prod = c_hit or goods[next(iter(hits))]
+                matched_big_unit = hits.get(matched_prod["id"])
+                implied_unit = matched_big_unit or matched_prod["unit"]
 
         final_unit = None
         factor = Decimal(1)

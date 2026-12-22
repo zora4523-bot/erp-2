@@ -412,6 +412,36 @@ class ExchangeImportTest(unittest.TestCase):
         self.assertEqual(r_p1["rows"][0]["product"]["id"], p1)
         self.assertEqual(self.snapshot(s.id), before)
 
+    def test_shared_barcode_is_never_guessed(self):
+        """开了“允许不同商品条码重复”以后，一个条码对得上几个商品就要停下来问，不能挑最后一个。"""
+        s = Shop("重码兑换")
+        c = s.party("customer", "客户甲")
+        s.put("/settings", dict(duplicate_barcode=True))
+        first = s.product("旧包装", code="A1", barcode="6900000000017", unit="瓶")
+        second = s.product("新包装", code="A2", barcode="6900000000017", unit="瓶",
+                           units=[{"name": "箱", "factor": "12", "barcode": "6900000000024"}])
+        s.product("礼盒", code="A3", barcode="6900000000024", unit="盒")
+        for bar, names in (("6900000000017", ("旧包装", "新包装")), ("6900000000024", ("新包装", "礼盒"))):
+            for head in ("商品编号或条码*", "条码"):
+                res = self.preview(s, make_xlsx((head, "数量*", "每件兑换积分*"), (bar, 1, 10)), warehouse=s.wh, party=c)
+                self.assertFalse(res["ok"], (head, bar, res["rows"]))
+                self.assertEqual((res["errors"][0]["row"], res["errors"][0]["code"]), (2, "ambiguous"))
+                for name in names:
+                    self.assertIn(name, res["errors"][0]["message"])
+        for code, product in (("A1", first), ("A2", second)):
+            res = self.preview(s, make_xlsx(("商品编号", "条码", "数量*", "每件兑换积分*"), (code, "6900000000017", 1, 10)), warehouse=s.wh, party=c)
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(res["rows"][0]["product"]["id"], product)
+        # 写明的是大单位条码，仍按“只能用基本单位”拒绝
+        res = self.preview(s, make_xlsx(("商品编号", "条码", "数量*", "每件兑换积分*"), ("A2", "6900000000024", 1, 10)), warehouse=s.wh, party=c)
+        self.assertEqual(res["errors"][0]["code"], "non_base_unit")
+        # 旧包装停用以后，这个条码就只剩新包装在用，直接认出来
+        s.put(f"/products/{first}", dict(name="旧包装", code="A1", barcode="6900000000017", unit="瓶", active=False))
+        for head in ("商品编号或条码*", "条码"):
+            res = self.preview(s, make_xlsx((head, "数量*", "每件兑换积分*"), ("6900000000017", 1, 10)), warehouse=s.wh, party=c)
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(res["rows"][0]["product"]["id"], second)
+
     def test_limits_and_malformed_files(self):
         """校验 remaining 上限、单据 500 行上限、5000 行上限、8MB/200MB 防护及损坏/缺列文件。"""
         s = Shop("兑换上限测试")

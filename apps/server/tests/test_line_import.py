@@ -329,6 +329,42 @@ class LineImportTest(unittest.TestCase):
         self.assertIn("盘点单", res_count_dup["errors"][0]["message"])
         self.assertEqual(p1, res_count_ok["rows"][0]["product"]["id"])
 
+    def test_shared_barcode_is_never_guessed(self):
+        """开了“允许不同商品条码重复”以后，一个条码对得上几个商品就要停下来问，不能挑最后一个。"""
+        s = Shop("重码开单")
+        s.put("/settings", dict(duplicate_barcode=True))
+        first = s.product("旧包装", code="A1", barcode="6900000000017", unit="瓶", trade_price="5")
+        second = s.product("新包装", code="A2", barcode="6900000000017", unit="瓶", trade_price="5",
+                           units=[{"name": "箱", "factor": "12", "barcode": "6900000000024"}])
+        third = s.product("礼盒", code="A3", unit="盒", trade_price="5",
+                          units=[{"name": "提", "factor": "6", "barcode": "6900000000024"}])
+        for bar, names in (("6900000000017", ("旧包装", "新包装")), ("6900000000024", ("新包装", "礼盒"))):
+            for head in ("商品编号或条码*", "条码"):
+                res = self.preview(s, make_xlsx((head, "数量*"), (bar, 1)), type="sale", warehouse=s.wh)
+                self.assertFalse(res["ok"], (head, bar, res["rows"]))
+                self.assertEqual((res["errors"][0]["row"], res["errors"][0]["code"]), (2, "ambiguous"))
+                for name in names:
+                    self.assertIn(name, res["errors"][0]["message"])
+        # 编号和条码都写了就能分清，单位也跟着这个商品走
+        both = ("商品编号", "条码", "数量*")
+        for code, bar, product, unit in (
+            ("A1", "6900000000017", first, "瓶"), ("A2", "6900000000017", second, "瓶"),
+            ("A2", "6900000000024", second, "箱"), ("A3", "6900000000024", third, "提"),
+        ):
+            res = self.preview(s, make_xlsx(both, (code, bar, 1)), type="sale", warehouse=s.wh)
+            self.assertTrue(res["ok"], res)
+            self.assertEqual((res["rows"][0]["product"]["id"], res["rows"][0]["unit"]), (product, unit))
+        res = self.preview(s, make_xlsx(both, ("A3", "6900000000017", 1)), type="sale", warehouse=s.wh)
+        self.assertIn("不是同一个商品", res["errors"][0]["message"])
+        # 旧包装停用以后，这个条码就只剩新包装在用，和扫码开单一样直接认出来；指名要停用的那个，仍说它停用了
+        s.put(f"/products/{first}", dict(name="旧包装", code="A1", barcode="6900000000017", unit="瓶", trade_price="5", active=False))
+        for head in ("商品编号或条码*", "条码"):
+            res = self.preview(s, make_xlsx((head, "数量*"), ("6900000000017", 1)), type="sale", warehouse=s.wh)
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(res["rows"][0]["product"]["id"], second)
+        res = self.preview(s, make_xlsx(both, ("A1", "6900000000017", 1)), type="sale", warehouse=s.wh)
+        self.assertEqual(res["errors"][0]["code"], "inactive")
+
     def test_only_one_sheet_and_no_extra_formula(self):
         shop = Shop("表格范围")
         book = Workbook()

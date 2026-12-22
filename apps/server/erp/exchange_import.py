@@ -202,25 +202,16 @@ async def preview(
         else []
     )
     aux_units_by_prod: dict[int, set[str]] = {}
-    by_code: dict[str, dict] = {}
-    by_base_bar: dict[str, dict] = {}
-    by_unit_bar: dict[str, tuple[dict, dict]] = {}
-    for p in goods.values():
-        if p["code"]:
-            by_code[p["code"]] = p
-        if p["barcode"]:
-            by_base_bar[p["barcode"]] = p
+    by_code = {p["code"]: p for p in goods.values() if p["code"]}
+    by_bar = line_import.barcode_owners(goods, unit_rows)
     for u in unit_rows:
-        ud = dict(u)
-        aux_units_by_prod.setdefault(ud["product"], set()).add(ud["name"])
-        if ud["barcode"] and ud["product"] in goods:
-            by_unit_bar[ud["barcode"]] = (goods[ud["product"]], ud)
+        aux_units_by_prod.setdefault(u["product"], set()).add(u["name"])
 
     # 检测未匹配的全数字编号/条码是否疑似被表格去掉前导零
     unmatched_digits = {
         _strip_zero(k_val)
         for k_val in all_keys
-        if k_val.isdigit() and k_val not in by_code and k_val not in by_base_bar and k_val not in by_unit_bar
+        if k_val.isdigit() and k_val not in by_code and k_val not in by_bar
     }
     zero_hints: dict[str, list[str]] = {}
     if unmatched_digits:
@@ -270,12 +261,9 @@ async def preview(
             val = item["key"]
             if val:
                 c_hit = by_code.get(val)
-                b_hit = by_base_bar.get(val)
-                u_hit = by_unit_bar.get(val)
-                prods: dict[int, dict] = {}
-                for p in (c_hit, b_hit, u_hit[0] if u_hit else None):
-                    if p is not None:
-                        prods[p["id"]] = p
+                hits = line_import.in_use(by_bar.get(val, {}), goods)
+                prods = {pid: goods[pid] for pid in hits} | ({c_hit["id"]: c_hit} if c_hit else {})
+                big = next(iter(hits.values()), None)  # 下面只在对上一个商品时用
                 if not prods:
                     code_err, msg = not_found_msg(val, "编号或条码")
                     row_errs.append(("code_or_barcode", code_err, msg))
@@ -286,52 +274,54 @@ async def preview(
                         "ambiguous",
                         f"编号或条码“{val}”同时匹配多个商品（{names}），存在歧义，请改用明确编号或分列填写",
                     ))
-                elif u_hit and not c_hit and not b_hit:
-                    up_prod, up_unit = u_hit
+                elif big and not c_hit:
+                    up_prod = next(iter(prods.values()))
                     if not up_prod["active"]:
                         row_errs.append(("product", "inactive", f"商品“{up_prod['name']}”已停用，不能导入"))
                     row_errs.append((
                         "code_or_barcode",
                         "non_base_unit",
-                        f"条码“{val}”对应“{up_prod['name']}”的大单位（{up_unit['name']}），积分兑换仅支持基本单位（{up_prod['unit']}）",
+                        f"条码“{val}”对应“{up_prod['name']}”的大单位（{big}），积分兑换仅支持基本单位（{up_prod['unit']}）",
                     ))
                 else:
                     cand = next(iter(prods.values()))
-                    if c_hit and u_hit and not item["unit"]:
+                    if c_hit and big and not item["unit"]:
                         row_errs.append((
                             "unit",
                             "ambiguous",
-                            f"编号或条码“{val}”同时匹配“{cand['name']}”的商品编号和大单位“{u_hit[1]['name']}”条码，请明确填写基本单位“{cand['unit']}”",
+                            f"编号或条码“{val}”同时匹配“{cand['name']}”的商品编号和大单位“{big}”条码，请明确填写基本单位“{cand['unit']}”",
                         ))
                     else:
                         matched_prod = cand
         else:
             c_val, b_val = item["code"], item["barcode"]
             c_hit = by_code.get(c_val) if c_val else None
-            b_hit = by_base_bar.get(b_val) if b_val else None
-            u_hit = by_unit_bar.get(b_val) if b_val else None
+            hits = by_bar.get(b_val, {}) if b_val else {}
+            if c_hit is None:
+                hits = line_import.in_use(hits, goods)
             if c_val and c_hit is None:
                 code_err, msg = not_found_msg(c_val, "商品编号")
                 row_errs.append(("code", code_err, msg))
-            if b_val and b_hit is None and u_hit is None:
+            if b_val and not hits:
                 code_err, msg = not_found_msg(b_val, "条码")
                 row_errs.append(("barcode", code_err, msg))
-            if u_hit is not None:
-                up_prod, up_unit = u_hit
-                if c_hit and c_hit["id"] != up_prod["id"]:
-                    row_errs.append(("barcode", "ambiguous", f"商品编号“{c_val}”与条码“{b_val}”不是同一个商品，存在歧义"))
+            if c_hit and hits and c_hit["id"] not in hits:
+                row_errs.append(("barcode", "ambiguous", f"商品编号“{c_val}”与条码“{b_val}”不是同一个商品，存在歧义"))
+            elif not c_hit and len(hits) > 1:
+                row_errs.append(("barcode", "ambiguous", line_import.shared_barcode(b_val, hits, goods)))
+            elif c_hit or hits:
+                found = c_hit or goods[next(iter(hits))]
+                big = hits.get(found["id"])
+                if big is None:
+                    matched_prod = found
                 else:
-                    if not up_prod["active"]:
-                        row_errs.append(("product", "inactive", f"商品“{up_prod['name']}”已停用，不能导入"))
+                    if not found["active"]:
+                        row_errs.append(("product", "inactive", f"商品“{found['name']}”已停用，不能导入"))
                     row_errs.append((
                         "barcode",
                         "non_base_unit",
-                        f"条码“{b_val}”对应“{up_prod['name']}”的大单位（{up_unit['name']}），积分兑换仅支持基本单位（{up_prod['unit']}）",
+                        f"条码“{b_val}”对应“{found['name']}”的大单位（{big}），积分兑换仅支持基本单位（{found['unit']}）",
                     ))
-            elif c_hit and b_hit and c_hit["id"] != b_hit["id"]:
-                row_errs.append(("barcode", "ambiguous", f"商品编号“{c_val}”与条码“{b_val}”不是同一个商品，存在歧义"))
-            elif c_hit or b_hit:
-                matched_prod = c_hit or b_hit
 
         final_unit = None
         if matched_prod is not None:
