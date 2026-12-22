@@ -1,28 +1,42 @@
 """No device needed. Only reset a synthetic interrupted owner title on the isolated lab."""
 import unittest
-from device_terminal import edit_title
+from device_terminal import edit_title, reset
 
 BOX=(56,932,1260,1080)
 RESET=(56,2300,1260,2440)
 OPEN=(22,200,123,330)
+SAVE=(640,2480,1200,2620)
 
 
 class Prompt:
-    def __init__(self,initial, *, stuck=False,duplicate=False):
+    area=(0,140,1256,2700)
+
+    def __init__(self,initial, *, stuck=False,duplicate=False,below=0,wide=False):
         self.nodes=[(initial,'textField',BOX)]*(2 if duplicate else 1)
         self.stuck=stuck
+        self.below=below        # how far the end of the form still sits under the foot
+        self.wide=wide
         self.pressed=[]
+
+    def find(self,name,kind=None):
+        left,top,right,bottom=RESET
+        return {'保存':SAVE,'恢复默认':(56,2480,300,2620) if self.wide else None,
+                '恢复默认偏好':None if self.wide else (left,top+self.below,right,bottom+self.below)}.get(name)
+
+    def scroll(self,up=True):
+        self.below=max(0,self.below-900) if up else self.below
+
+    def tap(self,name):
+        self.pressed.append(self.find(name))
 
     def locate(self,labels,kinds=(),*,field=False):
         if field and labels==['本机窗口标题']:
             return BOX
-        if labels[0]=='恢复默认偏好':
-            return RESET
         assert labels[0]=='收银本机偏好'
         return OPEN
 
-    def wait(self,name,kind):
-        assert name=='保存' and kind=='button'
+    def wait(self,name,kind=None):
+        assert name in ('保存','已保存本机偏好','挂单')
 
     def press(self,box):
         self.pressed.append(box)
@@ -40,6 +54,17 @@ class PreviouslyStored(unittest.TestCase):
         screen=Prompt('SHOP320F')
         self.assertEqual(edit_title(screen,owner=True),BOX)
         self.assertEqual(screen.pressed,[OPEN,RESET])
+
+    def test_scrolls_clear_of_the_foot(self):
+        # The UI tree lists the button although the foot, with 取消 on its left, covers it.
+        screen=Prompt('DESK1234',below=210)
+        reset(screen)
+        self.assertEqual(screen.pressed,[OPEN,RESET,SAVE])
+
+    def test_wide_dialog_keeps_it_in_the_foot(self):
+        screen=Prompt('DESK1234',wide=True)
+        reset(screen)
+        self.assertEqual(screen.pressed,[OPEN,(56,2480,300,2620),SAVE])
 
     def test_unrelated_title(self):
         for previous in ['普通门店','SHOP320FSHOPD260','SHOPZZZZ','DESK1234']:

@@ -565,6 +565,36 @@ class ProductKits(unittest.TestCase):
         check(self, s1.id)
         check(self, s2.id)
 
+    def test_barcode_guard_takes_one_lock_per_company(self):
+        """条码再多也只占一把锁：导入、搬家和恢复会一次写上万个，占满锁表时整个库都报错。存商品互不等待，存套餐要等存完再核对。"""
+        s = self.setup_goods()
+        item = "INSERT INTO product(company, code, name, unit, barcode) VALUES ($1, $2::text, $2::text, '个', $2::text)"
+        kit = "INSERT INTO product_kit(company, code, name, barcode, trade_price, retail_price) VALUES ($1, $2::text, $2::text, $2::text, 1, 1)"
+
+        async def go():
+            a, b = [await asyncpg.connect(DB.url("postgres", "biz0")) for _ in range(2)]
+            try:
+                for c in (a, b):
+                    await c.execute("SELECT set_config('app.company', $1, false)", str(s.id))
+                async with a.transaction():
+                    await a.executemany(item, [(s.id, f"6920{n:08d}") for n in range(300)])
+                    self.assertEqual(await a.fetchval("SELECT count(*) FROM pg_locks WHERE pid = pg_backend_pid() AND locktype = 'advisory'"), 1)
+                    await asyncio.wait_for(b.execute(item, s.id, "692100000000"), 5)      # 别人照样存商品
+                    late = asyncio.create_task(b.execute(kit, s.id, "692000000007"))
+                    self.assertFalse((await asyncio.wait({late}, timeout=0.3))[0], "套餐要等商品存完")
+                with self.assertRaisesRegex(asyncpg.UniqueViolationError, "已经用在商品上"):
+                    await asyncio.wait_for(late, 5)
+                async with b.transaction():
+                    await b.execute(kit, s.id, "692200000000")
+                    late = asyncio.create_task(a.execute(item, s.id, "692200000000"))
+                    self.assertFalse((await asyncio.wait({late}, timeout=0.3))[0], "商品要等套餐存完")
+                with self.assertRaisesRegex(asyncpg.UniqueViolationError, "已经用在套餐上"):
+                    await asyncio.wait_for(late, 5)
+            finally:
+                await a.close()
+                await b.close()
+        asyncio.run(go())
+
 
 if __name__ == "__main__":
     unittest.main()

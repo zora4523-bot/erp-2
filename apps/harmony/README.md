@@ -143,6 +143,8 @@ tools\windows-build.cmd release --compile-only
 
 在普通测试服务上运行 `python3 -B -u tests/device_terminal.py --observe-reentry --hdc "$HDC" --target 127.0.0.1:5555 --out "$TERMINAL"` 和 `python3 -B tests/frames.py "$TERMINAL"`。先用老板和员工分别保存收银偏好，再把员工从管理员改为仅管理一个仓库的店长，重新启动并检查。最后分别复原设置，独立回读小票、兑换和资金。此次使用 `--observe-reentry` 额外保存未输入的登录画面。若首次重启失败，记录该次中断，脚本不再输入。仅在实测人员通过原生恢复页重新见到本应用空登录页后，才可在另一终端建立 `$TERMINAL/reentry/returned.ok` 继续另一阶段。程序还会独立核对安装批次、界面和像素。报告把手动恢复记录与直接成功分开。默认不带此参数，看到恢复页即中断。仅验证数据准备及角色变更时使用 `python3 -B tests/device_terminal.py --check`。
 
+登录前的客服、公告和协议要另启一套 `LAB_PUBLIC_INFO=1 bash tools/run-lab-wsl.sh`，它把运营后台的公开信息填成测试内容。运行 `python3 -B -u tests/device_info.py --hdc "$HDC" --target 127.0.0.1:5555 --out "$INFO"`：没勾选同意时不登录，协议只显示地址，勾选后能登录，应用不关不再问，重新打开后再问一次。这套服务要先勾选才能登录，不能用来跑其他设备组。
+
 另启一套 `LAB_DELAY_EXPORT=1 bash tools/run-lab-wsl.sh`。这个模式不能和待办观察或 503 测试同开。使用同一安装，在干净登录页运行 `python3 -B -u tests/device_delayed.py --hdc "$HDC" --target 127.0.0.1:5555 --out "$SLOW"` 与 `python3 -B tests/frames.py "$SLOW"`。服务日志仅保留两条路由与延迟毫秒数。独立取回两份系统保存的工作簿，核对摘要、单据号、客户、数量、金额和积分。
 
 ### 扫码、商品图及待办开关

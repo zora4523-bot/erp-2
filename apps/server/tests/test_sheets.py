@@ -320,6 +320,17 @@ class Sheets(unittest.TestCase):
         self.assertEqual(D(s.get("/stock")["qty"]), 240)
         check(self, s.id)
 
+    def test_only_sample_rows_are_skipped(self):
+        """备注里引用示例那句话的是正常数据，不能悄悄少导一行；以前的模板把整句写在备注里，照样跳过。"""
+        s = Shop()
+        quote = f"请删除“{SAMPLE}”提示"
+        head = ("商品名称*", "基本单位*", "备注", "货位")
+        raw = book(head, ("茶叶", "盒", quote, ""), ("牛奶", "盒", "", quote), ("农夫山泉", "瓶", SAMPLE, ""), (f"纯牛奶（{SAMPLE}）", "盒", "", ""))
+        self.assertEqual(s.call("POST", "/products/import", content=raw), {"count": 2})
+        self.assertCountEqual([p["name"] for p in s.get("/products")["rows"]], ["茶叶", "牛奶"])
+        raw = book(("名称*", "备注", "地址"), ("王记", quote, ""), ("李记", "", quote), ("王记超市", SAMPLE, ""))
+        self.assertEqual(s.call("POST", "/parties/import?kind=supplier", content=raw), {"count": 2})
+
     def test_template_without_optional_columns(self):
         """说明里让人把用不上的列整列删掉：删到只剩必填的，示例行仍然跳过，填上自己的照样能导。"""
         s = Shop()

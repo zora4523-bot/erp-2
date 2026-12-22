@@ -1,5 +1,6 @@
 """运行时软件配置与轻量平台运营概览：仅访问平台库，不遍历业务库。"""
 import datetime as dt
+import ipaddress
 import re
 from typing import Annotated
 from urllib.parse import urlsplit
@@ -41,6 +42,16 @@ MAX_LENGTHS = {
 }
 
 
+def _host(name: str | None) -> bool:
+    """浏览器认不认这个主机名，写法不对抛 ValueError。末段是数字的，浏览器只当 IP 看。"""
+    if name and ":" in name:
+        return bool(ipaddress.IPv6Address(name))
+    ascii_name = (name or "").encode("idna")      # 中文域名先换成 xn-- 开头的写法
+    if re.fullmatch(rb"\d+|0x[\da-f]*", ascii_name.removesuffix(b".").rsplit(b".", 1)[-1]):
+        return bool(ipaddress.IPv4Address(ascii_name.decode()))
+    return bool(ascii_name.decode("idna"))
+
+
 def _validate_value(key: str, raw: str) -> str:
     if label := LINKS.get(key):
         if not raw:
@@ -52,7 +63,7 @@ def _validate_value(key: str, raw: str) -> str:
         # 客户站（info.ts 的 safeLink）认不出的网址不收，不然保存成功了客户却看不到
         try:
             parts = urlsplit(raw)
-            ok = parts.scheme == "https" and raw.startswith("https://") and re.fullmatch(r"[\w.-]+|\[[0-9A-Fa-f:.]+\]", parts.netloc.removesuffix(f":{parts.port}")) and parts.hostname
+            ok = parts.scheme == "https" and raw.startswith("https://") and re.fullmatch(r"[\w.-]+|\[[0-9A-Fa-f:.]+\]", parts.netloc.removesuffix(f":{parts.port}")) and _host(parts.hostname)
         except ValueError:
             ok = False
         if not ok:

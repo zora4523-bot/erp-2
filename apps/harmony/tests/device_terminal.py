@@ -84,17 +84,25 @@ def save(d):
     d.wait('挂单','button')
 
 
+def defaults(d):
+    # On a phone the button ends the form. The foot can cover it while the UI tree still lists it,
+    # and a press there hits 取消. A wide dialog has it in the foot.
+    for _ in range(5):
+        foot=d.find('保存','button')
+        b=d.find('恢复默认','button')
+        if b:
+            return b
+        b=d.find('恢复默认偏好','button')
+        if b and foot and d.area[1] < b[1] and b[3] <= foot[1]:
+            return b
+        d.scroll()
+    raise RuntimeError('Could not reach the reset button')
+
+
 def reset(d):
     edit(d)
-    for attempt in range(5):
-        for label in ('恢复默认偏好','恢复默认'):
-            b=d.find(label,'button')
-            if b and d.area[1] < (b[1]+b[3])//2 < d.area[3]:
-                d.press(b)
-                save(d)
-                return
-        d.scroll()
-    raise RuntimeError('Could not reset the current synthetic title')
+    d.press(defaults(d))
+    save(d)
 
 
 def edit_title(d, *, owner=False):
@@ -109,7 +117,8 @@ def edit_title(d, *, owner=False):
     if old:
         if not owner or not re.fullmatch(r'SHOP[0-9A-F]{4}',old):
             raise RuntimeError('Unexpected stored title. Leave preferences unchanged.')
-        d.press(d.locate(['恢复默认偏好'],['button']))
+        d.press(defaults(d))
+        d.scroll(up=False)
         box=d.locate(['本机窗口标题'],field=True)
         if title():
             raise RuntimeError('Title is not empty. Do not append.')

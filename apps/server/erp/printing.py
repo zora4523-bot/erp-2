@@ -120,15 +120,14 @@ async def receipt(w, b):
         if prices:
             desc += f"  {yuan(x['amount'])}"
         lines.append(desc)
-        if b.template == "simple":
-            continue
-        if b.attributes and x["attributes"]:
+        full = b.template != "simple"      # 精简版不印属性、批次和串码，写在行上的备注照样印
+        if full and b.attributes and x["attributes"]:
             lines.append(" ".join(f"{k} {v}" for k, v in x["attributes"].items()))
         if x.get("note"):
             lines.append(x["note"])
-        if x.get("batches"):
+        if full and x.get("batches"):
             lines.append("批次 " + ", ".join(p["batch"] for p in x["batches"]))
-        if x.get("serials"):
+        if full and x.get("serials"):
             lines.append("串码 " + ", ".join(x["serials"]))
     if prices:
         for field, caption in (("discount", "优惠"), ("fee", "其他费用"), ("tax", "其中税额")):

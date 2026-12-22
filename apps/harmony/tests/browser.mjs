@@ -160,7 +160,10 @@ async function start(width=390,height=844, bootUpgrade=false, recovery=null) {
     window.ErpHost = {deliver: msg => { void window.labFrame(msg); return true }}
   })
   const late = recovery?.info instanceof Promise      // the reply is still on its way when the page opens
-  if (recovery?.info) faults.set('GET /public/info', async () => response(200,await recovery.info))
+  if (typeof recovery?.info === 'function') {
+    expected.add(500)
+    faults.set('GET /public/info', recovery.info)
+  } else if (recovery?.info) faults.set('GET /public/info', async () => response(200,await recovery.info))
   if (bootUpgrade) {
     expected.add(426)
     faults.set('GET /open', () => response(426,{need:'3.0.0',error:'请更新'}))
@@ -502,7 +505,7 @@ async function printFlow() {
     const warehouse = (await operator.call('/warehouses')).rows[0].id
     const party = (await operator.call('/parties?kind=customer')).rows[0].id
     const product = (await operator.call('/products','POST',{name:'测印商品',unit:'个',retail_price:'91.23'})).id
-    const doc = await operator.call('/docs','POST',{type:'sale_order',key:crypto.randomUUID(),party,warehouse,approve:false,lines:[{product,qty:'1',price:'91.23'}]})
+    const doc = await operator.call('/docs','POST',{type:'sale_order',key:crypto.randomUUID(),party,warehouse,approve:false,lines:[{product,qty:'1',price:'91.23',note:'分两次发货'}]})
     await start()
     await login(user)
     await navigate('/docs/sale_order')
@@ -511,6 +514,10 @@ async function printFlow() {
     await page.locator('a[href^="/print/doc/"]').first().click()
     await visible('已打印 0 次')
     await page.getByLabel('纸张').selectOption('r58')
+    for (const template of ['simple','standard']) {
+      await page.getByLabel('版式').selectOption(template)
+      await page.locator('.paper.slip').getByText('分两次发货',{exact:true}).waitFor()
+    }
     await page.getByText('打印价格',{exact:true}).click()
     await settled()
     const base = lab.session.printer.submit.bind(lab.session.printer)
@@ -523,7 +530,7 @@ async function printFlow() {
     expected.add(403)
     await button('蓝牙小票').click()
     await visible('请允许蓝牙访问或使用系统打印')
-    assert.ok(slip.includes('测印商品') && !slip.includes('91.23') && slip.includes('-----'))
+    assert.ok(slip.includes('测印商品') && slip.includes('分两次发货') && !slip.includes('91.23') && slip.includes('-----'))
     await settled()
     lab.state.lastPrint = 'never'
     expected.add(499)

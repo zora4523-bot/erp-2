@@ -1,13 +1,18 @@
 import { CircleHelp, Megaphone, Phone, X } from 'lucide-react'
-import { useState } from 'react'
-import { useGet } from './api'
+import { useId, useState } from 'react'
+import { client, useGet } from './api'
 import { agreement, dialable, readInfo } from './info'
 import { server, serverEditable } from './native'
 import { Dial, keep, kept, WebLink } from './outside'
 
 const FRESH = 5 * 60_000
 
-const usePublic = () => useGet(serverEditable && !server() ? null : '/public/info', serverEditable ? { at: server() } : undefined, { keep: false, stale: FRESH, every: FRESH })
+/** 测试包还没填服务器地址，没有地方可以读 */
+const nowhere = () => serverEditable && !server()
+
+const usePublic = () => useGet(nowhere() ? null : '/public/info', serverEditable ? { at: server() } : undefined, { keep: false, stale: FRESH, every: FRESH })
+
+client.setQueryDefaults(['/public/info'], { networkMode: 'always' })      // 断网时也去读一次，马上知道读不到，不会一直等到联网
 
 /** 软件名称、客服和公告。登录前也能读，5 分钟更新一次 */
 export const useInfo = () => readInfo(usePublic().data)
@@ -38,18 +43,23 @@ const AGREED = 'legal:agreed'
 
 /**
  * 登录和注册前请他同意协议。默认不勾，没勾时 agree() 返回提示文字、不让继续；同意过的这台设备记住，协议换了网址再问。
- * 协议没填、公开信息读不到时都不拦，不能因为这个登录不了
+ * 协议没填就不拦。读不到时先再读一次：网络不通就提示，服务器答复读取出错才放行，不能因为这个谁都登录不了
  */
 export function useAgreement() {
-  const { data, isLoading, refetch } = usePublic(), want = agreement(readInfo(data))
-  const [done, setDone] = useState(() => kept(AGREED) ?? ''), [ticked, tick] = useState('')
+  const { data, refetch } = usePublic(), want = agreement(readInfo(data)), off = nowhere()
+  const [done, setDone] = useState(() => kept(AGREED) ?? ''), [ticked, tick] = useState(''), id = useId()
   const waiting = !!want && done !== want
   return {
-    /** 已经问清楚了，而且不用再同意：可以直接弹刷脸或指纹 */
-    clear: !isLoading && !waiting,
+    /** 已经读到了，而且不用再同意：可以直接弹刷脸或指纹 */
+    clear: !!data && !waiting,
     async agree(): Promise<string> {
-      // 网慢又自动填好了密码，公开信息还没回来就会点登录：等它回来再看，不能没问就把手机号发出去
-      const now = isLoading ? agreement(readInfo((await refetch()).data)) : want
+      let now = want
+      if (!data && !off) {
+        // 网慢又自动填好了密码，或者刚才没读成：等到有答复再说，不能没问就把手机号发出去
+        const r = await refetch()
+        if (r.error?.status === 0) return r.error.message
+        now = agreement(readInfo(r.data))
+      }
       if (!now || now === done) return ''
       if (now !== ticked) return '请先阅读并勾选同意协议'
       keep(AGREED, now)
@@ -57,7 +67,8 @@ export function useAgreement() {
       return ''
     },
     box: waiting && (
-      <label className="agree soft"><input type="checkbox" checked={ticked === want} onChange={(e) => tick(e.target.checked ? want : '')} /><span>我已阅读并同意<Legal joint="和" /></span></label>
+      // 链接不能放进 label：手指点旁边的字，浏览器会当成点链接，勾不上还打开了网页
+      <div className="agree soft"><input id={id} type="checkbox" aria-labelledby={id + 'all'} checked={ticked === want} onChange={(e) => tick(e.target.checked ? want : '')} /><span id={id + 'all'}><label htmlFor={id}>我已阅读并同意</label><Legal joint="和" /></span></div>
     ),
   }
 }

@@ -361,11 +361,13 @@ class Printing(unittest.TestCase):
         lines = [(goods, 2, 10), dict(product=goods, qty=1, price=0, gift=True, note="附赠一瓶")]
         order = s.doc("sale_order", lines, party=buyer, note="下午送")
 
-        def receipt():
-            return s.post("/print/render", dict(doc=order))["text"]
+        def receipt(template="standard"):
+            return s.post("/print/render", dict(doc=order, template=template))["text"]
 
-        for word in ("500 毫升", "城东路 8 号", "(赠品)", "附赠一瓶", "下午送"):
-            self.assertIn(word, receipt())
+        for template in ("standard", "simple"):
+            for word in ("500 毫升", "城东路 8 号", "(赠品)", "附赠一瓶", "下午送"):
+                self.assertIn(word, receipt(template), template)
+            self.assertEqual(receipt(template).count("附赠一瓶"), 1, template)
         hidden = {k: dict(hidden=True) for k in ("spec", "address", "note")} | {"gift": dict(label="搭赠")}
         s.put("/settings", dict(fields=hidden))
         text = receipt()
@@ -373,6 +375,7 @@ class Printing(unittest.TestCase):
             self.assertNotIn(word, text)
         for word in ("酱油  2瓶", "(搭赠)", "附赠一瓶", "下午送", "合计 20.00"):
             self.assertIn(word, text)
+            self.assertIn(word, receipt("simple"))
         s.put("/settings", dict(fields=hidden | {"sale_order.spec": dict(label="包装"), "sale.address": {}}))
         text = receipt()
         self.assertIn("500 毫升", text)

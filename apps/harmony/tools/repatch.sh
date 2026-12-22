@@ -33,5 +33,6 @@ else
   fi
   save 合并
 fi
-git diff web harmony > "$root/$patch"
+git diff web harmony > "$work.patch"      # 先写在旁边，中途出错时原来的补丁还在
+mv "$work.patch" "$root/$patch"
 echo '补丁已更新，接着运行 make harmony-check'

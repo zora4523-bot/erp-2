@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 from datetime import UTC, datetime
+import json
 import os
 from pathlib import Path
 import secrets
@@ -43,6 +44,17 @@ async def observe(scope, receive, send):
         await send(message)
 
     return await app(scope,receive,report)
+
+
+async def publish(env):
+    """Opt-in contact details and agreement for the sign-in page. The operations console saves the same rows."""
+    conn = await asyncpg.connect(json.loads(env['DB_OWNER_URLS'])['platform'])
+    try:
+        await conn.executemany('UPDATE ops_config SET value=$2 WHERE key=$1', [
+            ('app_name','王记进销存'), ('support_phone','400-800-1234'), ('notice','今晚 23 点维护'),
+            ('terms_url','https://www.example.com/terms'), ('privacy_url','https://www.example.com/privacy')])
+    finally:
+        await conn.close()
 
 
 def run(*args):
@@ -116,6 +128,8 @@ def main():
             }
             for task in ('migrate', 'demo'):
                 subprocess.run([sys.executable, '-m', 'erp', task], cwd=SERVER, env=env, check=True, stdout=subprocess.DEVNULL)
+            if os.getenv('LAB_PUBLIC_INFO') == '1':
+                asyncio.run(publish(env))
             env.pop('DB_OWNER_URLS')
             target = ['erp.main:app']
             if os.getenv('LAB_DELAY_EXPORT') == '1':

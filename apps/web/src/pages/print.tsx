@@ -157,7 +157,7 @@ function Paper({ d, id }: { d: Row; id: string }) {
       {slip ? <>
         <p>单号 {d.no}</p><p>{label('date', '日期')} {d.date}</p>{d.party_name && <p>{who} {d.party_name}</p>}{visible('salesman') && d.salesman_name && <p>{label('salesman', '业务员')} {d.salesman_name}</p>}
         <hr />
-        {d.lines.map((x: Row) => <div className="slip-line" key={x.n}><div>{x.bundle && '〔' + x.bundle + '〕'}{x.name} {spec && x.spec}{x.gift && `（${label('gift', '赠')}）`}{attrs(x)}</div><div className="row-between"><span>{qty(x.qty)}{x.unit}{each && !x.gift && ` × ${price(big(x.price).times(x.rate ?? 100).div(100).toString())}`}</span>{prices && <span>{money(x.amount)}</span>}</div></div>)}
+        {d.lines.map((x: Row) => <div className="slip-line" key={x.n}><div>{x.bundle && '〔' + x.bundle + '〕'}{x.name} {spec && x.spec}{x.gift && `（${label('gift', '赠')}）`}{attrs(x)}{x.note && <small className="sub wrap">{x.note}</small>}</div><div className="row-between"><span>{qty(x.qty)}{x.unit}{each && !x.gift && ` × ${price(big(x.price).times(x.rate ?? 100).div(100).toString())}`}</span>{prices && <span>{money(x.amount)}</span>}</div></div>)}
         <hr />
         <div className="row-between"><span>共 {d.lines.length} 种</span><span>{qty(sum((x) => x.qty))} 件</span></div>
         {money_ && <div className="slip-sum">{money_}</div>}

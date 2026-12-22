@@ -255,6 +255,10 @@ class OpsConfigTest(unittest.TestCase):
             "https://example.com:abc/x",
             "https://%zz",
             "https://[abc",
+            "https://999.999.999.999/terms",
+            "https://1.2.3.4.5/terms",
+            "https://example.123/terms",
+            "https://xn--a/terms",
         )
         try:
             for key, label in (("help_url", "帮助链接"), ("terms_url", "用户协议链接"), ("privacy_url", "隐私政策链接")):

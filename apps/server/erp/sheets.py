@@ -81,7 +81,7 @@ async def sheet(title: str, head: list[str], rows: list[list], note: str = "", c
     return Response(body, media_type=XLSX, headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(title)}.xlsx"})
 
 
-SAMPLE = "这一行是示例，导入时会跳过"      # 写在名称里：名称必填，删不掉，改成自己的就不再跳过
+SAMPLE = "这一行是示例，导入时会跳过"      # 写在名称里：名称必填，删不掉，改成自己的就不再跳过。以前的模板是备注整格写这句，也跳过
 # 常用的在前面，后一段用不上可以空着或整列删掉。读的时候按表头的名字认，以前的模板照样能导
 PRODUCT_COLS = ["商品编号", "商品名称*", "规格", "分类", "品牌", "基本单位*", "条码", "进价", "批发价", "零售价", "最低售价", "库存下限", "大单位", "换算倍数", "大单位条码", "期初数量", "期初成本", "备注",
                 "货位", "属性", "批次管理", "保质期天数", "串码管理", "副单位", "大单位批发价", "大单位零售价", "中单位", "中单位倍数", "中单位条码", "中单位批发价", "中单位零售价"]
@@ -122,6 +122,7 @@ async def read_rows(request: Request, cols: list[str]) -> list[tuple[int, dict]]
         except Exception:
             raise Stop(415, "打不开这个文件，请用下载的模板填写，存成 .xlsx") from None
         want, must = {c.rstrip("*") for c in cols}, {c.rstrip("*") for c in cols if c.endswith("*")}
+        title = next(c.rstrip("*") for c in cols if c.endswith("*"))      # 名称那一列
         head, out = None, []
         for n, row in enumerate(ws.iter_rows(values_only=True), 1):
             cells = ["" if v is None else str(int(v)) if isinstance(v, float) and v.is_integer() else str(v).strip() for v in row]
@@ -132,7 +133,7 @@ async def read_rows(request: Request, cols: list[str]) -> list[tuple[int, dict]]
                 elif n > 10:
                     break
                 continue
-            if any(cells) and not any(SAMPLE in c for c in cells):
+            if any(cells) and SAMPLE not in cells and SAMPLE not in dict(zip(head, cells)).get(title, ""):
                 cut = next((h for h, v in zip(head, row) if h in want and isinstance(v, (int, float)) and abs(v) >= 10**15), None)
                 if cut:      # 银行账号这类长号码存成数字时，后几位已经丢了，不能悄悄收下
                     raise Stop(422, f"第 {n} 行“{cut}”超过 15 位，Excel 会把后面的数字变成 0。请把这一列设成“文本”格式，再填一遍完整的号码")

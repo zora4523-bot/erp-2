@@ -21,9 +21,15 @@ xcrun --sdk iphonesimulator swiftc -swift-version 5 -target "$(uname -m)-apple-i
   $app/App/ScanPlugin.swift $app/App/PrintPlugin.swift $app/App/FileExportPlugin.swift $app/App/SessionVaultPlugin.swift \
   apps/mobile/ios/Checks/*.swift "$products"/Capacitor.o "$products"/CapacitorObjC.o "$products"/CapacitorObjCShims.o -o "$build/checks"
 
-device=$(xcrun simctl list devices booted -j | python3 -c 'import json,sys; print(next((d["udid"] for v in json.load(sys.stdin)["devices"].values() for d in v), ""))')
+# 只挑 iOS 的，手表和电视的模拟器跑不了
+pick() {
+  xcrun simctl list devices "$1" -j |
+    python3 -c 'import json,sys; print(next((d["udid"] for k, v in sorted(json.load(sys.stdin)["devices"].items(), reverse=True) if ".iOS-" in k for d in v), ""))'
+}
+device=$(pick booted)
 if [ -z "$device" ]; then
-  device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for k, v in sorted(json.load(sys.stdin)["devices"].items(), reverse=True) if "iOS" in k for d in v))')
+  device=$(pick available)
+  [ -n "$device" ] || { echo "没有可用的 iOS 模拟器，先在 Xcode 里装一个"; exit 1; }
   xcrun simctl boot "$device"
   trap 'xcrun simctl shutdown "$device"' EXIT
   xcrun simctl bootstatus "$device" -b >/dev/null

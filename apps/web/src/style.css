@@ -414,6 +414,7 @@ a.stat:hover { border-color: #aab3c0; }
 .paper td.c { text-align: center; }
 .paper td.r, .paper td.nw { white-space: nowrap; }
 .paper tr { break-inside: avoid; }
+.paper .sub { color: #000; font-size: .95em; }      /* 灰字在热敏纸和针打纸上印不清 */
 .paper tr.sum td { font-weight: 600; }
 .p-head { display: grid; grid-template-columns: 1fr 1fr minmax(150px, 1fr) minmax(130px, auto); gap: 3px 18px; justify-content: space-between; }
 .p-head .two { grid-column: span 2; }

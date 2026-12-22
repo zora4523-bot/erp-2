@@ -1,4 +1,4 @@
-/** 运营后台“软件配置”里填的公开信息。读不到就当没填，不影响登录和使用 */
+/** 运营后台“软件配置”里填的公开信息。读不到就当没填，不影响使用；登录前要不要同意协议看 useAgreement */
 export type Info = { name: string; phone: string; note: string; notice: string; help: string; terms: string; privacy: string }
 
 export const APP_NAME = '进销存'

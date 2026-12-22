@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import {createHash,randomBytes,randomUUID as key} from 'node:crypto'
 import {fixture,fresh,fromLab} from './fixture.mjs'
-import {memoryStore} from './runtime.mjs'
+import {memoryStore,response} from './runtime.mjs'
 import {business,canonical} from './extra-routes.mjs'
 import {workbook} from './expanded.mjs'
 import {computer} from './modern.mjs'
@@ -600,6 +600,24 @@ export function journeys(ui) {
     arrive()
     await loc('.wrong').filter({hasText:'请先阅读并勾选同意协议'}).waitFor()
     await refused('登录','/login')
+    // The first read failed: sign-in reads once more before anything is sent.
+    let reads=0
+    await start(390,844,false,{info:()=>++reads===1?response(500,{error:'出错了'}):response(200,info)})
+    await loc('input[autocomplete="username"]').fill('13800000000')
+    await loc('input[type=password]').fill('not-sent')
+    await refused('登录','/login')
+    assert.equal(reads,2)
+    // Without a network sign-in says so. It never goes ahead without asking.
+    await start(390,844,false,{info:()=>{throw Error('No network')}})
+    await loc('input[autocomplete="username"]').fill('13800000000')
+    await loc('input[type=password]').fill('not-sent')
+    await btn('登录').click()
+    await loc('.wrong').waitFor()
+    await settled()
+    assert.ok(!ui.lab.state.urls.includes('POST /login'),await loc('.wrong').innerText())
+    // The server answers but cannot read the details: nobody is locked out.
+    await start(390,844,false,{info:()=>response(500,{error:'出错了'})})
+    await login()
     await start(390,844,false,{voice:true,noBio:false,info})
     await visible(info.app_name)
     await visible(info.notice)
@@ -613,6 +631,35 @@ export function journeys(ui) {
       await closeSheets()
     }
     assert.equal(await loc('.agree input').isChecked(),false,'reading is not consent')
+    // A fingertip covers more than one point, and the browser moves a tap on plain text to a link nearby.
+    const words=await loc('.agree').evaluate(row=>{
+      const walk=document.createTreeWalker(row,NodeFilter.SHOW_TEXT)
+      while(walk.nextNode()) if(walk.currentNode.data.startsWith('我已阅读并同意')) break
+      const range=document.createRange()
+      range.selectNodeContents(walk.currentNode)
+      const {x,y,width,height}=range.getBoundingClientRect()
+      return {x,y,width,height}
+    })
+    const finger=await page().context().newCDPSession(page())
+    const touch=async (x,y)=>{
+      await finger.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y,radiusX:12,radiusY:12}]})
+      await finger.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+      await settled()
+    }
+    let ticked=false
+    for(const [across,down] of [[.05,.5],[.5,.5],[.5,.95],[.95,.5],[.95,.95]]) {
+      await touch(words.x+words.width*across,words.y+words.height*down)
+      assert.equal(await loc('dialog[open]').count(),0,`touching the consent text at ${across}, ${down} opened an address`)
+      assert.equal(await loc('.agree input').isChecked(),ticked=!ticked,`touching the consent text at ${across}, ${down}`)
+    }
+    const terms=await btn('《用户协议》').boundingBox()
+    await touch(terms.x+terms.width/2,terms.y+terms.height/2)
+    await sheet().getByText(info.terms_url,{exact:true}).waitFor()
+    await btn('知道了',sheet()).click()
+    await closeSheets()
+    assert.equal(await loc('.agree input').isChecked(),ticked,'touching a link leaves the box alone')
+    await finger.detach()
+    await loc('.agree input').uncheck()
     await click(info.support_phone)
     assert.equal(ui.lab.state.dial,'4008001234')
     await shot('login-agreement')
