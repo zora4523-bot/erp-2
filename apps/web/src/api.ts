@@ -5,8 +5,12 @@ import { credential, inApp, save, server, serverError } from './native'
 import * as update from './update'
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string, public body: Record<string, any> = {}) {
+  status: number
+  body: Record<string, any>
+  constructor(status: number, message: string, body: Record<string, any> = {}) {
     super(message)
+    this.status = status
+    this.body = body
   }
 }
 
@@ -98,13 +102,56 @@ async function signedOut() {
   await clearing
 }
 
+export interface ApiOptions {
+  /** 显式指定在网络中断或服务器返回 503 (`code: 'retry'`) 时是否允许自动重试 */
+  retryable?: boolean
+  /** 调用方显式传入的幂等键（UUID 或 32 位十六进制字符串） */
+  idempotencyKey?: string
+}
+
+const IDEMPOTENCY_KEY_RE = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})$/i
+
+export function isIdempotencyKey(value: unknown): boolean {
+  return typeof value === 'string' && IDEMPOTENCY_KEY_RE.test(value)
+}
+
 /**
- * 调接口，收发 JSON。服务器正忙或网络断了一下时，只有重复提交也不会出错的请求才自动重试：
- * 查询，以及带着编号的开单和收付款（服务器看到同一个编号只会记一次）。
+ * 判定请求在网络中断或 503 (`code: 'retry'`) 时是否允许自动重试：
+ * 1. 若调用方显式传入 `options.retryable`，严格以显式值为准；
+ * 2. `GET` / `HEAD` 默认安全可重试；
+ * 3. 若显式传入合法 `options.idempotencyKey`，允许重试；
+ * 4. 兼容现有单据/审核接口：仅当请求体含合法幂等键格式的 `key`
+ *    （排除普通配置键如 `{ key: 'app_name', value: '...' }`），
+ *    或含 `do` 动作且不为 `'printed'` 时允许重试。
  */
-export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
+export function canRetryRequest(method: string, body?: unknown, options?: ApiOptions): boolean {
+  if (typeof options?.retryable === 'boolean') return options.retryable
+  const upper = method.toUpperCase()
+  if (upper === 'GET' || upper === 'HEAD') return true
+  if (options?.idempotencyKey && isIdempotencyKey(options.idempotencyKey)) return true
+  if (typeof body !== 'object' || body === null || body instanceof Blob) return false
+  const record = body as Record<string, unknown>
+  if ('key' in record && isIdempotencyKey(record.key)) return true
+  if ('do' in record && typeof record.do === 'string' && record.do.length > 0 && record.do !== 'printed') return true
+  return false
+}
+
+/**
+ * 判定响应是否属于可自动重试的临时错误。
+ * 只有 HTTP 503 且响应体明确带有 `code: 'retry'` 才重试，
+ * 避免数据库未连接、配置缺失等其他 503 误触发重试。
+ */
+export function isRetryableResponse(status: number, data: unknown): boolean {
+  return status === 503 && typeof data === 'object' && data !== null && (data as Record<string, unknown>).code === 'retry'
+}
+
+/**
+ * 调接口，收发 JSON。服务器正忙 (`503` + `code: 'retry'`) 或网络断了一下时，
+ * 只有重复提交也不会出错的请求才自动重试：查询，以及显式标记或带合法幂等键/审核动作的请求。
+ */
+export async function api<T = any>(method: string, path: string, body?: unknown, options?: ApiOptions): Promise<T> {
   const raw = body instanceof Blob
-  const safe = method === 'GET' || (typeof body === 'object' && body !== null && ('key' in body || ('do' in body && body.do !== 'printed')))
+  const safe = canRetryRequest(method, body, options)
   const address = server(), session = credential.get()
   for (let turn = 0; ; turn++) {
     if (inApp && (address !== server() || session !== credential.get())) throw new ApiError(401, '登录状态已改变')
@@ -119,11 +166,11 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
       }
       throw new ApiError(0, '网络不通，请检查网络后再试')
     }
-    if (r.status === 503 && safe && turn < 7) {
+    const data = r.headers.get('content-type')?.includes('json') ? await r.json() : {}
+    if (safe && turn < 7 && isRetryableResponse(r.status, data)) {
       await wait(Math.min(300 * 2 ** turn, 8000))
       continue
     }
-    const data = r.headers.get('content-type')?.includes('json') ? await r.json() : {}
     if (r.ok) {
       // 加入码错误或切换失败时保留原企业的定时任务，成功后由新页面再次校验企业范围。
       if (device && (path === '/choose' || path === '/join')) {
@@ -168,8 +215,8 @@ async function file(path: string, what: string, signal?: AbortSignal): Promise<R
   return r
 }
 
-export const post = <T = any>(path: string, body: unknown = {}) => api<T>('POST', path, body)
-export const put = <T = any>(path: string, body: unknown) => api<T>('PUT', path, body)
+export const post = <T = any>(path: string, body: unknown = {}, options?: ApiOptions) => api<T>('POST', path, body, options)
+export const put = <T = any>(path: string, body: unknown, options?: ApiOptions) => api<T>('PUT', path, body, options)
 
 export const client = new QueryClient({
   defaultOptions: { queries: { staleTime: 5_000, retry: false, refetchOnWindowFocus: true, placeholderData: (old: unknown) => old } },
