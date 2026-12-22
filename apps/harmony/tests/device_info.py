@@ -31,10 +31,32 @@ def fill(d, user):
         d.key_back()
 
 
+def dial(d, phone):
+    """号码只交给系统的拨号界面，拨不拨由他自己按。"""
+    d.tap(phone)
+    path, digits = '/data/local/tmp/erp2-dial.json', re.sub(r'\D','',phone)
+    for _ in range(20):
+        time.sleep(.4)
+        raw = d.shell('uitest dumpLayout -p '+path+' >/dev/null && cat '+path+'; rm -f '+path)
+        if BUNDLE not in raw and digits in re.sub(r'(?<=\d) (?=\d)','',raw):
+            break
+    else:
+        raise RuntimeError('The system dialler did not show the number')
+    d.record('dial','客服电话交给系统拨号界面，号码已填好')
+    for _ in range(2):      # 拨号界面里第一下返回只清掉号码
+        d.key_back()
+        time.sleep(1.5)
+        d.refresh()
+        if d.find('注册试用','button'):
+            return
+    raise RuntimeError('Unable to leave the system dialler')
+
+
 def exercise(d, store, info):
     for text in (info['app_name'],info['notice'],ASK):
         d.wait(text)
     d.record('details','登录前显示软件名称、公告、客服和协议')
+    dial(d,info['support_phone'])
     fill(d,store.user)
     d.tap('登录')
     d.wait(REFUSED)
