@@ -32,7 +32,7 @@ async def companies(who: Staff, q: str = "", page: Annotated[int, Query(ge=1)] =
         like = a(f"%{q}%")
         where = f"(c.name ILIKE {like} OR a.phone LIKE {like} OR a.name ILIKE {like} OR c.note ILIKE {like})"
     count = await platform().fetchval(f"SELECT count(*) FROM company c JOIN account a ON a.id = c.owner WHERE {where}", *a.values)
-    rows = await platform().fetch(f"""SELECT c.id, c.name, c.seats, c.expires,c.trial,c.plan, c.frozen, c.note, c.state, c.created_at, a.name AS owner_name, a.phone FROM company c JOIN account a ON a.id = c.owner
+    rows = await platform().fetch(f"""SELECT c.id, c.name, c.seats, c.expires, c.trial, c.plan, c.purpose, c.sub_kind, c.version, c.frozen, c.note, c.state, c.created_at, a.name AS owner_name, a.phone FROM company c JOIN account a ON a.id = c.owner
         WHERE {where} ORDER BY c.id DESC LIMIT {a(size)} OFFSET {a((page - 1) * size)}""", *a.values)
     return Reply({"rows": [dict(r) for r in rows], "count": count, "page": page, "size": size, "today": dt.datetime.now(ZONE).date()})
 

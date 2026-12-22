@@ -1,6 +1,46 @@
 {
  "components": {
   "schemas": {
+   "AccountDisableIn": {
+    "properties": {
+     "disabled": {
+      "title": "Disabled",
+      "type": "boolean"
+     },
+     "reason": {
+      "default": "",
+      "maxLength": 500,
+      "title": "Reason",
+      "type": "string"
+     }
+    },
+    "required": [
+     "disabled"
+    ],
+    "title": "AccountDisableIn",
+    "type": "object"
+   },
+   "AccountNameIn": {
+    "properties": {
+     "name": {
+      "maxLength": 40,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+     },
+     "reason": {
+      "default": "",
+      "maxLength": 500,
+      "title": "Reason",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "title": "AccountNameIn",
+    "type": "object"
+   },
    "Ack": {
     "properties": {
      "company": {
@@ -602,6 +642,130 @@
     "title": "Claim",
     "type": "object"
    },
+   "CompanyActionIn": {
+    "properties": {
+     "action": {
+      "enum": [
+       "renew",
+       "seats",
+       "freeze",
+       "unfreeze",
+       "note",
+       "purpose",
+       "sub_kind"
+      ],
+      "title": "Action",
+      "type": "string"
+     },
+     "amount": {
+      "anyOf": [
+       {
+        "minimum": 0.0,
+        "type": "number"
+       },
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Amount"
+     },
+     "expires": {
+      "anyOf": [
+       {
+        "format": "date",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Expires"
+     },
+     "note": {
+      "anyOf": [
+       {
+        "maxLength": 500,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Note"
+     },
+     "purpose": {
+      "anyOf": [
+       {
+        "enum": [
+         "customer",
+         "test",
+         "demo"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Purpose"
+     },
+     "reason": {
+      "default": "",
+      "maxLength": 500,
+      "title": "Reason",
+      "type": "string"
+     },
+     "ref_no": {
+      "default": "",
+      "maxLength": 100,
+      "title": "Ref No",
+      "type": "string"
+     },
+     "seats": {
+      "anyOf": [
+       {
+        "maximum": 10000.0,
+        "minimum": 1.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Seats"
+     },
+     "sub_kind": {
+      "anyOf": [
+       {
+        "enum": [
+         "trial",
+         "paid",
+         "gift"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sub Kind"
+     },
+     "version": {
+      "minimum": 1.0,
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "action",
+     "version"
+    ],
+    "title": "CompanyActionIn",
+    "type": "object"
+   },
    "CompanyEdit": {
     "properties": {
      "expires": {
@@ -656,6 +820,31 @@
      "expires"
     ],
     "title": "CompanyEdit",
+    "type": "object"
+   },
+   "ConfigEdit": {
+    "properties": {
+     "reason": {
+      "default": "",
+      "maxLength": 200,
+      "title": "Reason",
+      "type": "string"
+     },
+     "value": {
+      "title": "Value",
+      "type": "string"
+     },
+     "version": {
+      "minimum": 1.0,
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "value",
+     "version"
+    ],
+    "title": "ConfigEdit",
     "type": "object"
    },
    "Confirm": {
@@ -3707,6 +3896,18 @@
      }
     },
     "title": "Profile",
+    "type": "object"
+   },
+   "ReasonIn": {
+    "properties": {
+     "reason": {
+      "default": "",
+      "maxLength": 500,
+      "title": "Reason",
+      "type": "string"
+     }
+    },
+    "title": "ReasonIn",
     "type": "object"
    },
    "Recharge": {
@@ -15533,6 +15734,25 @@
     ]
    }
   },
+  "/api/public/info": {
+   "get": {
+    "operationId": "public_info_api_public_info_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "公开读取软件名称、客服、公告与帮助链接等白名单信息",
+    "tags": [
+     "登录和员工"
+    ]
+   }
+  },
   "/api/qr/decide": {
    "post": {
     "operationId": "decide_api_qr_decide_post",
@@ -19617,6 +19837,432 @@
     ]
    }
   },
+  "/api/vendor/accounts": {
+   "get": {
+    "operationId": "account_list_api_vendor_accounts_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "q",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Q",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "disabled",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Disabled"
+      }
+     },
+     {
+      "in": "query",
+      "name": "page",
+      "required": false,
+      "schema": {
+       "default": 1,
+       "minimum": 1,
+       "title": "Page",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "size",
+      "required": false,
+      "schema": {
+       "default": 30,
+       "maximum": 200,
+       "minimum": 1,
+       "title": "Size",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "厂商后台：脱敏注册用户列表",
+    "tags": [
+     "厂商后台"
+    ]
+   }
+  },
+  "/api/vendor/accounts/{ref}": {
+   "get": {
+    "operationId": "account_detail_api_vendor_accounts__ref__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ref",
+      "required": true,
+      "schema": {
+       "title": "Ref",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "厂商后台：查看账号关联企业、会话与快捷设备",
+    "tags": [
+     "厂商后台"
+    ]
+   }
+  },
+  "/api/vendor/accounts/{ref}/disable": {
+   "post": {
+    "operationId": "account_disable_api_vendor_accounts__ref__disable_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ref",
+      "required": true,
+      "schema": {
+       "title": "Ref",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AccountDisableIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "厂商后台：封禁或解封非厂商账号",
+    "tags": [
+     "厂商后台"
+    ]
+   }
+  },
+  "/api/vendor/accounts/{ref}/name": {
+   "post": {
+    "operationId": "account_rename_api_vendor_accounts__ref__name_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ref",
+      "required": true,
+      "schema": {
+       "title": "Ref",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AccountNameIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "厂商后台：修改平台账号姓名并审计",
+    "tags": [
+     "厂商后台"
+    ]
+   }
+  },
+  "/api/vendor/accounts/{ref}/revoke": {
+   "post": {
+    "operationId": "account_revoke_api_vendor_accounts__ref__revoke_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ref",
+      "required": true,
+      "schema": {
+       "title": "Ref",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReasonIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "厂商后台：撤销账号所有会话与快捷设备",
+    "tags": [
+     "厂商后台"
+    ]
+   }
+  },
+  "/api/vendor/accounts/{ref}/unlock": {
+   "post": {
+    "operationId": "account_unlock_api_vendor_accounts__ref__unlock_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ref",
+      "required": true,
+      "schema": {
+       "title": "Ref",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReasonIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "厂商后台：解除账号登录锁定",
+    "tags": [
+     "厂商后台"
+    ]
+   }
+  },
+  "/api/vendor/audit": {
+   "get": {
+    "operationId": "audit_list_api_vendor_audit_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "q",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Q",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "action",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Action",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "company",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Company"
+      }
+     },
+     {
+      "in": "query",
+      "name": "account",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Account"
+      }
+     },
+     {
+      "in": "query",
+      "name": "page",
+      "required": false,
+      "schema": {
+       "default": 1,
+       "minimum": 1,
+       "title": "Page",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "size",
+      "required": false,
+      "schema": {
+       "default": 30,
+       "maximum": 200,
+       "minimum": 1,
+       "title": "Size",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "厂商后台：查看只追加平台操作审计日志",
+    "tags": [
+     "厂商后台"
+    ]
+   }
+  },
   "/api/vendor/bundles": {
    "get": {
     "description": "各版本的状态和失败次数，各平台各版本有多少个登录在用",
@@ -19926,6 +20572,271 @@
      }
     },
     "summary": "厂商后台：续期、改账号数、暂停",
+    "tags": [
+     "厂商后台"
+    ]
+   }
+  },
+  "/api/vendor/companies/{ref}/action": {
+   "post": {
+    "operationId": "company_action_api_vendor_companies__ref__action_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ref",
+      "required": true,
+      "schema": {
+       "title": "Ref",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CompanyActionIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "厂商后台：按版本校验执行企业续期、改席位、暂停、恢复、改备注或分类",
+    "tags": [
+     "厂商后台"
+    ]
+   }
+  },
+  "/api/vendor/companies/{ref}/ledger": {
+   "get": {
+    "operationId": "company_ledger_api_vendor_companies__ref__ledger_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ref",
+      "required": true,
+      "schema": {
+       "title": "Ref",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "page",
+      "required": false,
+      "schema": {
+       "default": 1,
+       "minimum": 1,
+       "title": "Page",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "size",
+      "required": false,
+      "schema": {
+       "default": 30,
+       "maximum": 200,
+       "minimum": 1,
+       "title": "Size",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "厂商后台：查看企业订阅与状态变更台账",
+    "tags": [
+     "厂商后台"
+    ]
+   }
+  },
+  "/api/vendor/config": {
+   "get": {
+    "operationId": "list_config_api_vendor_config_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "厂商后台：读取白名单运行时软件配置",
+    "tags": [
+     "厂商后台"
+    ]
+   }
+  },
+  "/api/vendor/config/{key}": {
+   "put": {
+    "operationId": "update_config_api_vendor_config__key__put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "key",
+      "required": true,
+      "schema": {
+       "title": "Key",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ConfigEdit"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "厂商后台：按版本校验更新软件配置并记录历史",
+    "tags": [
+     "厂商后台"
+    ]
+   }
+  },
+  "/api/vendor/config/{key}/history": {
+   "get": {
+    "operationId": "config_history_api_vendor_config__key__history_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "key",
+      "required": true,
+      "schema": {
+       "title": "Key",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "page",
+      "required": false,
+      "schema": {
+       "default": 1,
+       "minimum": 1,
+       "title": "Page",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "size",
+      "required": false,
+      "schema": {
+       "default": 20,
+       "maximum": 200,
+       "minimum": 1,
+       "title": "Size",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "厂商后台：查看软件配置变更历史",
+    "tags": [
+     "厂商后台"
+    ]
+   }
+  },
+  "/api/vendor/overview": {
+   "get": {
+    "description": "只查平台库，严禁遍历各业务库。",
+    "operationId": "overview_api_vendor_overview_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "厂商后台：平台库运营概览指标",
     "tags": [
      "厂商后台"
     ]

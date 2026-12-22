@@ -13,7 +13,7 @@ import { More, Shell } from './shell'
 import './style.css'
 import { Empty, Loading, Overlays } from './ui'
 
-const Vendor = lazy(() => import('./pages/vendor').then(({ Vendor }) => ({ default: Vendor })))
+const Vendor = lazy(() => import('./vendor').then(({ VendorApp }) => ({ default: VendorApp })))
 const Balances = lazy(() => import('./pages/balances'))
 const Cash = lazy(() => import('./pages/cash').then((m) => ({ default: m.Cash })))
 const Funds = lazy(() => import('./pages/cash').then((m) => ({ default: m.Funds })))
@@ -55,7 +55,7 @@ function App() {
 function Screen({ me, path: pathname }: { me: Me | null; path: string }) {
   if (!me) return <Login />
   if (pathname === '/choose') return <Choose me={me} />
-  if (me.account.vendor && (!me.company || pathname.startsWith('/vendor'))) return <Routes><Route path="/vendor" element={<Vendor me={me} />} /><Route path="*" element={<Navigate to="/vendor" replace />} /></Routes>
+  if (me.account.vendor && (!me.company || pathname.startsWith('/vendor'))) return <Routes><Route path="/vendor/*" element={<Vendor me={me} />} /><Route path="*" element={<Navigate to="/vendor" replace />} /></Routes>
   if (me.blocked) return <Blocked me={me} />
   if (!me.company) return <Choose me={me} />
   return (

@@ -154,10 +154,12 @@ async def login(body: LoginIn, request: Request):
     plat = platform()
     who = [f"p:{body.phone}", f"i:{request.client.host if request.client else ''}"]
     await guard(who, "密码")
-    a = await plat.fetchrow("SELECT id, password FROM account WHERE phone = $1", body.phone)
+    a = await plat.fetchrow("SELECT id, password, disabled FROM account WHERE phone = $1", body.phone)
     if not await check_password(body.password, a["password"] if a else _DUMMY) or a is None:
         await missed(who)
         raise Stop(401, "手机号或密码不对")
+    if a["disabled"]:
+        raise Stop(403, "这个账号已被停用，请联系管理员")
     await plat.execute("DELETE FROM login_guard WHERE who = $1 OR until < now()", who[0])
     await plat.execute("DELETE FROM session WHERE account = $1 AND expires_at < now()", a["id"])
     mine, invites = await companies_of(a["id"])
@@ -165,8 +167,8 @@ async def login(body: LoginIn, request: Request):
         if c["state"] == "opening":
             await open_books(c["id"])
     async with plat.acquire() as c, c.transaction():
-        if not await c.fetchval("SELECT 1 FROM account WHERE id=$1 AND password=$2 FOR SHARE", a["id"], a["password"]):
-            raise Stop(401, "密码已变更，请重新登录")
+        if not await c.fetchval("SELECT 1 FROM account WHERE id=$1 AND password=$2 AND NOT disabled FOR SHARE", a["id"], a["password"]):
+            raise Stop(401, "密码已变更或账号已停用，请重新登录")
         return await open_session(a["id"], mine[0]["id"] if len(mine) == 1 and not invites else None, request, connection=c)
 
 

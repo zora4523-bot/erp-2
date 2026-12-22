@@ -1,4 +1,4 @@
-"""运行时软件配置表与平台运营概览测试：独立临时平台库（含模拟 0005 字段），不依赖修改 main.py。"""
+"""运行时软件配置表与平台运营概览测试：独立临时平台库，验证白名单、历史、乐观锁与纯平台库概览。"""
 import asyncio
 import atexit
 import datetime as dt
@@ -30,25 +30,16 @@ os.environ |= DB.env() | {"ERP_OPEN_SIGNUP": "1", "ERP_FILES_DIR": _box.name + "
 from erp import auth, config, db, ops_config  # noqa: E402
 from erp.rules import Stop  # noqa: E402
 
-SIMULATED_0005 = """
-ALTER TABLE account ADD COLUMN IF NOT EXISTS disabled boolean NOT NULL DEFAULT false;
-ALTER TABLE company ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'customer'
-  CHECK (kind IN ('customer', 'test', 'demo'));
-"""
-
-
 async def _migrate_platform():
     conn = await asyncpg.connect(config.DB_OWNER_URLS["platform"])
     try:
-        # 平台库先跑现有迁移 0001..0004，再补模拟 0005 字段，最后跑 0006_ops_config.sql
+        # 平台库按顺序执行 0001..0006 全部迁移
         await conn.execute("CREATE TABLE IF NOT EXISTS schema_version(name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())")
         done = {r["name"] for r in await conn.fetch("SELECT name FROM schema_version")}
         mig_dir = Path(__file__).resolve().parents[1] / "erp" / "migrations" / "platform"
         for f in sorted(mig_dir.glob("*.sql")):
             if f.name in done:
                 continue
-            if f.name == "0006_ops_config.sql":
-                await conn.execute(SIMULATED_0005)
             async with conn.transaction():
                 await conn.execute(f.read_text())
                 await conn.execute("INSERT INTO schema_version(name) VALUES ($1)", f.name)
@@ -124,37 +115,37 @@ async def _seed():
         # 企业分布：客户 5 家（正常正式、正常试用+7天内到期、已过期、已冻结、开通卡住），测试 1 家，演示 1 家
         # 1) 正常正式，30 天后到期
         await conn.execute(
-            "INSERT INTO company(name, owner, state, seats, expires, trial, frozen, kind) VALUES ($1, $2, 'active', 5, $3, false, false, 'customer')",
+            "INSERT INTO company(name, owner, state, seats, expires, trial, frozen, purpose) VALUES ($1, $2, 'active', 5, $3, false, false, 'customer')",
             "客户-正式", normal_id, today + dt.timedelta(days=30),
         )
         # 2) 正常试用，3 天后到期（应同时计入 active, trial, expiring_7d）
         await conn.execute(
-            "INSERT INTO company(name, owner, state, seats, expires, trial, frozen, kind) VALUES ($1, $2, 'active', 5, $3, true, false, 'customer')",
+            "INSERT INTO company(name, owner, state, seats, expires, trial, frozen, purpose) VALUES ($1, $2, 'active', 5, $3, true, false, 'customer')",
             "客户-试用将到期", normal_id, today + dt.timedelta(days=3),
         )
         # 3) 已过期（未冻结）
         await conn.execute(
-            "INSERT INTO company(name, owner, state, seats, expires, trial, frozen, kind) VALUES ($1, $2, 'active', 5, $3, false, false, 'customer')",
+            "INSERT INTO company(name, owner, state, seats, expires, trial, frozen, purpose) VALUES ($1, $2, 'active', 5, $3, false, false, 'customer')",
             "客户-已过期", normal_id, today - dt.timedelta(days=2),
         )
         # 4) 已冻结（即使未过期，也不应计入 active/trial/expiring_7d/expired）
         await conn.execute(
-            "INSERT INTO company(name, owner, state, seats, expires, trial, frozen, kind) VALUES ($1, $2, 'active', 5, $3, true, true, 'customer')",
+            "INSERT INTO company(name, owner, state, seats, expires, trial, frozen, purpose) VALUES ($1, $2, 'active', 5, $3, true, true, 'customer')",
             "客户-已冻结", normal_id, today + dt.timedelta(days=2),
         )
         # 5) 开通卡住（超过 10 分钟仍在 opening）
         await conn.execute(
-            "INSERT INTO company(name, owner, state, seats, expires, trial, frozen, kind, created_at) VALUES ($1, $2, 'opening', 5, $3, false, false, 'customer', now() - interval '20 minutes')",
+            "INSERT INTO company(name, owner, state, seats, expires, trial, frozen, purpose, created_at) VALUES ($1, $2, 'opening', 5, $3, false, false, 'customer', now() - interval '20 minutes')",
             "客户-开通卡住", normal_id, today + dt.timedelta(days=30),
         )
         # 6) 测试企业（不应计入客户健康指标）
         await conn.execute(
-            "INSERT INTO company(name, owner, state, seats, expires, trial, frozen, kind, created_at) VALUES ($1, $2, 'opening', 5, $3, true, false, 'test', now() - interval '20 minutes')",
+            "INSERT INTO company(name, owner, state, seats, expires, trial, frozen, purpose, created_at) VALUES ($1, $2, 'opening', 5, $3, true, false, 'test', now() - interval '20 minutes')",
             "测试企业", vendor_id, today + dt.timedelta(days=1),
         )
         # 7) 演示企业（不应计入客户健康指标）
         await conn.execute(
-            "INSERT INTO company(name, owner, state, seats, expires, trial, frozen, kind) VALUES ($1, $2, 'active', 5, $3, true, true, 'demo')",
+            "INSERT INTO company(name, owner, state, seats, expires, trial, frozen, purpose) VALUES ($1, $2, 'active', 5, $3, true, true, 'demo')",
             "演示企业", vendor_id, today - dt.timedelta(days=5),
         )
 
