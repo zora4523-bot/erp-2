@@ -1,0 +1,21 @@
+{
+  "appId": "com.erp2.app",
+  "appName": "进销存",
+  "webDir": "../web/dist",
+  "ios": {
+    "contentInset": "never"
+  },
+  "server": {
+    "errorPath": "webview-error.html"
+  },
+  "android": {
+    "minWebViewVersion": 105,
+    "loggingBehavior": "none"
+  },
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "disable",
+      "style": "LIGHT"
+    }
+  }
+}

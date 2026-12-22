@@ -1,6 +1,6 @@
 # ERP 2
 
-给中小企业用的在线进销存。一家企业买回去，可以给员工开多个账号，电脑和手机用浏览器打开就能用。很多家企业共用一套程序，各家的数据互相看不到。
+给中小企业用的在线进销存。一家企业买回去，可以给员工开多个账号，电脑和手机用浏览器打开就能用，也可以安装[安卓测试版](docs/content/docs/android.md)。很多家企业共用一套程序，各家的数据互相看不到。
 
 **现行架构**采用 React 和 TypeScript 网页、FastAPI 和 asyncpg 服务端、Pigsty 4.7.0 管理的 PostgreSQL 18。平台库记录企业路由，业务库按企业编号启用行级安全（RLS）。本机开发直接运行 PostgreSQL。云上试用从一台数据库主机开始，收费前首组须通过三节点验收，之后按组扩容。详见[部署手册](docs/content/docs/pigsty.md)和[单企业恢复](docs/content/decisions/tenant.md)。
 
@@ -14,7 +14,7 @@
 - 打印：A4、三联单、58 和 80 毫米小票；商品和客户从 Excel 导入
 - 厂商后台：开通企业、续期、加账号、重设密码
 
-**还没有的功能**：正式会计账和报税、批次和保质期、序列号、组装拆卸、颜色尺码、积分储值、短信验证码、断网开单、手机 App。还没有上线，上线前要做的事见[上线清单](docs/content/verify/gates.md)。
+**还没有的功能**：正式会计账和报税、批次和保质期、序列号、组装拆卸、颜色尺码、积分储值、短信验证码、断网开单。还没有上线，上线前要做的事见[上线清单](docs/content/verify/gates.md)。
 
 ## 打开进销存
 
@@ -25,7 +25,13 @@ make app-setup
 make app
 ```
 
-打开 [http://127.0.0.1:8000](http://127.0.0.1:8000)，用示例老板 `13800000000`、密码 `demo1234` 登录。销售员是 `13800000001`，厂商后台是 `13900000000`，密码相同。示例账号只用于本机试用。
+打开 [http://127.0.0.1:8000](http://127.0.0.1:8000)，用示例老板 `13800000000`、密码 `demo1234` 登录。销售员是 `13800000001`，密码相同。示例账号只用于本机试用。
+
+运营后台在 [http://127.0.0.1:8001](http://127.0.0.1:8001)，要单独建账号。开着 `make app`，在另一个终端运行下面这条，设好密码后把打印的 `otpauth://` 地址加进身份验证器：
+
+```sh
+make ops-user PHONE=13900000001 NAME=管理员 ROLE=admin
+```
 
 同一个无线网里的手机也想打开时，用 `make app HOST=0.0.0.0`。数据都在 `.lab/` 里，想从头再来就删掉 `.lab/pgdata`。找不到 PostgreSQL 时，用 `make app PG_BIN=/路径/bin` 指明位置。
 
@@ -35,7 +41,10 @@ make app
 |---|---|
 | `make -j6 test-app` | 改完代码，用临时数据库跑全部测试 |
 | `make test-app-move` | 单独验证跨库迁移、单企业恢复和附件 |
-| `make web` | 改了页面，重新打包 |
+| `make web` | 改了客户页面，重新打包 |
+| `make ops-web` | 改了运营后台页面，重新打包 |
+| `make android` | 用 JDK 21 和 Android SDK 构建安卓调试 APK，见[详细步骤](docs/content/docs/android.md) |
+| `make android-check`、`make android-device` | 分别跑安卓单元测试和 lint、专用模拟器上的设备测试 |
 | `make win-check` | 构建 [Windows 技术验证版](docs/content/docs/windows.md)并运行样单测试，安装和设备验证另在 Windows 上执行 |
 | `make api` | 改了接口，重新导出接口说明 |
 | `make serve` | 在本机打开开发手册，[http://127.0.0.1:1313/](http://127.0.0.1:1313/) |
@@ -53,6 +62,7 @@ make app
 | [apps/web](apps/web) | 页面，React 和 TypeScript，电脑和手机共用一套 |
 | [apps/desktop](apps/desktop) | Windows 第一阶段技术验证版，仅处理样例数据，另见[验证手册](docs/content/docs/windows.md) |
 | [ops/pigsty](ops/pigsty) | 部署模板、备份告警与操作步骤。正式配置和密钥在仓库外生成 |
+| [apps/mobile/android](apps/mobile/android) | 原生导航、系统返回、相机、打印、文件、登录凭证和待办提醒 |
 | [tools](tools) | 导出接口说明、生成和检查文档站 |
 | [docs](docs) | 开发手册源文件。生成的站点不入库 |
 

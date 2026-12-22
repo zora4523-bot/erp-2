@@ -1,5 +1,8 @@
 import Big from 'big.js'
 
+// 最小计量单位 0.00000001 在输入框和请求中保持普通小数写法。
+Big.NE = -9
+
 type Num = string | number | null | undefined
 const group = (s: string) => s.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
 
@@ -25,19 +28,19 @@ export function short(x: Num) {
 
 /** 数量：去掉没用的 0 */
 export function qty(x: Num) {
-  const [a, b] = big(x).toFixed(6).replace('-', '').split('.')
+  const [a, b] = big(x).toFixed(8).replace('-', '').split('.')
   const tail = b.replace(/0+$/, '')
   return (big(x).lt(0) ? '-' : '') + group(a) + (tail ? '.' + tail : '')
 }
 
-/** 单价：至少两位小数，最多四位 */
+/** 单价：至少两位小数，最多八位 */
 export function price(x: Num) {
-  const s = big(x).toFixed(4)
-  return group(s.split('.')[0]) + '.' + s.split('.')[1].replace(/0{1,2}$/, '')
+  const s = big(x).toFixed(8)
+  return group(s.split('.')[0]) + '.' + s.split('.')[1].replace(/0{1,6}$/, '')
 }
 
 /** 数字放进输入框：不带逗号，不留多余的 0 */
-export const plain = (x: Num) => big(x).toString()
+export const plain = (x: Num) => big(x).toFixed()
 
 /** 四舍五入 */
 export const half = (x: Big, places = 2) => x.round(places, Big.roundHalfUp)

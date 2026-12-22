@@ -18,6 +18,18 @@ class Stop(Exception):
         self.status, self.message, self.extra = status, message, extra
 
 
+def rounded(value: Decimal, digits: int) -> Decimal:
+    return value.quantize(Decimal(1).scaleb(-digits), ROUND_HALF_UP)
+
+
+def unit_price(p, u, field: str, digits: int) -> Decimal:
+    """档案查询的换算单位可能来自 JSON，整单核价则直接从数据库读取。"""
+    value = Decimal(p[field] or 0)
+    if u is not None:
+        value = Decimal(u[field] or 0) or value * Decimal(u["factor"])
+    return rounded(value, digits)
+
+
 def cents(x: Decimal) -> Decimal:
     return x.quantize(CENT, ROUND_HALF_UP)
 
@@ -59,6 +71,8 @@ DOCS = {
     "stock_in": Kind("其他入库单", "QR", "stock", stock=1),
     "stock_out": Kind("其他出库单", "QC", "stock", stock=-1),
     "transfer": Kind("调拨单", "DB", "stock"),
+    "assemble": Kind("组装单", "ZZ", "stock"),
+    "disassemble": Kind("拆卸单", "CX", "stock"),
     "count": Kind("盘点单", "PD", "stock"),
     "debt": Kind("期初欠款", "QK", "cash", owe=1),
 }
@@ -78,6 +92,10 @@ class Cash:
 
 
 CASHES = {
+    "recharge": Cash("客户储值", "CZ", 1, inner=True),
+    "redeem": Cash("储值抵扣", "DK", 0, "customer", -1, True),
+    "purchase_fee": Cash("进货支出", "JC", -1, inner=True),
+    "sale_fee": Cash("销售支出", "XC", -1, inner=True),
     "receive": Cash("收款单", "SK", 1, "customer", -1),
     "refund": Cash("退款给客户", "TK", -1, "customer", 1),
     "pay": Cash("付款单", "FK", -1, "supplier", -1),
@@ -91,12 +109,18 @@ CASHES = {
     "offset_out": Cash("退货抵欠款", "DJ", 0, "supplier", -1, True),
 }
 
+VOUCHER_PREFIXES = {
+    "recharge": "CZD", "match": "HX", "income": "QSR", "expense": "QZC", "receive": "SKD", "pay": "FKD",
+}
+
 PERMS = {
+    "print.cloud":"使用云打印盒子",
     "sale.view": "查看销售单", "sale.edit": "开销售单", "sale.approve": "审核销售单",
     "buy.view": "查看进货单", "buy.edit": "开进货单", "buy.approve": "审核进货单",
     "stock.view": "查看库存", "stock.edit": "开出入库、调拨和盘点单", "stock.approve": "审核出入库、调拨和盘点单",
-    "cash.view": "查看资金和往来账", "cash.edit": "登记收付款和收支",
+    "cash.approve": "审核和反审核收支及核销单", "cash.view": "查看资金和往来账", "cash.edit": "登记收付款和收支",
     "product.edit": "管理商品", "customer.edit": "管理客户", "supplier.edit": "管理供应商",
+    "doc.assign": "指定其他职员为制单人",
     "price.edit": "开单时改价、给优惠和赠品", "price.low": "低于最低售价开单", "credit.over": "改欠款额度、超额度开单",
     "report.view": "查看报表", "setting.edit": "修改系统设置", "member.edit": "管理员工", "log.view": "查看操作日志",
 }
@@ -110,17 +134,18 @@ ROLES = {
     "sales": ("销售员", ("sale.view", "sale.edit", "customer.edit", "stock.view"), False, True),
     "buyer": ("采购员", ("buy.view", "buy.edit", "stock.view", "product.edit", "supplier.edit", "price.edit"), True, False),
     "keeper": ("仓管员", ("stock.view", "stock.edit", "sale.view", "buy.view"), False, False),
-    "finance": ("财务", ("sale.view", "buy.view", "stock.view", "cash.view", "cash.edit", "report.view"), True, False),
+    "finance": ("财务", ("sale.view", "buy.view", "stock.view", "cash.view", "cash.edit", "cash.approve", "report.view"), True, False),
 }
 
-STOCK_IN_REASONS = {"opening": "期初库存", "gift": "供应商赠送", "other": "其他入库"}
-STOCK_OUT_REASONS = {"loss": "报损", "gift": "赠送客户", "use": "自己用", "other": "其他出库"}
+STOCK_IN_REASONS = {"opening": "期初库存", "gift": "供应商赠送", "surplus": "盘盈", "other": "其他入库"}
+STOCK_OUT_REASONS = {"loss": "报损", "shortage": "盘亏", "gift": "赠送客户", "use": "自己用", "other": "其他出库"}
 
 
 class Pool:
     """一个商品全公司的数量和金额，按移动平均算成本。"""
 
-    def __init__(self, qty: Decimal, value: Decimal, last: Decimal):
+    def __init__(self, qty: Decimal, value: Decimal, last: Decimal, digits: int = 6):
+        self.step = Decimal(1).scaleb(-max(6, digits))
         self.qty, self.value, self.last, self.off = qty, value, last, ZERO       # off：要单独记一笔的成本调整
 
     def unit(self) -> Decimal:
@@ -133,7 +158,7 @@ class Pool:
         if was < 0 < self.qty:        # 先卖后补的货：剩下的按这次进来的价算，和账面差的是前面卖掉那些的成本
             self._set(cents(self.qty * amount / qty))
         if price and qty > 0:
-            self.last = (amount / qty).quantize(Decimal("0.000001"), ROUND_HALF_UP)
+            self.last = (amount / qty).quantize(self.step, ROUND_HALF_UP)
 
     def take(self, qty: Decimal) -> Decimal:
         """按平均成本出库，返回成本。全部出清时把剩下的零头一起带走。"""
@@ -157,3 +182,10 @@ class Pool:
         elif self.qty > 0 > self.value:
             self._set(cents(self.qty * guide))
         return self.off
+
+
+def initials(text: str) -> str:
+    """农夫山泉 → NFSQ，方便用拼音首字母快速查。"""
+    from pypinyin import Style, lazy_pinyin
+
+    return "".join(lazy_pinyin(text, style=Style.FIRST_LETTER, errors=lambda x: [c for c in x if c.isalnum()])).upper()[:60]

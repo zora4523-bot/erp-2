@@ -18,6 +18,8 @@ export const KINDS: Record<string, Kind> = {
   purchase: { name: '进货单', module: 'buy', party: 'supplier', priced: true, owe: true, due: '应付', pay: '本次付款', verb: '保存进货单', stock: 1 },
   purchase_order: { name: '进货订单', module: 'buy', party: 'supplier', priced: true, due: '订单金额', pay: '付定金', verb: '保存订单' },
   purchase_return: { name: '进货退货单', module: 'buy', party: 'supplier', priced: true, owe: true, due: '供应商应退', pay: '当场收回', verb: '保存退货单', stock: -1 },
+  assemble: { name: '组装单', module: 'stock', verb: '保存组装单' },
+  disassemble: { name: '拆卸单', module: 'stock', verb: '保存拆卸单' },
   transfer: { name: '调拨单', module: 'stock', verb: '保存调拨单' },
   count: { name: '盘点单', module: 'stock', verb: '保存盘点单' },
   stock_in: { name: '其他入库单', module: 'stock', priced: true, verb: '保存入库单', stock: 1 },
@@ -33,6 +35,10 @@ export const CASH: Record<string, { name: string; party?: 'customer' | 'supplier
   expense: { name: '费用支出', sign: -1, item: 'expense' },
   income: { name: '其他收入', sign: 1, item: 'income' },
   move: { name: '账户互转', sign: 0 },
+  redeem: { name: '储值抵扣', party:'customer', sign:0 },
+  purchase_fee: { name: '进货支出', sign:-1 },
+  sale_fee: { name: '销售支出', sign:-1 },
+  recharge: { name: '客户储值', party: 'customer', sign: 1 },
   pre_in: { name: '期初预收', party: 'customer', sign: 0 },      // 启用前就多付的，不动账户，在客户资料里改
   pre_out: { name: '期初预付', party: 'supplier', sign: 0 },
   offset_in: { name: '退货抵欠款', party: 'customer', sign: 0 },      // 退货单审核时自动记的，没有真的收付钱
@@ -41,6 +47,6 @@ export const CASH: Record<string, { name: string; party?: 'customer' | 'supplier
 
 export const STATUS: Record<string, [string, string]> = { draft: ['未审核', 'warn'], done: ['已审核', 'ok'], void: ['已作废', 'mute'] }
 export const REASONS: Record<string, Record<string, string>> = {
-  stock_in: { opening: '期初库存', gift: '供应商赠送', other: '其他入库' },
-  stock_out: { loss: '报损', gift: '赠送客户', use: '自己用', other: '其他出库' },
+  stock_in: { opening: '期初库存', gift: '供应商赠送', surplus: '盘盈', other: '其他入库' },
+  stock_out: { loss: '报损', shortage: '盘亏', gift: '赠送客户', use: '自己用', other: '其他出库' },
 }

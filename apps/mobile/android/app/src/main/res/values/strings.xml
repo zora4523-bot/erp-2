@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">进销存</string>
+    <string name="back">返回</string>
+    <string name="webview_missing">无法打开进销存\n\n请在系统设置中启用或更新 Android 系统 WebView 和浏览器，然后重新打开进销存。</string>
+</resources>

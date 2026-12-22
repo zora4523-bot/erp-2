@@ -2,10 +2,13 @@
 import asyncio
 import unittest
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import asyncpg
+import httpx
 
-from .support import DB, D, Client, Fail, Shop, check, rows
+from .support import DB, PORT, D, Client, Fail, Shop, check, rows
 
 SECRET = {"cost", "buy_price", "profit", "gross", "stock_value", "all_value", "last"}
 
@@ -31,6 +34,21 @@ class People(unittest.TestCase):
         s.buy = s.doc("purchase", [(s.p, 100, "2.2")], party=s.v)
         s.sale = s.doc("sale", [(s.p, 5, 3)], party=s.c)
         return s
+
+    def test_mobile_reminders_use_home_scope(self):
+        s = self.filled()
+        sales = s.staff("sales", perms=["sale.view", "sale.edit"], own_only=True)
+        s.doc("sale", [(s.p, 1, 3)], party=s.c, approve=False)
+        s.doc("purchase", [(s.p, 2, 3)], party=s.v, approve=False)
+        self.assertEqual(sales.get("/home/reminders"), {"scope": f"{sales.account}:{s.id}", "counts": {}})
+        s.doc("sale", [(s.p, 1, 3)], party=s.walkin, approve=False, who=sales)
+        for who in (s, sales):
+            counts = {i["to"]: i["count"] for i in who.get("/home")["todo"]}
+            self.assertEqual(who.get("/home/reminders")["counts"], counts)
+        self.assertEqual(sales.get("/home/reminders")["counts"], {"/docs/sale?status=draft": 1})
+        self.assertEqual(Shop().get("/home/reminders")["counts"], {})
+        sales.post("/logout", {})
+        self.refused(401, "登录", sales.get, "/home/reminders")
 
     def test_seller_never_sees_cost(self):
         """销售员不管点哪里，都看不到进价、成本和利润。"""
@@ -347,6 +365,28 @@ class People(unittest.TestCase):
         w.get("/products")
         self.refused(409, "只能由本人修改密码", a.post, f"/members/{me['account']['id']}/password", {"password": "newpass12"})
 
+    def test_join_and_member_reset_are_serialized(self):
+        a, b = Shop("甲公司"), Shop("乙公司")
+        w = a.staff("sales")
+        invitation = b.post("/members", {"phone": w.phone, "name": "跨店店员", "role": "keeper"})
+        ready = Barrier(2, timeout=10)
+        join = (w, "/join", dict(company=b.id, code=invitation["code"], password="onlyme123"))
+        reset = (a, f"/members/{w.account}/password", dict(password="newpass12"))
+
+        def apply(args):
+            actor, path, data = args
+            ready.wait()
+            return actor.http.post(path, json=data).status_code
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            result = tuple(workers.map(apply, (join, reset)))
+        # 先接受邀请则原店不能再重设。先重设则旧会话退出，邀请仍待确认。
+        self.assertIn(result, ((200, 409), (401, 200)))
+        joined = result[0] == 200
+        me = Client().login(w.phone, "onlyme123" if joined else "newpass12").get("/me")
+        self.assertEqual({row["id"] for row in me["companies"]}, {a.id, b.id} if joined else {a.id})
+        self.assertEqual(len(me["invites"]), 0 if joined else 1)
+
     def test_joining_needs_the_code(self):
         """别人拿我的手机号抢先注册过，也冒充不了我：别家添加这个手机号时，要填那家当面给的加入码才进得去。"""
         thief, b = Shop("抢注的"), Shop("正经公司")
@@ -374,24 +414,29 @@ class People(unittest.TestCase):
         self.refused(429, "错误次数太多", y.post, "/join", {"company": b.id, "code": good, "password": "onlyme123"})
 
     def test_vendor_sets_a_new_password(self):
-        """给买家开通时，手机号就算被人抢先注册过，也换成新密码，原来的马上失效。买家忘了密码，我们核实以后重设。"""
-        boss, thief = Shop(), Shop()
-        rows("UPDATE account SET vendor = true WHERE id = $1", boss.account, db_name="platform")
+        """给买家开通时，手机号要是被人抢先注册过，核实后选重设，原来的马上失效。买家忘了密码，我们核实以后重设。"""
+        from .support import make_ops_staff
+        boss = make_ops_staff(role="admin")
+        thief = Shop()
         x = thief.staff("sales")
         new = {"phone": x.phone, "owner": "钱老板", "name": "真买家", "seats": 3, "expires": "2099-01-01"}
         self.refused(422, "密码", boss.post, "/vendor/companies", new)
-        boss.post("/vendor/companies", new | {"password": "fromvendor1"})
+        self.refused(409, "已经有账号", boss.post, "/vendor/companies", new | {"password": "fromvendor1"})
+        self.refused(422, "填写原因", boss.post, "/vendor/companies", new | {"password": "fromvendor1", "existing": "reset", "reason": " "})
+        x.get("/me")                                                                    # 没开成，原来的登录不受影响
+        self.assertEqual(boss.get("/vendor/companies", q="真买家")["count"], 0)
+        boss.post("/vendor/companies", new | {"password": "fromvendor1", "existing": "reset", "reason": "电话核实是本人"})
         self.refused(401, "已过期", x.get, "/me")
         self.refused(401, "手机号或密码不对", Client().login, x.phone)
         real = Client().login(x.phone, "fromvendor1")
         self.assertIn("真买家", [c["name"] for c in real.get("/me")["companies"]])
         self.refused(409, "只能由本人修改密码", thief.post, f"/members/{real.get('/me')['account']['id']}/password", {"password": "newpass12"})
-        self.assertEqual(boss.post("/vendor/password", {"phone": x.phone, "password": "again12345"}), {"name": "sales"})
+        self.assertEqual(boss.post("/vendor/password", {"phone": x.phone, "password": "again12345", "reason": "客户申请重置"}), {"name": "sales"})
         self.refused(401, "已过期", real.get, "/me")
         Client().login(x.phone, "again12345")
-        self.refused(404, "还没有注册", boss.post, "/vendor/password", {"phone": "13711111111", "password": "again12345"})
-        self.refused(404, "自己人", boss.post, "/vendor/password", {"phone": boss.phone, "password": "again12345"})
-        self.refused(403, "没有权限", thief.post, "/vendor/password", {"phone": x.phone, "password": "again12345"})
+        self.refused(404, "还没有注册", boss.post, "/vendor/password", {"phone": "13711111111", "password": "again12345", "reason": "客户申请重置"})
+        self.refused(403, "自己人", boss.post, "/vendor/password", {"phone": boss.phone, "password": "again12345", "reason": "客户申请重置"})
+        self.refused(404, "不存在", thief.post, "/vendor/password", {"phone": x.phone, "password": "again12345", "reason": "客户申请重置"})
 
     def test_member_editor_cannot_climb(self):
         """只有“管理员工”权限的人，不能借别人的账号多看多做，也不能开出比自己范围大的账号。"""
@@ -481,6 +526,73 @@ class People(unittest.TestCase):
         app.post("/logout")
         self.refused(401, "已过期", app.get, "/products")
 
+    def test_apps_call_from_their_own_address(self):
+        """手机 App 的页面不在服务器的地址上：它的预检要放行，带凭证能用；别的网站不放行，谁都不许带 Cookie 跨域。App 太旧就请他升级。"""
+        from erp import config          # 要等测试环境设好以后再读配置
+        s = self.filled()
+        login = httpx.post(f"http://127.0.0.1:{PORT}/api/login", json={"phone": s.phone, "password": "test1234"}, headers={"X-ERP-App": "1"})
+        token = login.json()["token"]
+        ask = lambda origin: httpx.options(f"http://127.0.0.1:{PORT}/api/docs", headers={"Origin": origin, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "authorization,content-type,x-erp-version"})
+        for origin in ("capacitor://localhost", "https://localhost"):
+            r = ask(origin)
+            self.assertEqual((r.status_code, r.headers.get("access-control-allow-origin")), (200, origin))
+            self.assertNotIn("access-control-allow-credentials", r.headers)
+        self.assertNotIn("access-control-allow-origin", ask("https://evil.example").headers)
+        app = httpx.Client(base_url=f"http://127.0.0.1:{PORT}/api", headers={"Authorization": f"Bearer {token}", "Origin": "capacitor://localhost", "X-ERP-Version": "1.0.0"})
+        r = app.get("/products")
+        self.assertEqual((r.status_code, r.headers.get("access-control-allow-origin"), r.json()["count"]), (200, "capacitor://localhost", 1))
+        self.assertIn("content-disposition", r.headers.get("access-control-expose-headers", "").lower())
+        old, config.MIN_APP_VERSION = config.MIN_APP_VERSION, "1.2.0"
+        try:
+            r = app.get("/products")
+            self.assertEqual((r.status_code, r.json()["code"], r.json()["need"]), (426, "upgrade", "1.2.0"))
+            self.assertEqual(r.headers.get("access-control-allow-origin"), "capacitor://localhost")       # App 读得到这句提示
+            app.headers["X-ERP-Version"] = "1.10.0"                                                      # 按段比，1.10 比 1.2 新
+            self.assertEqual(app.get("/products").status_code, 200)
+            app.headers["X-ERP-Version"] = "dev"                                                          # 看不懂的版本号当最旧
+            self.assertEqual(app.get("/products").status_code, 426)
+            self.assertEqual(s.get("/products")["count"], 1)                                             # 网页不带版本号，不受影响
+        finally:
+            config.MIN_APP_VERSION = old
+            app.close()
+
+    def test_face_login(self):
+        """面容 ID 登录：设备钥匙能换来新的登录；钥匙不对会锁；别人关不掉我的；本人关掉、改了密码以后都作废。"""
+        s = self.filled()
+        app = lambda: (c := Client(), c.http.headers.update({"X-ERP-App": "1"}), c)[2]
+        d = s.post("/devices", {"name": "iPhone"})
+        token = app().post("/login/device", {"id": d["id"], "secret": d["secret"]})["token"]
+        phone = Client()
+        phone.http.headers["Authorization"] = f"Bearer {token}"
+        self.assertEqual(phone.get("/products")["count"], 1)                                      # 刷脸进来，直接就在原来的企业里
+        self.refused(401, "已经失效", app().post, "/login/device", {"id": d["id"], "secret": "x" * 43})
+        self.refused(404, "没有开面容 ID", self.filled().call, "DELETE", f"/devices/{d['id']}")   # 别人关不掉我的
+        s.call("DELETE", f"/devices/{d['id']}")
+        self.refused(401, "已经失效", app().post, "/login/device", {"id": d["id"], "secret": d["secret"]})
+        d = s.post("/devices", {"name": "iPhone"})
+        s.post("/password", {"old": "test1234", "new": "better123"})                                # 改了密码，面容 ID 也要重新开
+        self.refused(401, "已经失效", app().post, "/login/device", {"id": d["id"], "secret": d["secret"]})
+        s.get("/me")                                                                               # 自己这边还登录着
+        d = s.post("/devices", {"name": "iPhone"})
+        for _ in range(5):
+            self.refused(401, "已经失效", app().post, "/login/device", {"id": d["id"], "secret": "y" * 43})
+        self.refused(429, "错误次数太多", app().post, "/login/device", {"id": d["id"], "secret": d["secret"]})   # 连错 5 次，对的钥匙也要等
+        many = [s.post("/devices", {"name": f"手机{i}"}) for i in range(6)]
+        self.refused(401, "已经失效", app().post, "/login/device", {"id": many[0]["id"], "secret": many[0]["secret"]})   # 最多留 5 台，最早的作废
+        app().post("/login/device", {"id": many[-1]["id"], "secret": many[-1]["secret"]})
+
+    def test_apple_password_file(self):
+        """iPhone 记住密码要用的文件：配置了才给，内容是允许存密码的 App。"""
+        from erp import config
+        r = httpx.get(f"http://127.0.0.1:{PORT}/.well-known/apple-app-site-association")
+        self.assertEqual(r.status_code, 404)
+        old, config.APPLE_APP_IDS = config.APPLE_APP_IDS, ["ABCDE12345.com.erp2.app"]
+        try:
+            r = httpx.get(f"http://127.0.0.1:{PORT}/.well-known/apple-app-site-association")
+            self.assertEqual((r.status_code, r.headers["content-type"], r.json()), (200, "application/json", {"webcredentials": {"apps": ["ABCDE12345.com.erp2.app"]}}))
+        finally:
+            config.APPLE_APP_IDS = old
+
     def test_change_password(self):
         s = Shop()
         other = Client().login(s.phone)
@@ -493,18 +605,25 @@ class People(unittest.TestCase):
 
     def test_expired_frozen_and_vendor(self):
         """厂商后台开通企业、续费、暂停；买家自己进不了后台。"""
+        from .support import make_ops_staff
         s = Shop()
-        self.refused(403, "没有权限", s.get, "/vendor/companies")
-        boss = Shop()
-        rows("UPDATE account SET vendor = true WHERE id = $1", boss.account, db_name="platform")
+        self.refused(404, "不存在", s.get, "/vendor/companies")
+        boss = make_ops_staff(role="admin")
         self.assertGreaterEqual(boss.get("/vendor/companies", q="测试")["count"], 1)
-        plan = {"seats": 5, "expires": "2020-01-01", "frozen": False}
-        boss.put(f"/vendor/companies/{s.id}", plan)
+        target = next(r for r in boss.get("/vendor/companies")["rows"] if r["id"] == s.id)
+        v = target["version"]
+        renew = lambda **k: boss.post(f"/vendor/companies/{s.id}/action", {"action": "renew", "version": v, **k})
+        self.refused(422, "不能早于今天", renew, expires="2020-01-01", reason="手误")
+        self.refused(422, "操作原因", renew, expires="2099-01-01")
+        s.get("/products")                                                              # 被拒的续期不影响客户使用
+        rows("UPDATE company SET expires = '2020-01-01' WHERE id = $1", s.id, db_name="platform")
         self.refused(402, "请续费", s.get, "/products")
         self.assertIn("请续费", s.get("/me")["blocked"])
-        boss.put(f"/vendor/companies/{s.id}", plan | {"expires": "2099-01-01", "frozen": True})
+        v = boss.post(f"/vendor/companies/{s.id}/action", {"action": "renew", "version": v, "expires": "2099-01-01", "reason": "已续费"})["version"]
+        v = boss.post(f"/vendor/companies/{s.id}/action", {"action": "freeze", "version": v, "reason": "测试冻结"})["version"]
         self.refused(403, "已暂停使用", s.get, "/products")
-        boss.put(f"/vendor/companies/{s.id}", plan | {"expires": "2099-01-01", "seats": 1})
+        v = boss.post(f"/vendor/companies/{s.id}/action", {"action": "unfreeze", "version": v, "reason": "测试恢复"})["version"]
+        v = boss.post(f"/vendor/companies/{s.id}/action", {"action": "seats", "version": v, "seats": 1})["version"]
         s.get("/products")
         self.refused(402, "共 1 个", s.staff)
         new = boss.post("/vendor/companies", {"phone": "13600000001", "password": "first123", "owner": "赵老板", "name": "新客户", "seats": 3, "expires": "2099-01-01", "note": "合同 12 号"})["id"]
