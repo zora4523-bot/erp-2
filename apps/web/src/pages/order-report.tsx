@@ -1,7 +1,8 @@
 import { Download, Filter, Search as SearchIcon, X } from 'lucide-react'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Link } from 'react-router'
-import { download, useGet, type Row } from '../api'
+import { client, download, useGet, type Row } from '../api'
+import { ProductThumb } from '../features/ProductThumb'
 import { big, money, qty } from '../format'
 import { useMe } from '../session'
 import { Badge, Combo, Empty, List, Page, Pick, Range, useFilters, useNarrow, useSubmit, type Column } from '../ui'
@@ -133,6 +134,37 @@ function QtyMoney({ q, amt, unit = '', strong = false, muteZero = false }: { q: 
   )
 }
 
+function imageIdOf(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : null
+}
+
+function noteTextOf(value: unknown): string {
+  return typeof value === 'string' && value.trim() ? value : ''
+}
+
+function ProductCell({ r, meta, scope }: { r: Row; meta: string; scope: string }) {
+  const imageId = imageIdOf(r.image)
+  const note = noteTextOf(r.product_note)
+  const body = (
+    <div style={{ minWidth: 0 }}>
+      <div>{r.name}</div>
+      {meta && <span className="sub">{meta}</span>}
+      {note && (
+        <span className="sub ell" title={note} style={{ maxWidth: 320 }}>
+          商品备注：{note}
+        </span>
+      )}
+    </div>
+  )
+  if (imageId === null) return body
+  return (
+    <div className="with-thumb">
+      <ProductThumb key={`${scope}:${imageId}`} id={imageId} fallback="none" />
+      {body}
+    </div>
+  )
+}
+
 export default function OrderReport() {
   const { today, cost, own, company, can } = useMe()
   const small = useNarrow()
@@ -157,6 +189,7 @@ export default function OrderReport() {
     category: '',
     brand: '',
     product_q: '',
+    product_note: '',
     maker: '',
     maker_q: '',
     salesman: '',
@@ -185,6 +218,18 @@ export default function OrderReport() {
 
   const [more, setMore] = useState(() => advancedCount > 0)
   const [resetTick, setResetTick] = useState(0)
+  const companyScope = `${company.id}:${company.edition ?? 0}:${company.generation ?? 0}`
+  const [activeScope, setActiveScope] = useState(companyScope)
+  const scopeReady = activeScope === companyScope
+
+  useEffect(() => {
+    if (activeScope !== companyScope) {
+      client.removeQueries({
+        predicate: (q) => q.queryKey[0] === 'file' || q.queryKey[0] === '/reports/orders',
+      })
+      setActiveScope(companyScope)
+    }
+  }, [activeScope, companyScope])
 
   const queryParams = {
     side,
@@ -197,6 +242,7 @@ export default function OrderReport() {
     category: f.category || undefined,
     brand: f.brand.trim() || undefined,
     product_q: f.product_q.trim() || undefined,
+    product_note: f.product_note.trim() || undefined,
     maker: f.maker || undefined,
     maker_q: f.maker_q.trim() || undefined,
     salesman: sale ? (f.salesman || undefined) : undefined,
@@ -206,19 +252,19 @@ export default function OrderReport() {
   }
 
   const data = useGet(
-    allowed ? '/reports/orders' : null,
+    allowed && scopeReady ? '/reports/orders' : null,
     { ...queryParams, page, size: 50 },
     { keep: false },
   )
-  const homes = useGet(allowed ? '/warehouses' : null)
-  const categories = useGet(allowed && (more || !!f.category) ? '/categories' : null)
-  const people = useGet(allowed && more && canPickMembers ? '/members' : null)
+  const homes = useGet(allowed && scopeReady ? '/warehouses' : null)
+  const categories = useGet(allowed && scopeReady && (more || !!f.category) ? '/categories' : null)
+  const people = useGet(allowed && scopeReady && more && canPickMembers ? '/members' : null)
   const [exportExcel, exporting] = useSubmit(() => download('/export/orders', queryParams))
 
-  const d = data.data
+  const d = scopeReady ? data.data : undefined
   const showStock = canStock && d?.stock !== undefined && !d.stock_unavailable
   const hasClosed = !!d && (big(d.closed_qty).gt(0) || big(d.closed_amount).gt(0))
-  const exportDisabled = exporting || data.isFetching || !d || !!data.error || d.count === 0
+  const exportDisabled = !scopeReady || exporting || data.isFetching || !d || !!data.error || d.count === 0
 
   if (!allowed) {
     return (
@@ -270,7 +316,16 @@ export default function OrderReport() {
 
   const columns: Column[] = group === 'product'
     ? [
-        { title: '商品', show: (r) => <>{r.name}<span className="sub">{[r.spec, r.code, r.brand, r.category_name].filter(Boolean).join(' · ')}</span></> },
+        {
+          title: '商品',
+          show: (r) => (
+            <ProductCell
+              r={r}
+              meta={[r.spec, r.code, r.brand, r.category_name].filter(Boolean).join(' · ')}
+              scope={companyScope}
+            />
+          ),
+        },
         { title: '单数', num: true, show: (r) => r.docs },
         { title: '原订', num: true, show: (r) => <QtyMoney q={r.order_qty} amt={r.order_amount} unit={r.unit} /> },
         { title: doneLabel, num: true, show: (r) => <QtyMoney q={r.done_qty} amt={r.done_amount} unit={r.unit} /> },
@@ -294,7 +349,16 @@ export default function OrderReport() {
             title: sale ? '制单 / 业务' : '制单人',
             show: (r) => <>{r.maker_name || '—'}{sale && r.salesman_name && <span className="sub">业务 {r.salesman_name}</span>}</>,
           },
-          { title: '商品', show: (r) => <>{r.name}<span className="sub">{[r.spec, r.code, r.brand].filter(Boolean).join(' · ')}</span></> },
+          {
+            title: '商品',
+            show: (r) => (
+              <ProductCell
+                r={r}
+                meta={[r.spec, r.code, r.brand].filter(Boolean).join(' · ')}
+                scope={companyScope}
+              />
+            ),
+          },
           { title: '状态', show: (r) => <StatusBadge r={r} sale={sale} /> },
           { title: '原订', num: true, show: (r) => <QtyMoney q={r.order_qty} amt={r.order_amount} unit={r.unit} /> },
           { title: doneLabel, num: true, show: (r) => <QtyMoney q={r.done_qty} amt={r.done_amount} unit={r.unit} /> },
@@ -306,8 +370,10 @@ export default function OrderReport() {
   const renderCard = (r: Row) => {
     if (group === 'product') {
       const short = showStock && sale && big(r.open_qty).gt(0) && big(r.stock).lt(r.open_qty)
-      return (
-        <>
+      const imageId = scopeReady ? imageIdOf(r.image) : null
+      const productNote = noteTextOf(r.product_note)
+      const body = (
+        <div style={{ flex: 1, minWidth: 0 }}>
           <div className="line"><b className="ell">{r.name}</b><span className="amount">{openLabel} {qty(r.open_qty)}{r.unit}</span></div>
           <div className="line soft">
             <small>原订 {qty(r.order_qty)} · {doneLabel} {qty(r.done_qty)}{big(r.closed_qty).gt(0) ? ` · 终止 ${qty(r.closed_qty)}` : ''}</small>
@@ -317,8 +383,19 @@ export default function OrderReport() {
             <small className="ell">{[r.spec, r.brand, `${r.docs} 张单`, `原订 ${money(r.order_amount)}`].filter(Boolean).join(' · ')}</small>
             {showStock && <small className={short ? 'bad-text' : ''}>现存 {qty(r.stock)}{r.unit}</small>}
           </div>
-        </>
+          {productNote && (
+            <div className="mute ell" style={{ marginTop: 3, fontSize: 12.5 }} title={productNote}>
+              商品备注：{productNote}
+            </div>
+          )}
+        </div>
       )
+      return imageId !== null ? (
+        <div className="with-thumb" style={{ alignItems: 'flex-start' }}>
+          <ProductThumb key={`${companyScope}:${imageId}`} id={imageId} fallback="none" />
+          {body}
+        </div>
+      ) : body
     }
     if (group === 'party') {
       return (
@@ -336,8 +413,10 @@ export default function OrderReport() {
       )
     }
     const short = showStock && sale && big(r.open_qty).gt(0) && big(r.stock).lt(r.open_qty)
-    return (
-      <>
+    const imageId = scopeReady ? imageIdOf(r.image) : null
+    const productNote = noteTextOf(r.product_note)
+    const body = (
+      <div style={{ flex: 1, minWidth: 0 }}>
         <div className="line"><b className="ell">{r.name}</b><span className="amount">{openLabel} {qty(r.open_qty)}{r.unit}</span></div>
         <div className="line soft">
           <small className="ell">{r.party_name} · {r.no}</small>
@@ -351,8 +430,19 @@ export default function OrderReport() {
           <small className="ell">{[r.date, r.warehouse_name, r.maker_name && `制单 ${r.maker_name}`, sale && r.salesman_name && `业务 ${r.salesman_name}`].filter(Boolean).join(' · ')}</small>
           {showStock && <small className={short ? 'bad-text' : ''}>现存 {qty(r.stock)}{r.unit}</small>}
         </div>
-      </>
+        {productNote && (
+          <div className="mute ell" style={{ marginTop: 3, fontSize: 12.5 }} title={productNote}>
+            商品备注：{productNote}
+          </div>
+        )}
+      </div>
     )
+    return imageId !== null ? (
+      <div className="with-thumb" style={{ alignItems: 'flex-start' }}>
+        <ProductThumb key={`${companyScope}:${imageId}`} id={imageId} fallback="none" />
+        {body}
+      </div>
+    ) : body
   }
 
   const title = canSales && canPurchases ? '订单履约统计' : sale ? '销售订单履约' : '进货订单履约'
@@ -410,10 +500,17 @@ export default function OrderReport() {
           />
           <FilterInput
             icon
-            label={`搜单号、商品、${partyLabel}、备注`}
+            label={`搜单号、商品、${partyLabel}、单据备注`}
             value={f.q}
             onChange={(q) => set({ q })}
-            placeholder={`搜单号、商品、${partyLabel}、备注`}
+            placeholder={`搜单号、商品、${partyLabel}、单据备注`}
+          />
+          <FilterInput
+            label="商品档案备注"
+            value={f.product_note}
+            onChange={(product_note) => set({ product_note })}
+            placeholder="商品档案备注"
+            style={small ? undefined : { width: 190 }}
           />
           <button
             type="button"

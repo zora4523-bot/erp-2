@@ -1,0 +1,33 @@
+.ei-box { display: grid; gap: 12px; }
+.ei-ctx { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--r); background: #fafbfc; font-size: 13px; color: var(--ink-2); }
+.ei-ctx b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.ei-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ei-file { font-size: 13px; color: var(--ink-2); max-width: 100%; }
+.ei-hint { font-size: 13px; color: var(--ink-2); margin: 0; }
+.ei-banner { padding: 10px 12px; border-radius: var(--r); font-size: 13px; display: grid; gap: 6px; }
+.ei-banner.ok { background: var(--ok-l); color: var(--ok); }
+.ei-banner.warn { background: var(--warn-l); color: var(--warn); }
+.ei-banner.bad { background: var(--bad-l); color: var(--bad); }
+.ei-ack { color: var(--ink); font-weight: 500; align-items: flex-start; min-height: 0; }
+.ei-ack input { margin-top: 2px; flex: none; }
+.ei-errors { max-height: 240px; overflow-y: auto; display: grid; gap: 4px; font-variant-numeric: tabular-nums; }
+.ei-err-row { display: flex; gap: 8px; align-items: baseline; line-height: 1.45; }
+.ei-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(136px, 1fr)); gap: 8px 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r); background: #fafbfc; }
+.ei-stat { display: grid; gap: 2px; min-width: 0; }
+.ei-stat span { font-size: 12px; color: var(--ink-3); }
+.ei-stat b { font-size: 15px; font-variant-numeric: tabular-nums; }
+.ei-preview { border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+.ei-preview-scroll { max-height: 340px; overflow: auto; }
+.ei-preview table { font-size: 13px; }
+.ei-preview th, .ei-preview td { padding: 7px 10px; }
+.ei-card { padding: 10px 12px; border-bottom: 1px solid var(--line-2); display: grid; gap: 4px; }
+.ei-card:last-child { border-bottom: 0; }
+.ei-card-meta { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 12.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.ei-foot-tip { font-size: 12.5px; color: var(--ink-3); }
+
+@media (max-width: 899px) {
+  .ei-bar .btn { flex: 1 1 auto; }
+  .ei-ctx { gap: 4px 12px; font-size: 12.5px; }
+  .ei-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ei-foot-tip { display: none; }
+}

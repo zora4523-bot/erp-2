@@ -14,6 +14,9 @@ export type TicketFilterState = {
   category: string
   brand: string
   note: string
+  doc_note: string
+  line_note: string
+  product_note: string
   since: string
   until: string
   status: '' | 'void'
@@ -29,6 +32,9 @@ export const EMPTY_TICKET_FILTERS: TicketFilterState = {
   category: '',
   brand: '',
   note: '',
+  doc_note: '',
+  line_note: '',
+  product_note: '',
   since: '',
   until: '',
   status: '',
@@ -39,11 +45,12 @@ type InputProps = {
   placeholder: string
   label: string
   search?: boolean
+  hint?: string
   onChange: (v: string) => void
   onPending?: (busy: boolean) => void
 }
 
-function DebouncedInput({ value, placeholder, label, search, onChange, onPending }: InputProps) {
+function DebouncedInput({ value, placeholder, label, search, hint, onChange, onPending }: InputProps) {
   const [text, setText] = useState(value)
   const later = useLater(text, 250)
   const sent = useRef(value)
@@ -73,6 +80,7 @@ function DebouncedInput({ value, placeholder, label, search, onChange, onPending
   return (
     <span className={search ? 'search' : 'ticket-input-wrap'} data-filter-pending={text !== value || undefined}>
       {search && <SearchIcon size={16} />}
+      {hint && text && <small className="mute" aria-hidden="true">{hint}</small>}
       <input
         type={search ? 'search' : 'text'}
         value={text}
@@ -120,10 +128,13 @@ export function TicketFilters({
   const [qBusy, setQBusy] = useState(false)
   const [brandBusy, setBrandBusy] = useState(false)
   const [noteBusy, setNoteBusy] = useState(false)
+  const [docNoteBusy, setDocNoteBusy] = useState(false)
+  const [lineNoteBusy, setLineNoteBusy] = useState(false)
+  const [productNoteBusy, setProductNoteBusy] = useState(false)
 
   useEffect(() => {
-    onPendingChange?.(qBusy || brandBusy || noteBusy)
-  }, [qBusy, brandBusy, noteBusy, onPendingChange])
+    onPendingChange?.(qBusy || brandBusy || noteBusy || docNoteBusy || lineNoteBusy || productNoteBusy)
+  }, [qBusy, brandBusy, noteBusy, docNoteBusy, lineNoteBusy, productNoteBusy, onPendingChange])
 
   const handleReset = () => {
     setResetSeq((n) => n + 1)
@@ -153,6 +164,9 @@ export function TicketFilters({
     value.category,
     value.brand,
     value.note,
+    value.doc_note,
+    value.line_note,
+    value.product_note,
   ].filter(Boolean).length
 
   const hasAny = Boolean(
@@ -266,6 +280,7 @@ export function TicketFilters({
           <DebouncedInput
             key={`brand-${resetSeq}`}
             label="商品品牌"
+            hint="品牌"
             value={value.brand}
             placeholder="品牌筛选"
             onChange={(brand) => onChange({ brand })}
@@ -274,10 +289,38 @@ export function TicketFilters({
           <DebouncedInput
             key={`note-${resetSeq}`}
             label="单据或商品备注"
+            hint="单据或行"
             value={value.note}
             placeholder="单据/商品备注"
             onChange={(note) => onChange({ note })}
             onPending={setNoteBusy}
+          />
+          <DebouncedInput
+            key={`doc-note-${resetSeq}`}
+            hint="单据"
+            label="单据备注"
+            value={value.doc_note}
+            placeholder="单据备注"
+            onChange={(doc_note) => onChange({ doc_note })}
+            onPending={setDocNoteBusy}
+          />
+          <DebouncedInput
+            key={`line-note-${resetSeq}`}
+            label="单据行备注"
+            hint="单据行"
+            value={value.line_note}
+            placeholder="单据行备注"
+            onChange={(line_note) => onChange({ line_note })}
+            onPending={setLineNoteBusy}
+          />
+          <DebouncedInput
+            key={`product-note-${resetSeq}`}
+            label="商品档案备注"
+            hint="档案"
+            value={value.product_note}
+            placeholder="商品档案备注"
+            onChange={(product_note) => onChange({ product_note })}
+            onPending={setProductNoteBusy}
           />
         </div>
       )}

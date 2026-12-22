@@ -1,0 +1,11 @@
+{
+  "model": "gemini-4-neon-xhigh",
+  "cli": "agy 1.6.1",
+  "checkpoint": "04b-extended",
+  "start": "2026-12-21T17:37:17.881970+00:00",
+  "input_sha256": "1d359a29f7d55351faae7a11e6d4a26d2e113cf525faec5fcd855fab7374805c",
+  "bytes": 140353,
+  "exit": 0,
+  "end": "2026-12-21T17:40:51.917364+00:00",
+  "response_sha256": "4db3c98cdc1ecadaa76eed35d232e339d5377bea468722f39b534ff16a049e3a"
+}

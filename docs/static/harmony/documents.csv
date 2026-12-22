@@ -1,0 +1,18 @@
+﻿参考对象,规则,ERP 类型,查看,新建,修改,删除对应动作,审核权限,关键差异
+销售预定,A001–A007,sale_order,sale.view,sale.edit,sale.edit 且草稿版本相符,作废需编辑，已审核另需审核,sale.edit 并校验 sale.approve,自动生效可凭编辑审核，反审始终要审核权。校验本人、仓库、结账日期和单据关联
+销售单,A008–A014,sale,sale.view,sale.edit,sale.edit 且草稿版本相符,作废需编辑，已审核另需审核,sale.edit 并校验 sale.approve,自动生效可凭编辑审核，反审始终要审核权。校验本人、仓库、结账日期和单据关联
+销售退货,A015–A021,sale_return,sale.view,sale.edit,sale.edit 且草稿版本相符,作废需编辑，已审核另需审核,sale.edit 并校验 sale.approve,自动生效可凭编辑审核，反审始终要审核权。校验本人、仓库、结账日期和单据关联
+客户储值,A022–A028,无此业务,无此业务,无此业务,无此业务,无此业务,无此业务,无此业务
+进货预定,A029–A035,purchase_order,buy.view,buy.edit,buy.edit 且草稿版本相符,作废需编辑，已审核另需审核,buy.edit 并校验 buy.approve,自动生效可凭编辑审核，反审始终要审核权。校验本人、仓库、结账日期和单据关联
+进货单,A036–A042,purchase,buy.view,buy.edit,buy.edit 且草稿版本相符,作废需编辑，已审核另需审核,buy.edit 并校验 buy.approve,自动生效可凭编辑审核，反审始终要审核权。校验本人、仓库、结账日期和单据关联
+进货退货,A043–A049,purchase_return,buy.view,buy.edit,buy.edit 且草稿版本相符,作废需编辑，已审核另需审核,buy.edit 并校验 buy.approve,自动生效可凭编辑审核，反审始终要审核权。校验本人、仓库、结账日期和单据关联
+其他入库,A050–A056,stock_in,stock.view,stock.edit,stock.edit 且草稿版本相符,作废需编辑，已审核另需审核,stock.edit 并校验 stock.approve,自动生效可凭编辑审核，反审始终要审核权。校验本人、仓库、结账日期和单据关联
+其他出库,A057–A063,stock_out,stock.view,stock.edit,stock.edit 且草稿版本相符,作废需编辑，已审核另需审核,stock.edit 并校验 stock.approve,自动生效可凭编辑审核，反审始终要审核权。校验本人、仓库、结账日期和单据关联
+调拨单,A064–A070,transfer,stock.view,stock.edit,stock.edit 且草稿版本相符,作废需编辑，已审核另需审核,stock.edit 并校验 stock.approve,自动生效可凭编辑审核，反审始终要审核权。校验本人、仓库、结账日期和单据关联
+组装拆卸,A071–A077,无此业务,无此业务,无此业务,无此业务,无此业务,无此业务,无此业务
+收款单,A078–A084,receive,cash.view,cash.edit,原款作废后重开,cash.edit 作废,无独立审核,登记即生效，不套用货单规则
+付款单,A085–A091,pay,cash.view，供应商款须成本,cash.edit，供应商款须成本,原款作废后重开,cash.edit 作废,无独立审核,登记即生效，不套用货单规则
+核销单,A092–A098,settle / release,cash.view，供应商款须成本,cash.edit，供应商款须成本,原款核销 / 撤销,撤销分配,无独立审核,登记即生效，不套用货单规则
+其他收入,A099–A105,income,cash.view,cash.edit,原款作废后重开,cash.edit 作废,无独立审核,登记即生效，不套用货单规则
+其他支出,A106–A112,expense,cash.view,cash.edit,原款作废后重开,cash.edit 作废,无独立审核,登记即生效，不套用货单规则
+盘点,A124–A126,count,stock.view,stock.edit,stock.edit 且草稿版本相符,作废需编辑，已审核另需审核,stock.edit 并校验 stock.approve,自动生效可凭编辑审核，反审始终要审核权。校验本人、仓库、结账日期和单据关联

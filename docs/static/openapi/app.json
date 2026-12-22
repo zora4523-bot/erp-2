@@ -4087,6 +4087,19 @@
     "title": "Recharge",
     "type": "object"
    },
+   "ReminderIn": {
+    "properties": {
+     "enabled": {
+      "title": "Enabled",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "enabled"
+    ],
+    "title": "ReminderIn",
+    "type": "object"
+   },
    "Repeat": {
     "properties": {
      "key": {
@@ -7937,7 +7950,7 @@
   },
   "/api/devices": {
    "post": {
-    "description": "打开面容 ID 登录：给这台设备发一把钥匙。钥匙只在这里给一次，服务器只留摘要。一个人最多留 5 台，多了把最早的作废",
+    "description": "打开设备快捷登录：给这台设备发一把钥匙。钥匙只在这里给一次，服务器只留摘要。一个人最多留 5 台，多了把最早的作废",
     "operationId": "add_device_api_devices_post",
     "requestBody": {
      "content": {
@@ -7969,7 +7982,7 @@
       "description": "Validation Error"
      }
     },
-    "summary": "打开这台设备的面容 ID 登录，得到设备钥匙",
+    "summary": "开启本机快捷登录，领取设备钥匙",
     "tags": [
      "登录和员工"
     ]
@@ -7977,7 +7990,7 @@
   },
   "/api/devices/{ref}": {
    "delete": {
-    "description": "关掉这台设备的面容 ID 登录。只能关自己的",
+    "description": "关掉这台设备的设备快捷登录。只能关自己的",
     "operationId": "drop_device_api_devices__ref__delete",
     "parameters": [
      {
@@ -8010,7 +8023,7 @@
       "description": "Validation Error"
      }
     },
-    "summary": "关掉这台设备的面容 ID 登录",
+    "summary": "关闭本机快捷登录",
     "tags": [
      "登录和员工"
     ]
@@ -8640,6 +8653,96 @@
     "summary": "订单转销售单、销售单转退货单时，带出还没处理的行",
     "tags": [
      "货单"
+    ]
+   }
+  },
+  "/api/exchange-import/preview": {
+   "post": {
+    "description": "只读核对上传的积分兑换 Excel：校验权限、限仓、限本人、已建档客户、基本单位、数量与积分，不写库不泄露成本。",
+    "operationId": "preview_api_exchange_import_preview_post",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "party",
+      "required": true,
+      "schema": {
+       "title": "Party",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "warehouse",
+      "required": true,
+      "schema": {
+       "title": "Warehouse",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "remaining",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "maximum": 500,
+         "minimum": 0,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Remaining"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "核对客户、仓库、兑换商品、数量与积分，不创建兑换单",
+    "tags": [
+     "开单导入"
+    ]
+   }
+  },
+  "/api/exchange-import/template": {
+   "get": {
+    "operationId": "template_api_exchange_import_template_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+        "schema": {
+         "format": "binary",
+         "type": "string"
+        }
+       }
+      },
+      "description": "积分兑换商品导入模板"
+     }
+    },
+    "summary": "下载积分兑换商品行模板",
+    "tags": [
+     "开单导入"
     ]
    }
   },
@@ -10100,6 +10203,32 @@
      },
      {
       "in": "query",
+      "name": "maker",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Maker"
+      }
+     },
+     {
+      "in": "query",
+      "name": "note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
       "name": "group",
       "required": false,
       "schema": {
@@ -10354,6 +10483,16 @@
       "schema": {
        "default": "",
        "title": "Product Q",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "product_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Product Note",
        "type": "string"
       }
      },
@@ -11616,6 +11755,46 @@
        "default": "",
        "title": "Product Q",
        "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "product_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Product Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "doc_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Doc Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "brand",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Brand",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "match_products",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Match Products",
+       "type": "boolean"
       }
      },
      {
@@ -13467,7 +13646,7 @@
   },
   "/api/login/device": {
    "post": {
-    "description": "面容 ID 登录：App 刷脸后从钥匙串取出设备钥匙，来换一个新的登录。钥匙不对也算输错，和密码一样连错会锁",
+    "description": "设备快捷登录：App 完成系统认证后从安全存储取出设备钥匙，来换一个新的登录。钥匙不对也算输错，和密码一样连错会锁",
     "operationId": "login_device_api_login_device_post",
     "requestBody": {
      "content": {
@@ -13499,7 +13678,7 @@
       "description": "Validation Error"
      }
     },
-    "summary": "面容 ID 登录：用设备钥匙换一个新的登录",
+    "summary": "设备快捷登录：用设备钥匙换一个新的登录",
     "tags": [
      "登录和员工"
     ]
@@ -16105,6 +16284,64 @@
     ]
    }
   },
+  "/api/reminders": {
+   "delete": {
+    "description": "进程重启后已没有旧登录，允许待办凭据仅撤销自身。重复执行也安全。",
+    "operationId": "revoke_reminder_api_reminders_delete",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "用旧的只读待办凭据撤销自身",
+    "tags": [
+     "登录和员工"
+    ]
+   },
+   "post": {
+    "description": "另发只允许查待办数量的随机凭据。登录凭据不交给后台任务。",
+    "operationId": "set_reminders_api_reminders_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReminderIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "启用或撤销仅能查本企业待办数量的凭据",
+    "tags": [
+     "登录和员工"
+    ]
+   }
+  },
   "/api/reports/commission": {
    "get": {
     "operationId": "commission_report_api_reports_commission_get",
@@ -16635,6 +16872,32 @@
      },
      {
       "in": "query",
+      "name": "maker",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Maker"
+      }
+     },
+     {
+      "in": "query",
+      "name": "note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
       "name": "group",
       "required": false,
       "schema": {
@@ -16915,6 +17178,16 @@
      },
      {
       "in": "query",
+      "name": "product_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Product Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
       "name": "q",
       "required": false,
       "schema": {
@@ -17031,6 +17304,108 @@
      }
     },
     "summary": "经营利润",
+    "tags": [
+     "库存和报表"
+    ]
+   }
+  },
+  "/api/reports/profit/sources": {
+   "get": {
+    "description": "按经营利润项目下钻可核对的原单或库存流水，只读不改账。",
+    "operationId": "profit_sources_api_reports_profit_sources_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "since",
+      "required": true,
+      "schema": {
+       "format": "date",
+       "title": "Since",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "until",
+      "required": true,
+      "schema": {
+       "format": "date",
+       "title": "Until",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "part",
+      "required": true,
+      "schema": {
+       "title": "Part",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "item",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "maxLength": 40,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Item"
+      }
+     },
+     {
+      "in": "query",
+      "name": "page",
+      "required": false,
+      "schema": {
+       "default": 1,
+       "maximum": 100000,
+       "minimum": 1,
+       "title": "Page",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "size",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "maximum": 500,
+       "minimum": 1,
+       "title": "Size",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "按经营利润项目分页核对单据或流水、项目金额和对利润的影响",
     "tags": [
      "库存和报表"
     ]
@@ -18037,6 +18412,36 @@
      },
      {
       "in": "query",
+      "name": "doc_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Doc Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "line_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Line Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "product_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Product Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
       "name": "since",
       "required": false,
       "schema": {
@@ -18497,6 +18902,36 @@
       "schema": {
        "default": "",
        "title": "Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "doc_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Doc Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "line_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Line Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "product_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Product Note",
        "type": "string"
       }
      },
@@ -19350,6 +19785,46 @@
        "default": "",
        "title": "Product Q",
        "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "product_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Product Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "doc_note",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Doc Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "brand",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Brand",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "match_products",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Match Products",
+       "type": "boolean"
       }
      },
      {

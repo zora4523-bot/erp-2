@@ -1,6 +1,7 @@
 import { Download } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { download, useGet, type Row } from '../api'
+import { ProductThumb } from '../features/ProductThumb'
 import { big, money, price, qty } from '../format'
 import { useMe } from '../session'
 import { Badge, List, Page, Pick, Range, Search, useFilters, useSubmit, type Column } from '../ui'
@@ -39,6 +40,8 @@ type CompareRow = CompareMetrics & {
   spec: string
   brand?: string
   unit: string
+  image?: number | null
+  stock?: string
 }
 
 type CompareResponse = {
@@ -49,6 +52,7 @@ type CompareResponse = {
   size: number
   count: number
   group: Group
+  stock?: string
 }
 
 const GROUPS: [Group, string][] = [['product', '按商品'], ['day', '按天'], ['month', '按月']]
@@ -76,7 +80,7 @@ const pair = (sale: ReactNode, purchase: ReactNode) => (
 )
 
 const figures: [string, (r: CompareMetrics) => ReactNode][] = [
-  ['业务', () => pair('销售', '进货')],
+  ['业务', () => <div style={{ whiteSpace: 'nowrap' }}>{pair('销售', '进货')}</div>],
   ['原量', r => pair(qty(r.sale_qty), qty(r.buy_qty))],
   ['退货量', r => pair(qty(r.sale_return_qty), qty(r.buy_return_qty))],
   ['净量', r => pair(numQty(r.sale_net_qty, true), numQty(r.buy_net_qty, true))],
@@ -107,7 +111,8 @@ function Side({ row: r, side }: { row: CompareRow; side: 'sale' | 'buy' }) {
 }
 
 export default function TradeCompare() {
-  const { today } = useMe()
+  const { today, can } = useMe()
+  const canStock = can('stock.view')
   const [f, set, page] = useFilters({
     group: 'product',
     since: today.slice(0, 8) + '01',
@@ -137,9 +142,17 @@ export default function TradeCompare() {
   const d = data.data, t = d?.totals
   const members: Row[] = people.data?.rows ?? []
   const isProduct = group === 'product'
+  const showStock = isProduct && canStock && d?.stock !== undefined
   const what = group === 'day' ? '日期' : group === 'month' ? '月份' : '商品'
   const hasFilter = Boolean(f.warehouse || f.category || f.brand || f.maker || f.note || f.q)
   const canExport = !busy && !data.isFetching && !!d && !data.error
+
+  const stockCell = (r: CompareRow) => {
+    if (r.stock === undefined) return <span className="mute">—</span>
+    const v = big(r.stock)
+    const cls = v.lt(0) ? 'strong bad-text' : v.eq(0) ? 'mute' : 'strong'
+    return <span className={cls}>{qty(r.stock)}{r.unit ? ` ${r.unit}` : ''}</span>
+  }
 
   const columns: Column[] = [
     {
@@ -147,8 +160,8 @@ export default function TradeCompare() {
       show: (row) => {
         const r = row as CompareRow
         const tag = tagOf(r)
-        return (
-          <>
+        const info = (
+          <div style={{ minWidth: 0 }}>
             <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
               <span className="strong">{r.name}</span>
               {tag && <Badge tone={tag[0]}>{tag[1]}</Badge>}
@@ -156,13 +169,21 @@ export default function TradeCompare() {
             {isProduct
               ? (r.brand || r.spec || r.code || r.unit) && <span className="sub">{[r.brand, r.spec, r.code, r.unit].filter(Boolean).join(' · ')}</span>
               : <span className="sub">销 {r.sale_docs} 单 · 进 {r.buy_docs} 单</span>}
-          </>
+          </div>
         )
+        return isProduct ? <div className="with-thumb"><ProductThumb id={r.image} />{info}</div> : info
       },
     },
     ...figures.map(([title, cell], i) => ({ title, num: i !== 0, show: (row: Row) => cell(row as CompareRow) })),
+    ...(showStock ? [{ title: '当前库存', num: true, show: (row: Row) => stockCell(row as CompareRow) }] : []),
   ]
-  const foot = d && t ? [`合计（${d.count} 项）`, ...figures.map(([, cell]) => cell(t))] : undefined
+  const foot: ReactNode[] | undefined = d && t
+    ? [
+        `合计（${d.count} 项）`,
+        ...figures.map(([, cell]) => cell(t)),
+        ...(showStock ? [d.stock !== undefined ? numQty(d.stock, !big(d.stock).eq(0)) : <span className="mute">—</span>] : []),
+      ]
+    : undefined
 
   return (
     <Page
@@ -238,7 +259,10 @@ export default function TradeCompare() {
       <div className="card">
         <div className="sums">
           <details><summary style={{ cursor: 'pointer' }}>查看数量、均价和毛利的计算方式</summary>
-            <div style={{ paddingTop: 6 }}>{d?.basis?.note}</div>
+            <div style={{ paddingTop: 6 }}>
+              {d?.basis?.note}
+              {showStock && '当前库存按基本单位统计，只含所选范围内有权查看的仓库。变更交易日期不会回溯库存。'}
+            </div>
           </details>
         </div>
         <List
@@ -252,8 +276,8 @@ export default function TradeCompare() {
             const r = row as CompareRow
             const tag = tagOf(r)
             const u = isProduct && r.unit ? r.unit : ''
-            return (
-              <>
+            const head = (
+              <div style={{ flex: 1, minWidth: 0 }}>
                 <div className="line">
                   <div className="row" style={{ gap: 6, flexWrap: 'nowrap', minWidth: 0 }}>
                     <b className="ell">{r.name}</b>
@@ -267,6 +291,19 @@ export default function TradeCompare() {
                   </small>
                   <small className="n">成本 {money(r.sale_cost)} · 毛利率 {rate(r.gross_margin)}</small>
                 </div>
+                {showStock && r.stock !== undefined && (
+                  <div className="line soft">
+                    <small>当前库存</small>
+                    <small className={`n ${big(r.stock).lt(0) ? 'bad-text strong' : big(r.stock).eq(0) ? 'mute' : 'strong'}`}>
+                      {qty(r.stock)}{u ? ` ${u}` : ''}
+                    </small>
+                  </div>
+                )}
+              </div>
+            )
+            return (
+              <>
+                {isProduct ? <div className="with-thumb" style={{ alignItems: 'flex-start' }}><ProductThumb id={r.image} />{head}</div> : head}
                 <Side row={r} side="sale" />
                 <Side row={r} side="buy" />
               </>

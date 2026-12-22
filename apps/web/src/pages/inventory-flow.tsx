@@ -7,6 +7,7 @@ import { KINDS } from '../kinds'
 import { useMe } from '../session'
 import { Combo, Empty, List, Page, Pick, Range, Search, useFilters, useNarrow, useSubmit, type Column } from '../ui'
 import { InventoryMatrix } from './inventory-matrix'
+import { ProductThumb } from '../features/ProductThumb'
 import './inventory-matrix.css'
 import './reports.css'
 
@@ -51,6 +52,8 @@ export default function InventoryFlow() {
     brand: '',
     product: '',
     product_name: '',
+    maker: '',
+    note: '',
     show_all: '',
     q: '',
   })
@@ -58,6 +61,8 @@ export default function InventoryFlow() {
   const byKind = group === 'kind'
   const byMatrix = group === 'matrix'
   const showAll = f.show_all === '1' || f.show_all === 'true'
+  const noteTrim = f.note.trim()
+  const hasDocFilter = Boolean(f.maker || noteTrim)
 
   const baseAsk = {
     group,
@@ -67,6 +72,8 @@ export default function InventoryFlow() {
     category: f.category,
     brand: f.brand,
     product: f.product,
+    maker: f.maker,
+    note: f.note,
     show_all: !byKind && showAll ? 'true' : '',
     q: f.q,
   }
@@ -74,7 +81,18 @@ export default function InventoryFlow() {
   const data = useGet('/reports/inventory', ask, { keep: false })
   const homes = useGet('/warehouses')
   const categories = useGet('/categories')
+  const people = useGet('/members')
   const d = data.data
+  const members: Row[] = people.data?.rows ?? []
+  const makerName = f.maker ? (members.find((m) => String(m.account) === f.maker)?.name ?? '') : ''
+  const docFilterParts = [
+    f.maker ? `制单人：${makerName || '指定制单人'}` : '',
+    noteTrim ? `单据备注：${noteTrim}` : '',
+  ].filter(Boolean)
+  const docFilterSummary = hasDocFilter
+    ? `按本期单据筛选商品（${docFilterParts.join('、')}）。收发和结存仍包含所选仓库内的全部可见流水。`
+    : ''
+  const hasFilter = Boolean(f.warehouse || f.category || f.brand || f.product || f.maker || noteTrim || f.q || showAll)
 
   const [brandList, setBrandList] = useState<string[]>([])
   useEffect(() => {
@@ -103,10 +121,13 @@ export default function InventoryFlow() {
     {
       title: '商品',
       show: (r) => (
-        <>
-          {r.name}
-          <span className="sub">{[r.spec, r.code, r.category_name, r.brand, r.unit].filter(Boolean).join(' · ')}</span>
-        </>
+        <div className="with-thumb">
+          <ProductThumb id={r.image} />
+          <div style={{ minWidth: 0 }}>
+            {r.name}
+            <span className="sub">{[r.spec, r.code, r.category_name, r.brand, r.unit].filter(Boolean).join(' · ')}</span>
+          </div>
+        </div>
       ),
     },
     { title: '期初数量', num: true, show: (r) => qty(r.open_qty) },
@@ -161,14 +182,25 @@ export default function InventoryFlow() {
     hasMoney(netAmount) ? money(netAmount) : '',
   ] : undefined
 
-  const topMoves = movesUrl({ since: ask.since, until: ask.until, warehouse: f.warehouse, product: f.product, name: f.product_name, product_q: f.q })
+  const moveFilters = {
+    since: ask.since,
+    until: ask.until,
+    warehouse: f.warehouse,
+    category: f.category,
+    brand: f.brand,
+    product: f.product,
+    name: f.product_name,
+    product_q: f.q,
+    account: f.maker,
+    doc_note: noteTrim,
+  }
 
   return (
     <Page
       title="商品收发分析"
       actions={
         <>
-          <Link className="btn" to={topMoves}>收发明细</Link>
+          <Link className="btn" to={movesUrl(moveFilters)}>{hasDocFilter ? '查匹配流水' : '收发明细'}</Link>
           <button
             type="button"
             className="btn"
@@ -198,6 +230,15 @@ export default function InventoryFlow() {
         {brandOpts.length > 0 && (
           <Pick aria-label="品牌" value={f.brand} empty="全部品牌" onChange={(brand) => set({ brand })} options={brandOpts.map((b) => [b, b])} />
         )}
+        {members.length > 0 && (
+          <Pick
+            aria-label="制单人"
+            value={f.maker}
+            empty="全部制单人"
+            onChange={(maker) => set({ maker })}
+            options={members.map((m: Row): [number, string] => [m.account, m.active === false ? `${m.name}（已停用）` : m.name])}
+          />
+        )}
         <Combo
           text={f.product_name}
           placeholder="全部商品"
@@ -207,6 +248,7 @@ export default function InventoryFlow() {
           onClear={() => set({ product: '', product_name: '' })}
         />
         <Search value={f.q} onChange={(q) => set({ q })} placeholder="搜名称、编号、条码、拼音" />
+        <Search value={f.note} onChange={(note) => set({ note })} placeholder="搜可见单据备注" />
         {!byKind && (
           <label className="check inv-all-check">
             <input
@@ -216,6 +258,15 @@ export default function InventoryFlow() {
             />
             <span>全量显示（含零库存无发生）</span>
           </label>
+        )}
+        {hasFilter && (
+          <button
+            type="button"
+            className="btn tiny"
+            onClick={() => set({ warehouse: '', category: '', brand: '', product: '', product_name: '', maker: '', note: '', q: '', show_all: '' })}
+          >
+            清空筛选
+          </button>
         )}
       </div>
 
@@ -259,6 +310,8 @@ export default function InventoryFlow() {
                 data={data}
                 showCost={showCost}
                 showAll={showAll}
+                hasDocFilter={hasDocFilter}
+                docFilterSummary={docFilterSummary}
                 since={ask.since}
                 until={ask.until}
                 warehouse={f.warehouse}
@@ -267,10 +320,11 @@ export default function InventoryFlow() {
               />
             ) : (
               <>
-                {d && hasStats && (
+                {d && (hasStats || hasDocFilter) && (
                   <div className="sums">
                     <span>共 <b>{d.count}</b> {byKind ? '种来源' : '种商品'}</span>
-                    {!byKind && showAll && <span>已含零库存无发生在用商品</span>}
+                    {!byKind && showAll && <span>{hasDocFilter ? '全量仅限命中商品' : '已含零库存无发生在用商品'}</span>}
+                    {docFilterSummary && <span>{docFilterSummary}</span>}
                     {showCost && d.includes_fix !== undefined && (
                       <span>{d.includes_fix ? '全部仓库的金额含企业成本尾差' : '按仓口径：不含企业级成本尾差'}</span>
                     )}
@@ -282,10 +336,16 @@ export default function InventoryFlow() {
                   columns={byKind ? kindCols : productCols}
                   foot={byKind ? kindFoot : productFoot}
                   onPage={(n) => set({ page: String(n) })}
-                  empty={byKind ? '这段时间没有出入库业务' : (showAll ? '没有符合条件的商品' : '这段时间没有期初或出入库记录')}
+                  empty={
+                    hasDocFilter
+                      ? '本期可见单据中没有命中符合条件的商品'
+                      : byKind
+                        ? '这段时间没有出入库业务'
+                        : (showAll ? '没有符合条件的商品' : '这段时间没有期初或出入库记录')
+                  }
                   to={(r) => (
                     byKind
-                      ? (r.kind === 'fix' ? null : movesUrl({ source: r.kind, since: ask.since, until: ask.until, warehouse: f.warehouse, product: f.product, name: f.product_name, product_q: f.q }))
+                      ? (r.kind === 'fix' ? null : movesUrl({ ...moveFilters, source: r.kind, match_products: hasDocFilter ? '1' : '' }))
                       : movesUrl({ product: String(r.id), name: r.name, since: ask.since, until: ask.until, warehouse: f.warehouse })
                   )}
                   card={(r) => (
@@ -312,29 +372,32 @@ export default function InventoryFlow() {
                         )}
                       </>
                     ) : (
-                      <>
-                        <div className="line">
-                          <b className="ell">{r.name}{r.spec ? ` ${r.spec}` : ''}</b>
-                          <span className={`n strong ${big(r.close_qty).lt(0) ? 'bad-text' : ''}`}>期末 {qty(r.close_qty)}{r.unit}</span>
-                        </div>
-                        {(r.category_name || r.brand || r.code) && (
-                          <div className="soft">
-                            <small className="ell">{[r.code, r.category_name, r.brand].filter(Boolean).join(' · ')}</small>
+                      <div className="with-thumb" style={{ alignItems: 'flex-start' }}>
+                        <ProductThumb id={r.image} />
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div className="line">
+                            <b className="ell">{r.name}{r.spec ? ` ${r.spec}` : ''}</b>
+                            <span className={`n strong ${big(r.close_qty).lt(0) ? 'bad-text' : ''}`}>期末 {qty(r.close_qty)}{r.unit}</span>
                           </div>
-                        )}
-                        <div className="soft" style={{ marginTop: 3 }}>
-                          <small className="n">期初 {qty(r.open_qty)} · 入 {qty(r.in_qty)} · 出 {qty(r.out_qty)}{!big(r.adjust_qty).eq(0) ? ` · 调 ${signedQty(r.adjust_qty)}` : ''}</small>
-                        </div>
-                        {hasMoney(r.close_amount) && (
-                          <div className="mute" style={{ marginTop: 3 }}>
-                            <small className="n">
-                              期初额 {money(r.open_amount)} · 入额 {money(r.in_amount)} · 出额 {money(r.out_amount)}
-                              {!big(r.adjust_amount).eq(0) ? ` · 调额 ${money(r.adjust_amount)}` : ''}
-                              {' · '}期末额 <span className="soft strong">{money(r.close_amount)}</span>
-                            </small>
+                          {(r.category_name || r.brand || r.code) && (
+                            <div className="soft">
+                              <small className="ell">{[r.code, r.category_name, r.brand].filter(Boolean).join(' · ')}</small>
+                            </div>
+                          )}
+                          <div className="soft" style={{ marginTop: 3 }}>
+                            <small className="n">期初 {qty(r.open_qty)} · 入 {qty(r.in_qty)} · 出 {qty(r.out_qty)}{!big(r.adjust_qty).eq(0) ? ` · 调 ${signedQty(r.adjust_qty)}` : ''}</small>
                           </div>
-                        )}
-                      </>
+                          {hasMoney(r.close_amount) && (
+                            <div className="mute" style={{ marginTop: 3 }}>
+                              <small className="n">
+                                期初额 {money(r.open_amount)} · 入额 {money(r.in_amount)} · 出额 {money(r.out_amount)}
+                                {!big(r.adjust_amount).eq(0) ? ` · 调额 ${money(r.adjust_amount)}` : ''}
+                                {' · '}期末额 <span className="soft strong">{money(r.close_amount)}</span>
+                              </small>
+                            </div>
+                          )}
+                        </div>
+                      </div>
                     )
                   )}
                 />

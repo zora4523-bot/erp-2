@@ -6,6 +6,7 @@ import type { ApiError, Row } from '../api'
 import { big, money, qty } from '../format'
 import { KINDS } from '../kinds'
 import { Empty, Loading, Pager, useNarrow } from '../ui'
+import { ProductThumb } from '../features/ProductThumb'
 import './inventory-matrix.css'
 
 export type MatrixSource = {
@@ -30,6 +31,7 @@ export type MatrixRow = {
   spec: string
   unit: string
   brand?: string
+  image?: number | null
   category_name?: string
   open_qty: string
   in_qty: string
@@ -62,6 +64,8 @@ type Props = {
   data: UseQueryResult<any, ApiError>
   showCost: boolean
   showAll: boolean
+  hasDocFilter?: boolean
+  docFilterSummary?: string
   since: string
   until: string
   warehouse: string
@@ -69,7 +73,7 @@ type Props = {
   movesUrl: (params: Record<string, string>) => string
 }
 
-export function InventoryMatrix({ data, showCost, showAll, since, until, warehouse, onPage, movesUrl }: Props) {
+export function InventoryMatrix({ data, showCost, showAll, hasDocFilter = false, docFilterSummary = '', since, until, warehouse, onPage, movesUrl }: Props) {
   const small = useNarrow()
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set())
 
@@ -105,7 +109,16 @@ export function InventoryMatrix({ data, showCost, showAll, since, until, warehou
   }
   if (!d) return <Loading />
   if (!rows.length) {
-    return <Empty text={showAll ? '没有符合条件的商品' : '这段时间没有期初或出入库记录'} />
+    return (
+      <>
+        {docFilterSummary && (
+          <div className="sums im-sums">
+            <span>{docFilterSummary}</span>
+          </div>
+        )}
+        <Empty text={hasDocFilter ? '本期可见单据中没有命中符合条件的商品' : showAll ? '没有符合条件的商品' : '这段时间没有期初或出入库记录'} />
+      </>
+    )
   }
 
   const allExpanded = rows.length > 0 && rows.every((r) => expanded.has(r.id))
@@ -133,7 +146,8 @@ export function InventoryMatrix({ data, showCost, showAll, since, until, warehou
       <div className="sums im-sums">
         <span>共 <b>{d.count}</b> 种商品</span>
         {globalSources.length > 0 && <span>涉及 <b>{globalSources.length}</b> 种来源</span>}
-        {showAll && <span>已含零库存无发生在用商品</span>}
+        {showAll && <span>{hasDocFilter ? '全量仅限命中商品' : '已含零库存无发生在用商品'}</span>}
+        {docFilterSummary && <span>{docFilterSummary}</span>}
         {showCost && d.includes_fix !== undefined && (
           <span>{d.includes_fix ? '全部仓库的金额含企业成本尾差' : '按仓口径：不含企业级成本尾差'}</span>
         )}
@@ -156,34 +170,39 @@ export function InventoryMatrix({ data, showCost, showAll, since, until, warehou
                   aria-expanded={open}
                   onClick={() => toggleOne(r.id)}
                 >
-                  <div className="line">
-                    <span className="im-card-title">
-                      {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-                      <b className="ell">{r.name}</b>
-                    </span>
-                    <span className={`n strong ${big(r.close_qty).lt(0) ? 'bad-text' : ''}`}>
-                      期末 {qty(r.close_qty)}{r.unit}
-                    </span>
-                  </div>
-                  <div className="line soft">
-                    <small className="ell">{subInfo || r.unit}</small>
-                    <small>{r.sources.length ? `${r.sources.length} 种来源` : '本期无发生'}</small>
-                  </div>
-                  <div className="soft" style={{ marginTop: 3 }}>
-                    <small className="n">
-                      期初 {qty(r.open_qty)} · 入 {qty(r.in_qty)} · 出 {qty(r.out_qty)}
-                      {!big(r.adjust_qty).eq(0) ? ` · 调 ${signedQty(r.adjust_qty)}` : ''}
-                    </small>
-                  </div>
-                  {hasMoney(r.close_amount) && (
-                    <div className="mute" style={{ marginTop: 2 }}>
-                      <small className="n">
-                        期初额 {money(r.open_amount)} · 入额 {money(r.in_amount)} · 出额 {money(r.out_amount)}
-                        {!big(r.adjust_amount).eq(0) ? ` · 调额 ${money(r.adjust_amount)}` : ''}
-                        {' · '}期末额 <span className="soft strong">{money(r.close_amount)}</span>
-                      </small>
+                  <div className="with-thumb" style={{ alignItems: 'flex-start' }}>
+                    <ProductThumb id={r.image} />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div className="line">
+                        <span className="im-card-title">
+                          {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                          <b className="ell">{r.name}</b>
+                        </span>
+                        <span className={`n strong ${big(r.close_qty).lt(0) ? 'bad-text' : ''}`}>
+                          期末 {qty(r.close_qty)}{r.unit}
+                        </span>
+                      </div>
+                      <div className="line soft">
+                        <small className="ell">{subInfo || r.unit}</small>
+                        <small>{r.sources.length ? `${r.sources.length} 种来源` : '本期无发生'}</small>
+                      </div>
+                      <div className="soft" style={{ marginTop: 3 }}>
+                        <small className="n">
+                          期初 {qty(r.open_qty)} · 入 {qty(r.in_qty)} · 出 {qty(r.out_qty)}
+                          {!big(r.adjust_qty).eq(0) ? ` · 调 ${signedQty(r.adjust_qty)}` : ''}
+                        </small>
+                      </div>
+                      {hasMoney(r.close_amount) && (
+                        <div className="mute" style={{ marginTop: 2 }}>
+                          <small className="n">
+                            期初额 {money(r.open_amount)} · 入额 {money(r.in_amount)} · 出额 {money(r.out_amount)}
+                            {!big(r.adjust_amount).eq(0) ? ` · 调额 ${money(r.adjust_amount)}` : ''}
+                            {' · '}期末额 <span className="soft strong">{money(r.close_amount)}</span>
+                          </small>
+                        </div>
+                      )}
                     </div>
-                  )}
+                  </div>
                 </button>
 
                 {open && (
@@ -299,6 +318,7 @@ export function InventoryMatrix({ data, showCost, showAll, since, until, warehou
                           >
                             {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
                           </button>
+                          <ProductThumb id={r.image} />
                           <div className="im-prod-main">
                             <div className="strong">{r.name}</div>
                             <span className="sub">

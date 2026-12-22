@@ -20,7 +20,16 @@ SUITES += bundles
 SUITES += sales_activity
 SUITES += return_import
 SUITES += combined_schema integrated_business
-SUITES += acceptance_batches books business demo directory portal printing tracking trade vouchers ops_governance ops_config ops_integration ops_security
+SUITES += acceptance_batches books business directory portal printing tracking trade vouchers ops_governance ops_config ops_integration ops_security
+SUITES += report_snapshot
+SUITES += ticket_info
+SUITES += profit_sources
+SUITES += order_product
+SUITES += exchange_import
+SUITES += inventory_finder
+SUITES += move_notes
+SUITES += compare_stock
+SUITES += demo
 PORT ?= 1313
 HOST ?= 127.0.0.1
 APP_PORT ?= 8000
@@ -88,6 +97,22 @@ web:
 
 ops-web:
 	cd apps/ops && npm run build
+
+.PHONY: harmony-check harmony-lab
+harmony-check:
+	"$(abspath $(APP_PY))" -B apps/harmony/tests/check_emulator.py
+	"$(abspath $(APP_PY))" -B apps/harmony/tests/check_export.py
+	"$(abspath $(APP_PY))" -B apps/harmony/tests/check_import.py
+	"$(abspath $(APP_PY))" -B apps/harmony/tests/check_menu.py
+	"$(abspath $(APP_PY))" -B apps/harmony/tests/check_rewards.py
+	"$(abspath $(APP_PY))" -B apps/harmony/tests/check_terminal.py
+	"$(abspath $(APP_PY))" -B apps/harmony/tests/check_history.py
+	"$(abspath $(APP_PY))" -B apps/harmony/tests/check_order_replies.py
+	"$(abspath $(APP_PY))" -B apps/harmony/tests/check_lab.py
+	ERP_PYTHON="$(abspath $(APP_PY))" bash apps/harmony/tools/verify.sh local
+
+harmony-lab:
+	ERP_PYTHON="$(abspath $(APP_PY))" bash apps/harmony/tools/verify.sh lab
 
 ios:
 	cd apps/web && VITE_SERVER_EDITABLE=1 npm run build

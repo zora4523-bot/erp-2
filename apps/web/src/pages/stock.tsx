@@ -125,9 +125,15 @@ export function Moves() {
   const [save, saving] = useSubmit(() => download('/export/stock-moves', params))
   const showCost = cost && (!d?.rows?.length || d.rows.some((r: Row) => hasVal(r.cost)))
   return (
-    <Page back="/stock" title="出入流水" actions={<button type="button" className="btn" aria-label="导出" disabled={saving || data.isPending || data.isFetching || !d?.count} onClick={() => save()}><Download size={16} />{!small && (saving ? '导出中…' : '导出')}</button>}>
+    <Page back="/stock" title="出入流水" actions={<button type="button" className="btn" aria-label={saving ? '导出中' : '导出'} disabled={saving || data.isPending || data.isFetching || !!data.error || !d?.count} onClick={() => save()}><Download size={16} />{!small && (saving ? '导出中…' : '导出')}</button>}>
       <div className="card">
         <MoveFilterBar f={f} set={set} today={today} moves={MOVES} warehouses={homes.data?.rows ?? []} can={can} />
+        {f.match_products === '1' && (
+          <div className="filters">
+            <span className="soft">先按制单人和单据备注筛选商品，再看这些商品在所选来源中的流水。</span>
+            <button type="button" className="btn tiny" onClick={() => set({ match_products: '' })}>改为逐笔匹配</button>
+          </div>
+        )}
         {d && <MoveSums d={d} hasProduct={!!f.product} showCost={showCost} />}
         <List data={data} dense to={(r) => (r.doc ? `/doc/${r.doc}` : null)} onPage={(n) => set({ page: String(n) })} empty="没有出入记录"
           columns={moveColumns(showCost, d?.after_cost_note)}

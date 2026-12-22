@@ -1,0 +1,82 @@
+.erp-app .shell { padding-bottom: 0 }
+.erp-app .login form .block { margin-top: 12px }
+.erp-app .login input { font-size: 16px }
+.h-start { background: #f4f7fb; gap: 12px; text-align: center; color: #17304a }
+.h-start p { max-width: 30em; color: #52627b }
+.h-offline { position: sticky; top: 0; z-index: 18; width: 100%; display: flex; justify-content: center; align-items: center; gap: 6px; padding: 10px; color: #863d04; background: #fff0d6 }
+.erp-app .h-photo { flex-wrap: wrap; gap: 10px }
+.erp-app .h-photo > span { display: flex; align-items: center; flex-wrap: wrap; row-gap: 8px }
+.erp-app .h-code { align-items: center; gap: 8px }
+.erp-app .h-code input { flex: 1 }
+@media (max-width: 899px) {
+  .erp-app .h-preview { margin: 8px 4px; min-height: 44px }
+  .erp-app .save-bar { flex-wrap: wrap; gap: 6px }
+  .erp-app .save-bar .btn { flex-shrink: 0 }
+  .erp-app .save-bar .amount { min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums }
+  .erp-app .editor { padding-bottom: calc(126px + env(safe-area-inset-bottom)) }
+  .erp-app .cat-list .new { display: flex; order: -1; flex-shrink: 0 }
+  .erp-app .more-grid:not(.h-devices):not(:has(> :nth-child(4))) { grid-template-columns: repeat(3, minmax(0,1fr)) }
+  .erp-app .more-grid:not(.h-devices):not(:has(> :nth-child(3))) { grid-template-columns: repeat(2, minmax(0,1fr)) }
+}
+.erp-app .h-devices { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+.erp-app .h-devices button, .erp-app .h-devices a { overflow-wrap: anywhere }
+@media (max-width: 899px) {
+  .erp-app .h-devices:has(> :nth-child(4)):not(:has(> :nth-child(5))) { grid-template-columns: repeat(2,minmax(0,1fr)) }
+}
+@media (max-width: 370px) { .erp-app .h-devices { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
+@media (min-width: 900px) {
+  .erp-app .more-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 10px; padding: 12px 16px }
+  .erp-app .more-grid :is(a, button) { display: flex; justify-content: flex-start; align-items: center; gap: 8px; padding: 10px 6px; color: var(--ink) }
+  .erp-app .more-grid svg { color: var(--main) }
+}
+.h-scan { flex-shrink: 0; gap: 4px; color: var(--main); padding: 7px 9px }
+.h-identity { display: flex; justify-content: space-between; align-items: center; padding: 8px 14px; gap: 12px; background: #eaf2ff; color: #214878; font-size: 12px }
+.h-identity small { white-space: nowrap; font-size: 12px }
+.erp-app .print-bar { flex-wrap: wrap }
+@media print {
+  html:root { background: #fff }
+  .h-offline, .h-identity { display: none }
+}
+.erp-app .login .logo .mute { font-size: 13px; text-wrap: balance }
+.erp-app .login .logo { gap: 8px }
+@media (max-width: 360px) {
+  .erp-app .login { padding: 16px }
+  .erp-app .login form { padding-inline: 18px }
+}
+.erp-app .h-about { margin-inline-start: auto; flex-shrink: 0 }
+.h-notices { line-height: 1.6; font-size: 14px; color: var(--ink) }
+.h-notices h3 { font-size: 16px; margin: 4px 0 8px }
+.h-notices p { margin: 0 0 12px }
+.h-notices summary { min-height: 40px; cursor: pointer; padding: 8px 0; border-top: 1px solid #e6ebf2 }
+.h-notices pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 monospace }
+
+/* Keep amounts and their actions readable when a tablet changes width mid-order. */
+.erp-app .save-bar .h-actions { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end }
+.erp-app .editor .sum-line.total { flex-wrap: wrap; gap: 4px 8px }
+.erp-app .editor .sum-line.total b { margin-left: auto; text-align: right; min-width: 0 }
+.erp-app .editor .sum-col { min-width: 0; grid-template-columns: minmax(0,1fr) }
+@media (max-width: 419px) {
+  .erp-app .editor .sum-line.total b { font-size: clamp(17px, 5.5vw, 22px) }
+  .erp-app .save-bar .h-actions { gap: 6px }
+}
+@media (min-width: 900px) {
+  .erp-app .lines .c-qty { min-width: 118px }
+  .erp-app .lines .c-unit { min-width: 78px }
+  .erp-app .lines .c-price { min-width: 112px }
+  .erp-app .lines .c-rate { min-width: 90px }
+  .erp-app .lines .c-note { min-width: 124px }
+}
+@media (min-width: 900px) and (max-width: 1179px) {
+  .erp-app .head-grid { grid-template-columns: repeat(2,minmax(0,1fr)) }
+}
+
+.erp-app .h-view { display: flex; gap: 2px; width: fit-content; margin: 8px 12px 8px auto; padding: 3px; background: var(--line-2); border-radius: 9px }
+.erp-app .h-view button { min-width: 62px; min-height: 32px; font-size: 13px; padding: 4px 12px; color: var(--ink-2); border-radius: 7px }
+.erp-app .h-view button[aria-pressed=true] { color: var(--main-d); background: var(--card); font-weight: 600; box-shadow: 0 1px 3px #2638541a }
+.erp-app .h-view + .table-box table { min-width: 100%; width: max-content }
+.erp-app .h-view + .table-box td { max-width: 64vw }
+.erp-app .m-line { padding-bottom: 6px }
+@media (max-width: 389px) {
+  .erp-app .m-line .row { flex-wrap: wrap; gap: 6px }
+  .erp-app .m-line .row .push { flex-basis: auto }
+}

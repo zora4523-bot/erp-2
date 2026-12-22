@@ -12,7 +12,7 @@ flowchart LR
   W[共用页面 · apps/web] --> B[浏览器]
   W --> I[iOS App · Swift 外壳]
   W --> A[安卓 App · Java 外壳]
-  W --> D[Windows · 以后用 Electron]
+  W -.-> D[Windows · Electron 样机待接入]
   V[厂商后台 · 页面版本] -->|远程下发页面| I
   V -->|远程下发页面| A
   V -->|换服务器上的页面| B
@@ -37,7 +37,7 @@ flowchart LR
 | [远程下发页面](/docs/remote/) | 完成 | 完成 | 完成 |
 | 真机、试点、上架 | 已能上线 | 未开始 | 未开始 |
 
-Windows 客户端在单独的工作树里做设备联调。这里列出的移动端结果不含 Windows 设备验收。
+Windows 的 Electron 样机在单独的工作树验证合成样单。共用业务页的保存和打印接口已在 Chrome 中模拟验证，仍须接入 Windows 客户端，实测登录、导出和出纸。各端的测试环境与结果见[四端集成验收记录](/verify/four-review/)。
 
 ## 两边还差什么
 

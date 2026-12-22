@@ -178,8 +178,15 @@
   }
 
   .retail-sticky .amount {
+    min-width: 0;
+    overflow-wrap: anywhere;
     font-size: 17px;
     font-weight: 650;
+  }
+
+  /* 原生标签栏已经包含在 WebView 预留的底部空间里。 */
+  html.native-bars .retail-sticky {
+    bottom: env(safe-area-inset-bottom);
   }
 
   .retail-filters .range.own {
