@@ -263,7 +263,7 @@ export function PosPreferences({ value, funds, printProblem, onSave, onClose }: 
         <div>
           <Toggle
             label="结算成功后自动打印小票"
-            hint={printProblem ? `${printProblem}，请先到“更多 → 扫码与打印”设置。` : '直接用“扫码与打印”里给销售单设好的小票机打，不再确认。没打出来会提示，不影响下一单。'}
+            hint={printProblem ? `${printProblem}。` : '直接用“扫码与打印”里给销售单设好的小票机打，不再确认。没打出来会提示，不影响下一单。'}
             on={autoPrint}
             disabled={busy || (!!printProblem && !autoPrint)}
             onChange={(v) => {

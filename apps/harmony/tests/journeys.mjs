@@ -1,10 +1,11 @@
 // Execute the genuine Web routes in the Hybrid bundle, with independent ledger reads.
 import assert from 'node:assert/strict'
-import {randomUUID as key} from 'node:crypto'
+import {createHash,randomBytes,randomUUID as key} from 'node:crypto'
 import {fixture,fresh,fromLab} from './fixture.mjs'
 import {memoryStore} from './runtime.mjs'
 import {business,canonical} from './extra-routes.mjs'
 import {workbook} from './expanded.mjs'
+import {computer} from './modern.mjs'
 
 const headings=['资金调拨记录','零售收银','零售退货','积分兑换','商品套餐','发票登记台账','订单履约统计','进销对比分析','员工提成','商品收发分析','客户等级定价']
 export function journeys(ui) {
@@ -577,6 +578,109 @@ export function journeys(ui) {
       mark('POS preferences show a storage error and retry, persist across restart only for the initial operator, clear on reset. Holds expire on logout')
     })
   }
+  // Values come from the operator console. No URL crosses the bridge, so an address can only be shown.
+  async function supportAndAgreement() {
+    const info={app_name:'王记进销存',support_phone:'400-800-1234',support_note:'工作日 9 点到 18 点',notice:'今晚 23 点维护',
+      help_url:'https://help.example.com/erp',terms_url:'https://www.example.com/terms',privacy_url:'https://www.example.com/privacy'}
+    const refused=async (name,path)=>{
+      await btn(name).click()
+      await loc('.wrong').filter({hasText:'请先阅读并勾选同意协议'}).waitFor()
+      await settled()
+      assert.ok(!ui.lab.state.urls.includes('POST '+path),name+' has to wait for consent')
+    }
+    await start(390,844,false,{voice:true,noBio:false,info})
+    await visible(info.app_name)
+    await visible(info.notice)
+    await loc('input[autocomplete="username"]').fill('13800000000')
+    await loc('input[type=password]').fill('not-sent')
+    await refused('登录','/login')
+    for(const [name,address] of [['《用户协议》',info.terms_url],['《隐私政策》',info.privacy_url],['查看使用帮助',info.help_url]]) {
+      await btn(name).click()
+      await sheet().getByText(address,{exact:true}).waitFor()
+      await btn('知道了',sheet()).click()
+      await closeSheets()
+    }
+    assert.equal(await loc('.agree input').isChecked(),false,'reading is not consent')
+    await click(info.support_phone)
+    assert.equal(ui.lab.state.dial,'4008001234')
+    await shot('login-agreement')
+    await loc('.agree input').check()
+    await login()
+    await click('关闭公告')
+    await menu()
+    await page().getByText(/^王记进销存 · 版本 /).waitFor()
+    assert.equal(await page().getByText(info.notice,{exact:true}).count(),0)
+    await click('开启快捷登录')
+    await loc('dialog[open] .btn.main').last().click()
+    await visible('关闭快捷登录')
+    const {assets,rdb}=ui.lab.state
+    await click('退出登录')
+    await loc('input[type=password]').waitFor({state:'visible'})
+    await settled()
+    assert.equal(await loc('.agree').count(),0,'asked once while the app stays open')
+    // A new process asks again, before the saved identity can be used.
+    await start(390,844,false,{assets,rdb,noBio:false,info})
+    await refused('指纹或面容登录','/login/device')
+    await loc('.agree input').check()
+    await click('指纹或面容登录')
+    await visible('经营概览')
+    await settled()
+    mark('support details, notice and agreement: consent precedes both sign-in ways, addresses are only shown and the phone is dialled')
+  }
+  async function autoReceipt() {
+    await account(async ({boot,api})=>{
+      const secret=randomBytes(32).toString('base64url')
+      const pair='erp2:print:'+api.id+':'+createHash('sha256').update(secret).digest('hex')
+      const box=(await api.call('/print/boxes','POST',{name:'前台',pair})).id
+      const collect=async ()=>(await computer('/print/claim',{company:api.id},secret)).job
+      assert.equal(await collect(),null)
+      const {db,rdb}=memoryStore()
+      await boot(390,844,{rdb})
+      const toggle=()=>sheet().getByRole('switch',{name:/^结算成功后自动打印小票/})
+      const sell=async ()=>{
+        await click('扫码')
+        await btn('结算').waitFor()
+        await click('结算')
+        await loc('.retail-receipt').waitFor()
+        await settled()
+      }
+      await navigate('/retail','零售收银')
+      await click('收银本机偏好')
+      assert.equal(await toggle().isDisabled(),true)
+      await sheet().getByText(/还没有给销售单设好云打印盒子/).first().waitFor()
+      await click('取消',sheet())
+      await navigate('/devices','默认打印设置')
+      await page().getByLabel('打印方式').first().selectOption('cloud')
+      await settled()
+      await page().getByLabel('接收端').selectOption(String(box))
+      await click('保存为此业务的默认值')
+      await navigate('/retail','零售收银')
+      await click('收银本机偏好')
+      await toggle().check()
+      await click('保存',sheet())
+      await closeSheets()
+      assert.equal(JSON.parse(db.prepare("SELECT value FROM recent WHERE kind='pos'").get().value).autoPrint,true)
+      await sell()
+      const job=await collect()
+      assert.equal(job.protocol,'escpos')
+      assert.ok(Buffer.from(job.data,'base64').length>100)
+      await computer('/print/ack',{company:api.id,job:job.id,success:true,note:'模拟盒子'},secret)
+      assert.equal(await collect(),null,'one sale prints one receipt')
+      const list=await api.call('/docs?type=sale')
+      assert.equal(list.rows.length,1)
+      assert.equal((await api.call('/docs/'+list.rows[0].id)).printed,1)
+      await api.call('/print/boxes/'+box+'/disable','POST',{})
+      ui.expected.add(409)
+      try {
+        await sell()
+        await page().getByText(/^小票没打出来/).first().waitFor()
+      } finally { ui.expected.delete(409) }
+      assert.equal((await api.call('/docs?type=sale')).rows.length,2,'a missing printer never blocks a sale')
+      seen('GET /print/boxes','POST /print/jobs')
+      await shot('auto-receipt')
+      mark('automatic receipt through a cloud box: off until configured, one job for one sale, failure keeps the sale')
+    })
+  }
   async function expandedLostReply() {
     await account(async ({boot,api,check})=>{
       await boot()
@@ -765,5 +869,5 @@ export function journeys(ui) {
   }]
   if(process.argv[2]==='dynamicTerminal')return [dynamicTerminal]
   if(process.argv[2]==='reconciliation') return [reconciliation]
-  return [expandedPages,expandedLostReply,expandedTerminal,expandedPrices,expandedKits,expandedBatch,expandedInvoice,expandedExchange,expandedCommission,expandedImport,expandedExports,expandedRefund,expandedRetail]
+  return [supportAndAgreement,autoReceipt,expandedPages,expandedLostReply,expandedTerminal,expandedPrices,expandedKits,expandedBatch,expandedInvoice,expandedExchange,expandedCommission,expandedImport,expandedExports,expandedRefund,expandedRetail]
 }

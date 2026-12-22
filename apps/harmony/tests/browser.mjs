@@ -23,7 +23,7 @@ const pageGaps = [
   'GET /exchange-import/template','GET /export/purchases','GET /members/options','GET /reports/profit/sources','GET /wallet/{ref}',
   'POST /books/apply','POST /books/preview','POST /cash-items/{ref}/remove','POST /cash/{ref}/release','POST /cash/{ref}/settle',
   'POST /cash/{ref}/void','POST /content','POST /content/read','POST /content/{ref}/withdraw','POST /directory',
-  'POST /exchange-import/preview','POST /funds/{ref}/remove','POST /print/boxes','POST /print/boxes/{ref}/disable','POST /print/jobs',
+  'POST /exchange-import/preview','POST /funds/{ref}/remove','POST /print/boxes','POST /print/boxes/{ref}/disable',
   'POST /print/jobs/{ref}/repeat','POST /print/render','POST /qr/decide','POST /qr/info','POST /recognize','POST /salespeople',
   'POST /settings/preview','POST /stores','POST /variants','POST /wallet','POST /wallet/{ref}/void','PUT /directory/{ref}',
   'PUT /salespeople/{ref}','PUT /stores/{ref}','PUT /vouchers/{ref}',
@@ -159,6 +159,7 @@ async function start(width=390,height=844, bootUpgrade=false, recovery=null) {
   await tab.addInitScript(() => {
     window.ErpHost = {deliver: msg => { void window.labFrame(msg); return true }}
   })
+  if (recovery?.info) faults.set('GET /public/info', () => response(200,recovery.info))
   if (bootUpgrade) {
     expected.add(426)
     faults.set('GET /open', () => response(426,{need:'3.0.0',error:'请更新'}))

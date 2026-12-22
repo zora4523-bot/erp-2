@@ -28,9 +28,12 @@ export function headingOf(plan: PrinterPlan, settings: Settings, company: string
 
 /** 结账后能不能自动出小票。能就是空的，不能就说还差什么。系统打印要人点，不算 */
 export function printProblem(plan: PrinterPlan, cloud: boolean): string {
-  if (plan.mode === 'bluetooth' && radio) return !plan.peer ? '还没有选小票机' : plan.peer.transport === 'ble' && !plan.channel ? '还没有选小票机的写入通道' : ''
-  if (plan.mode === 'cloud' && cloud) return plan.box ? '' : '还没有选打印盒子'
-  return '还没有给销售单设好蓝牙小票机或云打印盒子'
+  const ways = [radio && '蓝牙小票机', cloud && '云打印盒子'].filter(Boolean).join('或')
+  if (!ways) return '这台设备要接云打印盒子才能自动打小票，请让管理员开通云打印权限'
+  let missing = `还没有给销售单设好${ways}`
+  if (plan.mode === 'bluetooth' && radio) missing = !plan.peer ? '还没有选小票机' : plan.peer.transport === 'ble' && !plan.channel ? '还没有选小票机的写入通道' : ''
+  if (plan.mode === 'cloud' && cloud) missing = plan.box ? '' : '还没有选打印盒子'
+  return missing && `${missing}，请先到“更多 → 扫码与打印”设置`
 }
 
 async function send(plan: PrinterPlan, sale: { doc: number; title: string; address?: string; footer?: string }, key: string) {

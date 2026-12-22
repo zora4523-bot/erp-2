@@ -2,8 +2,10 @@
 // 页面只需要知道自己在 App 里。返回键和标签栏见 harmony.tsx。
 import { about } from './about'
 
+export { device as scanner } from './android'
 export const platform: string = 'harmony'
 export const inApp = true
 export const appVersion = about.version
+export const serverEditable = false
 export const server = () => ''
 export const scope = () => ''

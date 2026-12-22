@@ -236,7 +236,16 @@ export class Session {
       return this.enter(req, valid)
     }
     if (req.path === '/me') return this.identify()
-    if (req.path === '/open') return this.net.api('GET', '/open')
+    // 登录前也要能看公开信息、打客服电话，都不带登录凭证
+    if (req.path === '/open' || req.path === '/public/info') return this.net.api('GET', req.path)
+    if (req.op === 'dial') {
+      try {
+        if (!call.hasVoiceCapability()) return fail(400, '这台设备不支持通话，请使用电话拨号')
+        const number = req.body.split(/[转xX]/)[0].replace(/[ ()（）-]/g, '')
+        await call.makeCall(this.context, number)
+        return new Answer(200)
+      } catch { return fail(499, '无法打开拨号页，请手工拨号') }
+    }
     if (!this.token) return fail(401, '请重新登录')
     if (!this.account) return fail(409, '请等待身份核对完成')
     if (!this.company && req.path !== '/password') return fail(409, '请先选择企业')
@@ -266,14 +275,6 @@ export class Session {
       } catch { return fail(499, '扫码取消或不可用，请手工输入') }
       if (!/^[^\x00-\x1f\x7f]{1,160}$/.test(result.originalValue)) return fail(400, '未识别到有效条码，请手工输入')
       return new Answer(200, JSON.stringify(result.originalValue))
-    }
-    if (req.op === 'dial') {
-      try {
-        if (!call.hasVoiceCapability()) return fail(400, '这台设备不支持通话，请使用电话拨号')
-        const number = req.body.split(/[转xX]/)[0].replace(/[ ()（）-]/g, '')
-        await call.makeCall(this.context, number)
-        return new Answer(200)
-      } catch { return fail(499, '无法打开拨号页，请手工拨号') }
     }
     if (req.op === 'photo') return this.files.photo(req.path, req.body, this.net, this.token, this.company, valid)
     if (req.op === 'import') return this.files.importSheet(req.path, this.net, this.token, this.company, valid)

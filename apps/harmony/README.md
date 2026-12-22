@@ -7,9 +7,9 @@
 | 联调包 | ERP 2 联调，`com.erp2.harmony.integration.lab`，回环 18084 |
 | 平台 | Stage、ArkTS、ArkUI、ArkWeb、API 18 起，DevEco 编译目标 API 24。只执行 HAP 自带的页面和脚本 |
 | 业务 | 与手机网页相同的菜单，老板 50 项。包括账套切换、批次与串码、组装拆卸、凭证与核销、储值、积分、套餐、开票登记和云打印盒子 |
-| 服务 | `docs/static/openapi/app.json` 220 项，全部列入 `core/Routes.ets`，与接口说明不一致时测试失败。页面用不到的列为 `internal`，桥会拒绝 |
+| 服务 | `docs/static/openapi/app.json` 225 项，全部列入 `core/Routes.ets`，与接口说明不一致时测试失败。页面用不到的列为 `internal`，桥会拒绝 |
 | 运营后台 | 单独部署的 `apps/ops`，鸿蒙包没有入口，也不带厂商接口 |
-| 只在电脑或其他端可用 | 首页布局自定义、标签版式设计、页面内播放视频和打开外部网页文章、直连蓝牙标签机、把打印内容转成图片分享 |
+| 只在电脑或其他端可用 | 首页布局自定义、标签版式设计、页面内播放视频和打开外部网页、直连蓝牙标签机、把打印内容转成图片分享、三等分和 190×130 针打纸、导出全部数据 |
 | 打印默认值 | 只在本次登录内记住，退出后回到企业默认 |
 | 边界 | 未签名，仅作测试。开票为内部台账。挂单留在当前界面会话内，注销或切换身份后清空 |
 
@@ -35,7 +35,7 @@ make api-check
 make harmony-check
 ```
 
-`tools/prepare.mjs` 将 Web 复制到 `.stage/src`，移除原端更新器和平台绑定，在副本应用 `web/pages.patch`，检查类型和禁止项并打包。主工程 `apps/web/src` 原封保留。`entry/src/main/resources/rawfile`、`Target.ets` 和 `Startup.ets` 由该步骤生成。Windows 在 `apps/harmony` 执行 `tools\windows-build.cmd debug`，或在 DevEco 选择 entry debug 构建。使用 `python tests/inspect_hap.py 文件.hap --mode debug --out 记录.json` 对照已生成资源。
+`tools/prepare.mjs` 将 Web 复制到 `.stage/src`，移除原端更新器和平台绑定，在副本应用 `web/pages.patch`，检查类型和禁止项并打包。网页改过以后补丁套不上时，在仓库根运行 `bash apps/harmony/tools/repatch.sh` 更新。主工程 `apps/web/src` 原封保留。`entry/src/main/resources/rawfile`、`Target.ets` 和 `Startup.ets` 由该步骤生成。Windows 在 `apps/harmony` 执行 `tools\windows-build.cmd debug`，或在 DevEco 选择 entry debug 构建。使用 `python tests/inspect_hap.py 文件.hap --mode debug --out 记录.json` 对照已生成资源。
 
 exp11 和 exp12 会提示 `Journal.ets` 的两次 `executeSql` 需要处理异常。调用它们的 `apply` 会捕获迁移错误并返回 507。`make harmony-check` 另运行 `node --test tests/terminal_errors.mjs`，分别在插入和删除前模拟同步异常和异步拒绝，检查原记录、同一队列后续操作和其他企业的设置。
 

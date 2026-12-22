@@ -2,12 +2,12 @@ import { CircleHelp, Megaphone, Phone, X } from 'lucide-react'
 import { useState } from 'react'
 import { useGet } from './api'
 import { agreement, dialable, readInfo } from './info'
-import { inApp, server, serverEditable } from './native'
+import { server, serverEditable } from './native'
 import { Dial, keep, kept, WebLink } from './outside'
 
 const FRESH = 5 * 60_000
 
-const usePublic = () => useGet(inApp && !server() ? null : '/public/info', serverEditable ? { at: server() } : undefined, { keep: false, stale: FRESH, every: FRESH })
+const usePublic = () => useGet(serverEditable && !server() ? null : '/public/info', serverEditable ? { at: server() } : undefined, { keep: false, stale: FRESH, every: FRESH })
 
 /** 软件名称、客服和公告。登录前也能读，5 分钟更新一次 */
 export const useInfo = () => readInfo(usePublic().data)

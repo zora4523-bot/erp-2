@@ -6,7 +6,7 @@ const calls = (globalThis.calls = [])
 const STUBS = {
   './android': `
     let state = { connected: false }
-    export const radio = {
+    export const radio = globalThis.noRadio ? null : {
       status: async () => state,
       connect: async (peer) => (calls.push(['connect', peer.address]), state = { connected: true, ...peer, channels: ['ff01'] }),
       send: async (o) => { if (globalThis.jam) throw new Error('打印机没有响应'); calls.push(['send', o.address, o.data]) },
@@ -24,11 +24,11 @@ const STUBS = {
 }
 registerHooks({
   resolve(specifier, context, next) {
-    if (context.parentURL?.endsWith('/apps/web/src/receipt.ts') && specifier in STUBS) return { url: `stub:${specifier}`, shortCircuit: true }
+    if (context.parentURL?.includes('/apps/web/src/receipt.ts') && specifier in STUBS) return { url: `stub:${specifier}${context.parentURL.endsWith('?plain') ? '?plain' : ''}`, shortCircuit: true }
     return next(specifier, context)
   },
   load(url, context, next) {
-    return url.startsWith('stub:') ? { format: 'module', source: STUBS[url.slice(5)], shortCircuit: true } : next(url, context)
+    return url.startsWith('stub:') ? { format: 'module', source: STUBS[url.slice(5).replace('?plain', '')], shortCircuit: true } : next(url, context)
   },
 })
 const { autoReceipt, headingOf, printProblem } = await import('../src/receipt.ts')
@@ -40,12 +40,22 @@ const take = () => calls.splice(0)
 
 test('只有给销售单配好蓝牙或云打印才能自动出小票', () => {
   assert.equal(printProblem(plan, true), '')
-  assert.match(printProblem(plan, false), /小票机或云打印盒子/, '没有云打印权限')
+  assert.match(printProblem(plan, false), /设好蓝牙小票机，/, '没有云打印权限')
   assert.match(printProblem({ ...plan, box: undefined }, true), /打印盒子/)
   assert.match(printProblem({ ...plan, mode: 'system' }, true), /小票机或云打印盒子/, '系统打印要人点，不能自动')
   assert.equal(printProblem({ ...plan, mode: 'bluetooth', peer }, false), '')
   assert.match(printProblem({ ...plan, mode: 'bluetooth' }, true), /小票机/)
   assert.match(printProblem({ ...plan, mode: 'bluetooth', peer: { ...peer, transport: 'ble' } }, true), /通道/)
+})
+
+test('电脑、苹果和鸿蒙连不了蓝牙小票机，提示里不让他去找', async () => {
+  globalThis.noRadio = true
+  const { printProblem } = await import('../src/receipt.ts?plain')
+  delete globalThis.noRadio
+  assert.equal(printProblem(plan, true), '')
+  assert.match(printProblem({ ...plan, mode: 'system' }, true), /设好云打印盒子，请先到/)
+  assert.match(printProblem({ ...plan, mode: 'bluetooth', peer }, true), /设好云打印盒子，请先到/)
+  assert.match(printProblem(plan, false), /让管理员开通云打印权限$/)
 })
 
 test('抬头跟着这台机器的设置走，没选就用企业的', () => {

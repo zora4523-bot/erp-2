@@ -61,6 +61,26 @@ test('A compilation-only bundle cannot contact a network even outside the build 
     lab.port.close()
   }
 })
+test('Support phone and agreement details work before login and never carry the session', async () => {
+  const seen = []
+  const lab = app((path,r) => {
+    if (path !== '/public/info') return
+    seen.push(r.headers)
+    return response(200,{terms:'https://www.example.com/terms'})
+  },{voice:true})
+  const { run } = lab, info = req('/public/info')
+  assert.equal((await run(info)).status,412)
+  assert.equal((await run(sys('hello'))).status,200)
+  assert.equal(parse(await run(info)).terms,'https://www.example.com/terms')
+  assert.equal((await run(sys('dial','400-800-1234'))).status,200)
+  assert.equal(lab.state.dial,'4008001234')
+  for (const denied of [req('/home'),sys('scan'),sys('recall',{kind:'pos',value:''})]) assert.equal((await run(denied)).status,401)
+  await login(lab)
+  assert.equal((await run(info)).status,200)
+  assert.equal(seen.length,2)
+  for (const headers of seen) assert.ok(!headers.authorization && !headers['x-erp-company'],JSON.stringify(Object.keys(headers)))
+  lab.port.close()
+})
 test('Bearer never crosses page boundary, business data has expected enterprise, accounts do not', async () => {
   const seen = []
   const lab = app((path,r,cfg) => { seen.push({path,headers:r.headers,cfg}) })
@@ -903,10 +923,13 @@ test('POS terminal settings are durable only for the authenticated employee and 
   const config={v:1,title:'二号收银台',scope,defaultFundId:12,promptPrint:true,autoFocusScan:true}
   const save=value=>lab.run(sys('remember',{kind:'pos',value}))
   const expected=JSON.stringify(config)
-  assert.equal((await save(expected)).status,200)
+  for(const value of [{...config,autoPrint:true},{...config,autoPrint:false},config]) {
+    assert.equal((await save(JSON.stringify(value))).status,200)
+    assert.equal(parse(await lab.run(sys('recall',{kind:'pos',value:''}))),JSON.stringify(value))
+  }
   const bad=[{v:2},{title:'x'.repeat(41)},{title:'x\n'},{scope:{...scope,accountId:8}},
     {scope:{...scope,companyId:21}},{scope:{...scope,other:1}},{other:1},
-    {defaultFundId:-1},{defaultFundId:'2'},{autoFocusScan:0},{promptPrint:'true'}]
+    {defaultFundId:-1},{defaultFundId:'2'},{autoFocusScan:0},{promptPrint:'true'},{autoPrint:'true'},{autoPrint:null}]
   for(const item of bad) assert.equal((await save(JSON.stringify({...config,...item}))).status,400)
   for(const value of ['[','null','x'.repeat(2049)]) assert.equal((await save(value)).status,400)
   assert.equal((await lab.run(post('/logout'))).status,200)

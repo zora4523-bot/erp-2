@@ -16,6 +16,7 @@ interface TerminalPreferences {
   scope: TerminalScope
   defaultFundId: number | null
   promptPrint: boolean
+  autoPrint?: boolean
   autoFocusScan: boolean
 }
 
@@ -28,7 +29,10 @@ function terminalOwner(scope: string): string {
 function terminalConfig(value: string, identity: string): boolean {
   let config: TerminalPreferences
   try { config = JSON.parse(value) as TerminalPreferences } catch { return false }
-  if (!config || Object.keys(config).sort().join() !== 'autoFocusScan,defaultFundId,promptPrint,scope,title,v' ||
+  // 旧版本存下的没有 autoPrint
+  if (!config || Object.keys(config).filter((name: string): boolean => name !== 'autoPrint').sort().join() !==
+    'autoFocusScan,defaultFundId,promptPrint,scope,title,v' ||
+    (config.autoPrint !== undefined && typeof config.autoPrint !== 'boolean') ||
     config.v !== 1 || typeof config.title !== 'string' || config.title.length > 80 ||
     Array.from(config.title).length > 40 || /[\x00-\x1f\x7f]/.test(config.title) ||
     typeof config.promptPrint !== 'boolean' || typeof config.autoFocusScan !== 'boolean' ||

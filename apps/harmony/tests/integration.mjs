@@ -77,6 +77,7 @@ async function main() {
   if (process.argv[2]==='modern') return modern(tools)
   assert.equal((await session.net.send('GET','/health')).status,200)
   await get('/open')
+  await get('/public/info')
   await post('/signup',{...actor,company:'鸿蒙联调',name:'联调负责人'})
   const first = (await me()).company
   const today = '?since=' + first.today + '&until=' + first.today
@@ -237,7 +238,8 @@ async function main() {
   record('本人改密与重新登录')
   await additional()
   // Operator, print box and computer side endpoints are refused by the bridge and belong to other clients.
-  const foreign = k => / \/(?:vendor|ops|public)\b/.test(k) || ['PUT /print/labels','POST /print/claim','POST /print/ack','POST /qr/start','POST /qr/poll'].includes(k)
+  // The full archive is a large ZIP. It is exported from a computer.
+  const foreign = k => / \/(?:vendor|ops)\b/.test(k) || ['GET /export/all','PUT /print/labels','POST /print/claim','POST /print/ack','POST /qr/start','POST /qr/poll'].includes(k)
   const missing = Object.keys(ROUTES).filter(k=>!checked.has(k) && !foreign(k))
   assert.deepEqual(missing,[])
   assert.ok(Object.keys(ROUTES).filter(foreign).every(k=>ROUTES[k].startsWith('internal|') && !checked.has(k)))

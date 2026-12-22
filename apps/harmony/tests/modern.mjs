@@ -6,7 +6,7 @@ import {fresh} from './fixture.mjs'
 import {workbook} from './expanded.mjs'
 
 // The computer side of QR sign-in never runs in the app. Call the lab directly.
-async function computer(path,body={},box='') {
+export async function computer(path,body={},box='') {
   const res = await fetch('http://127.0.0.1:'+process.env.ERP_LAB_PORT+'/api'+path,{method:'POST',body:JSON.stringify(body),
     redirect:'error',headers:{'content-type':'application/json','x-erp':'1',...(box?{authorization:'Box '+box}:{})}})
   assert.equal(res.headers.get('x-erp-fixture'),'harmony-disposable')
