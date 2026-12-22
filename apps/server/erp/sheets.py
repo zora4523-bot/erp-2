@@ -18,8 +18,9 @@ from openpyxl.utils import get_column_letter
 
 from . import catalog, docs, money, reports
 from .auth import route
-from .catalog import PartyIn, ProductIn, UnitIn, add_party, open_stock, save_product, take
+from .catalog import OpeningIn, PartyIn, ProductIn, UnitIn, add_party, open_stock, party_gate, save_product, take
 from .db import Work
+from .directory import Profile
 from .rules import ZERO, Stop
 
 router = APIRouter(prefix="/api")
@@ -34,7 +35,8 @@ def excel_value(x):
     return x.replace(tzinfo=None) if isinstance(x, dt.datetime) else x
 
 
-def build(title: str, head: list[str], rows: list[list], note: str = "") -> bytes:
+def build(title: str, head: list[str], rows: list[list], note: str = "", codes: frozenset[str] = frozenset()) -> bytes:
+    """codes 是要设成“文本”格式的列。"""
     # 流式写出，不保留工作表的全部单元格，也不在循环中反复扫描 max_row。
     wb = Workbook(write_only=True)
     name = re.sub(r"[\\/*?:\[\]\x00-\x1f]", "_", title).strip("'")[:31].rstrip("'") or "导出"
@@ -43,6 +45,8 @@ def build(title: str, head: list[str], rows: list[list], note: str = "") -> byte
     for i, h in enumerate(head, 1):
         longest = max([len(str(h)) * 2, *(sum(2 if ord(ch) > 255 else 1 for ch in str(r[i - 1] if r[i - 1] is not None else "")) for r in rows[:200])])
         ws.column_dimensions[get_column_letter(i)].width = min(max(longest + 2, 10), 40)
+        if h in codes:
+            ws.column_dimensions[get_column_letter(i)].number_format = "@"
     def cell(x):
         if isinstance(x, str):
             c = WriteOnlyCell(ws, value=ILLEGAL_CHARACTERS_RE.sub("�", x))
@@ -61,32 +65,48 @@ def build(title: str, head: list[str], rows: list[list], note: str = "") -> byte
         c.font, c.fill = Font(bold=True), PatternFill("solid", fgColor="E8EEF7")
     ws.append(headers)
     for r in rows:
-        ws.append(cell(x) for x in r)
+        cells = [cell(x) for x in r]
+        for c, h in zip(cells, head) if codes else ():
+            if h in codes:
+                c.number_format = "@"
+        ws.append(cells)
     out = io.BytesIO()
     wb.save(out)
     return out.getvalue()
 
 
-async def sheet(title: str, head: list[str], rows: list[list], note: str = "") -> Response:
-    body = await asyncio.to_thread(build, title, head, rows, note)
+async def sheet(title: str, head: list[str], rows: list[list], note: str = "", codes: frozenset[str] = frozenset()) -> Response:
+    body = await asyncio.to_thread(build, title, head, rows, note, codes)
     title = re.sub(r'[\\/*?:"<>|\x00-\x1f]', "_", title)
     return Response(body, media_type=XLSX, headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(title)}.xlsx"})
 
 
 SAMPLE = "这一行是示例，导入时会跳过"
-PRODUCT_COLS = ["商品编号", "商品名称*", "规格", "分类", "品牌", "基本单位*", "条码", "进价", "批发价", "零售价", "最低售价", "库存下限", "大单位", "换算倍数", "大单位条码", "期初数量", "期初成本", "备注"]
-PARTY_COLS = ["名称*", "联系人", "电话", "地址", "价格类型", "欠款额度", "期初欠款", "备注"]
+# 常用的在前面，后一段用不上可以空着或整列删掉。读的时候按表头的名字认，以前的模板照样能导
+PRODUCT_COLS = ["商品编号", "商品名称*", "规格", "分类", "品牌", "基本单位*", "条码", "进价", "批发价", "零售价", "最低售价", "库存下限", "大单位", "换算倍数", "大单位条码", "期初数量", "期初成本", "备注",
+                "货位", "属性", "批次管理", "保质期天数", "串码管理", "副单位", "大单位批发价", "大单位零售价", "中单位", "中单位倍数", "中单位条码", "中单位批发价", "中单位零售价"]
+UNITS = (("大单位", "换算倍数"), ("中单位", "中单位倍数"))
+BILLING = {"税号": ("tax_id", 40), "发票抬头": ("invoice_title", 100), "开票地址": ("invoice_address", 200), "开票电话": ("invoice_phone", 40),
+           "开户行": ("bank", 100), "账户名称": ("account_name", 100), "银行账号": ("bank_account", 80), "电子邮箱": ("email", 100)}
+PARTY_COLS = ["名称*", "联系人", "电话", "地址", "价格类型", "欠款额度", "期初欠款", "备注", "分类", "等级", "业务员", "送货地址", *BILLING]
+# 模板里设成文本：Excel 会把开头的 0 去掉，还会把 15 位以后的数字变成 0
+CODES = frozenset({"商品编号", "条码", "大单位条码", "中单位条码", "电话", "税号", "开票电话", "银行账号"})
 
 
 @route(router, "GET", "/products/template")
 async def product_template(w: Work):
-    return await sheet("商品导入模板", PRODUCT_COLS, [["", "农夫山泉", "550ml", "饮料", "农夫山泉", "瓶", "6921168509256", 1.1, 1.5, 2, 1.3, 48, "箱", 24, "", 240, 1.1, SAMPLE]],
-                       "带 * 的必须填。商品编号不填会自动编。大单位例如 1 箱 = 24 瓶：大单位填“箱”，换算倍数填 24。期初数量会记到默认仓库。")
+    rows = [
+        ["", "农夫山泉", "550ml", "饮料", "农夫山泉", "瓶", "6921168509256", 1.1, 1.5, 2, 1.3, 48, "箱", 24, "", 240, 1.1, SAMPLE, "A-01-03", "", "", "", "", "", 34, "", "提", 6, "", "", ""],
+        ["", "纯牛奶", "250ml", "乳品", "", "盒", "", 2.1, 2.6, 3.5, "", "", "箱", 24, "", "", "", SAMPLE, "冷库 2 层", "口味 原味；包装 利乐砖", "是", 180, "", "", "", "", "", "", "", "", ""],
+    ]
+    return await sheet("商品导入模板", PRODUCT_COLS, rows, "带 * 的必须填，其余用不上的可以空着，也可以整列删掉。商品编号不填会自动编。大单位例如 1 箱 = 24 瓶：大单位填“箱”，换算倍数填 24；中单位同理，单位的价格空着就按倍数算。"
+                       "属性写成“颜色 红；尺码 L”。批次管理、串码管理填“是”或空着。期初数量会记到默认仓库；分批次、串码或带副单位的商品，期初数量请空着，导入后到期初库存单里填。", CODES)
 
 
 @route(router, "GET", "/parties/template")
 async def party_template(w: Work):
-    return await sheet("往来单位导入模板", PARTY_COLS, [["王记超市", "王老板", "13800000000", "建设路 12 号", "批发", 5000, 1200, SAMPLE]], "带 * 的必须填。价格类型填“批发”或“零售”，供应商可以不填。期初欠款是启用系统前就欠的钱。")
+    return await sheet("往来单位导入模板", PARTY_COLS, [["王记超市", "王老板", "13800000000", "建设路 12 号", "批发", 5000, 1200, SAMPLE, "超市", "A 级", "", "建设路 12 号后门", "", "", "", "", "", "", "", ""]],
+                       "带 * 的必须填，其余用不上的可以空着，也可以整列删掉。价格类型填“批发”或“零售”。等级、业务员、送货地址只用于客户，业务员要先在系统里建好。期初欠款是启用系统前就欠的钱，多付的填负数。", CODES)
 
 
 async def read_rows(request: Request, cols: list[str]) -> list[tuple[int, dict]]:
@@ -113,6 +133,9 @@ async def read_rows(request: Request, cols: list[str]) -> list[tuple[int, dict]]
                     break
                 continue
             if any(cells) and SAMPLE not in cells:
+                cut = next((h for h, v in zip(head, row) if h in want and isinstance(v, (int, float)) and abs(v) >= 10**15), None)
+                if cut:      # 银行账号这类长号码存成数字时，后几位已经丢了，不能悄悄收下
+                    raise Stop(422, f"第 {n} 行“{cut}”超过 15 位，Excel 会把后面的数字变成 0。请把这一列设成“文本”格式，再填一遍完整的号码")
                 out.append((n, {h: c for h, c in zip(head, cells) if h in want}))
             if len(out) > LIMIT:
                 raise Stop(413, f"一次最多导入 {LIMIT} 行，请分几次")
@@ -154,9 +177,31 @@ def number(x: dict, name: str, errors: list[str], places: int = 4, negative: boo
         errors.append(f"{name}“{s}”不对")
         return ZERO
     if round(v, places) != v:
-        errors.append(f"{name}最多 {places} 位小数")
+        errors.append(f"{name}最多 {places} 位小数" if places else f"{name}要填整数")
         return ZERO
     return v
+
+
+def yes(x: dict, name: str, errors: list[str]) -> bool:
+    if x.get(name, "") not in ("", "是", "否"):
+        errors.append(f"{name}只能填是或否")
+    return x.get(name) == "是"
+
+
+def traits(text: str, errors: list[str]) -> dict[str, str]:
+    """“颜色 红；尺码 L”拆成属性，写成“颜色：红”“颜色=红”也认。"""
+    out: dict[str, str] = {}
+    for part in filter(None, (t.strip() for t in re.split(r"[；;\n]", text))):
+        key, *value = re.split(r"\s*[：:=]\s*|\s+", part, maxsplit=1)
+        if not key or not value or not value[0] or len(key) > 30 or len(value[0]) > 60:
+            errors.append(f"属性“{part[:20]}”要写成“颜色 红”，几个属性用分号隔开")
+        elif key in out:
+            errors.append(f"属性“{key}”写了两次")
+        else:
+            out[key] = value[0]
+    if len(out) > 10:
+        errors.append("属性最多 10 个")
+    return out
 
 
 def report(bad: list[str]):
@@ -169,68 +214,75 @@ async def import_products(w: Work, request: Request):
     rows = await read_rows(request, PRODUCT_COLS)
     groups = {r["name"]: r["id"] for r in await w.db.fetch("SELECT id, name FROM category")}
     used = {c for r in await w.db.fetch("SELECT code, barcode FROM product UNION ALL SELECT '', barcode FROM product_unit") for c in (("c", r["code"]), ("b", r["barcode"])) if c[1]}
-    used |= {("n", r["name"], r["spec"], r["brand"]) for r in await w.db.fetch("SELECT name, spec, brand FROM product")}
-    bad, ready = [], []
+    used |= {("n", r["name"], r["spec"], r["brand"], tuple(sorted(r["attributes"].items()))) for r in await w.db.fetch("SELECT name, spec, brand, attributes FROM product")}
+    home = await w.db.fetchval("SELECT id FROM warehouse WHERE active AND ($1::bigint[] IS NULL OR id = ANY($1)) ORDER BY is_default DESC, id LIMIT 1", w.warehouses)
+    bad, opening = [], []
     for n, x in rows:
         e: list[str] = []
         name, unit, code = x.get("商品名称", ""), x.get("基本单位", "") or "个", x.get("商品编号", "")
-        bars = [b for b in (x.get("条码", ""), x.get("大单位条码", "")) if b]
         if not name:
             e.append("商品名称没有填")
-        for mark in ([("c", code)] if code else []) + [("b", b) for b in bars]:
+        for mark in ([("c", code)] if code else []) + [("b", x[f]) for f in ("条码", "大单位条码", "中单位条码") if x.get(f)]:
             if mark in used:
                 e.append(f"{'编号' if mark[0] == 'c' else '条码'} {mark[1]} 重复")
             used.add(mark)
-        same = ("n", name, x.get("规格", ""), x.get("品牌", ""))
+        attrs = traits(x.get("属性", ""), e)
+        same = ("n", name, x.get("规格", ""), x.get("品牌", ""), tuple(sorted(attrs.items())))
         if name and same in used:            # 同一个文件导了两次，也不会多出一份商品
-            e.append(f"“{' '.join(t for t in same[1:3] if t)}”已经有了")
+            e.append(f"“{' '.join(t for t in (*same[1:3], *attrs.values()) if t)}”已经有了")
         used.add(same)
-        num = {k: number(x, k, e, w.price_digits) for k in ("进价", "批发价", "零售价", "最低售价", "期初成本")}
+        num = {k: number(x, k, e, w.price_digits) for k in ("进价", "批发价", "零售价", "最低售价", "期初成本", "大单位批发价", "大单位零售价", "中单位批发价", "中单位零售价")}
         if any(v >= 10**8 for v in num.values()):
             e.append("单价整数部分最多 8 位")
-        num.update(库存下限=number(x, "库存下限", e, 8), 期初数量=number(x, "期初数量", e, w.qty_digits), 换算倍数=number(x, "换算倍数", e, 6))
+        num.update(库存下限=number(x, "库存下限", e, 8), 期初数量=number(x, "期初数量", e, w.qty_digits), 换算倍数=number(x, "换算倍数", e, 6), 中单位倍数=number(x, "中单位倍数", e, 6), 保质期天数=number(x, "保质期天数", e, 0))
         if max(num["库存下限"], num["期初数量"]) >= 10**9:
             e.append("数量整数部分最多 9 位")
-        big = x.get("大单位", "")
-        if big and (not Decimal("0.0001") <= num["换算倍数"] <= 1_000_000 or big == unit):
-            e.append("大单位要填换算倍数，而且不能和基本单位同名")
-        for field, most in (("商品名称", 100), ("规格", 100), ("商品编号", 40), ("品牌", 40), ("基本单位", 10), ("大单位", 10), ("条码", 40), ("大单位条码", 40), ("分类", 40), ("备注", 500)):
+        if num["保质期天数"] > 36500:
+            e.append("保质期天数最多 36500")
+        for title, times in UNITS:
+            if not x.get(title) and any(x.get(title + f) for f in ("条码", "批发价", "零售价")):
+                e.append(f"填了{title}的条码或价格，但没有填{title}")
+            elif x.get(title) and (not Decimal("0.0001") <= num[times] <= 1_000_000 or x[title] == unit):
+                e.append(f"{title}要填换算倍数，而且不能和基本单位同名")
+        for field, most in (("商品名称", 100), ("规格", 100), ("商品编号", 40), ("品牌", 40), ("基本单位", 10), ("大单位", 10), ("中单位", 10), ("副单位", 10), ("条码", 40), ("大单位条码", 40), ("中单位条码", 40), ("分类", 40), ("货位", 80), ("备注", 500)):
             if len(x.get(field, "")) > most:
                 e.append(f"{field}太长")
-        if e:
-            bad += [f"第 {n} 行 {t}" for t in e]
-            continue
-        ready.append((x, num, name, unit, code, big))
+        batched, serialized = yes(x, "批次管理", e), yes(x, "串码管理", e)
+        if num["期初数量"] > 0 and home is None:
+            e.append("没有可用的仓库，不能带期初数量")
+        if not e:
+            group = x.get("分类", "")
+            if group and group not in groups:
+                groups[group] = await w.db.fetchval("INSERT INTO category(company, name) VALUES ($1, $2) RETURNING id", w.company, group)
+            b = ProductIn(code=code, name=name, spec=x.get("规格", ""), category=groups.get(group), brand=x.get("品牌", ""), unit=unit, barcode=x.get("条码", ""), buy_price=num["进价"], trade_price=num["批发价"], retail_price=num["零售价"],
+                          min_price=num["最低售价"], low_stock=num["库存下限"], note=x.get("备注", ""), location=x.get("货位", ""), attributes=attrs, batched=batched, shelf_days=int(num["保质期天数"]) or None, serialized=serialized, secondary_unit=x.get("副单位", ""),
+                          units=[UnitIn(name=x[t], factor=num[times], barcode=x.get(t + "条码", ""), trade_price=num[t + "批发价"], retail_price=num[t + "零售价"]) for t, times in UNITS if x.get(t)],
+                          opening=[OpeningIn(warehouse=home, qty=num["期初数量"], price=num["期初成本"] or num["进价"] if w.cost else ZERO)] if num["期初数量"] > 0 else [])
+            try:
+                ref = await save_product(w, b)
+                opening += [(ref, name, b.spec, unit, o.qty, o.price) for o in b.opening]
+            except Stop as stop:      # 规则都在保存商品那里。这一行不行也接着查后面的，最后整批退回
+                e.append(stop.message)
+        bad += [f"第 {n} 行 {t}" for t in e]
     report(bad)
-    opening = []
-    for x, num, name, unit, code, big in ready:
-        group = x.get("分类", "")
-        if group and group not in groups:
-            groups[group] = await w.db.fetchval("INSERT INTO category(company, name) VALUES ($1, $2) RETURNING id", w.company, group)
-        b = ProductIn(code=code, name=name, spec=x.get("规格", ""), category=groups.get(group), brand=x.get("品牌", ""), unit=unit, barcode=x.get("条码", ""), buy_price=num["进价"], trade_price=num["批发价"], retail_price=num["零售价"],
-                      min_price=num["最低售价"], low_stock=num["库存下限"], note=x.get("备注", ""), units=[UnitIn(name=big, factor=num["换算倍数"], barcode=x.get("大单位条码", ""))] if big else [])
-        ref = await save_product(w, b)
-        if num["期初数量"] > 0:
-            opening.append((ref, name, b.spec, unit, num["期初数量"], num["期初成本"] or num["进价"] if w.cost else ZERO))
-    if opening:
-        home = await w.db.fetchval("SELECT id FROM warehouse WHERE active AND ($1::bigint[] IS NULL OR id = ANY($1)) ORDER BY is_default DESC, id LIMIT 1", w.warehouses)
-        if home is None:
-            raise Stop(422, "请先选择可用仓库，再导入期初库存")
-        for i in range(0, len(opening), 500):
-            await open_stock(w, home, opening[i:i + 500])
-    await w.log("导入商品", "", f"{len(ready)} 个")
-    return {"count": len(ready)}
+    for i in range(0, len(opening), 500):
+        await open_stock(w, home, opening[i:i + 500])
+    await w.log("导入商品", "", f"{len(rows)} 个")
+    return {"count": len(rows)}
 
 
 @route(router, "POST", "/parties/import")
 async def import_parties(w: Work, request: Request, kind: Literal["customer", "supplier"]):
-    w.need(kind + ".edit")
+    party_gate(w, kind)
     rows = await read_rows(request, PARTY_COLS)
     names = {r["name"] for r in await w.db.fetch("SELECT name FROM party WHERE kind = $1", kind)}
-    bad, ready = [], []
+    people: dict[str, list[int]] = {}
+    for r in await w.db.fetch("SELECT account AS id, name FROM member WHERE active UNION ALL SELECT id, name FROM salesperson WHERE active"):
+        people.setdefault(r["name"], []).append(r["id"])
+    bad, options = [], set()
     for n, x in rows:
         e: list[str] = []
-        name = x.get("名称", "")
+        name, person = x.get("名称", ""), x.get("业务员", "")
         if not name:
             e.append("名称没有填")
         elif name in names:
@@ -238,19 +290,31 @@ async def import_parties(w: Work, request: Request, kind: Literal["customer", "s
         names.add(name)
         if x.get("价格类型", "") not in ("", "批发", "零售"):
             e.append("价格类型只能填批发或零售")
-        for field, most in (("名称", 80), ("联系人", 40), ("电话", 40), ("地址", 200), ("备注", 500)):
+        for field, most in (("名称", 80), ("联系人", 40), ("电话", 40), ("地址", 200), ("备注", 500), ("分类", 60), ("等级", 60), ("送货地址", 200), *((f, most) for f, (_, most) in BILLING.items())):
             if len(x.get(field, "")) > most:
                 e.append(f"{field}太长")
+        if kind == "supplier":
+            e += [f"供应商不用填{f}，请清空这一列" for f in ("等级", "业务员", "送货地址") if x.get(f)]
+        elif person and len(people.get(person, [])) != 1:
+            e.append(f"叫“{person[:20]}”的业务员不止一个，请先空着，导入后到客户资料里选" if person in people else f"没有叫“{person[:20]}”的业务员，请先建好或空着")
         credit, opening = number(x, "欠款额度", e, 2), number(x, "期初欠款", e, 2, True)
-        if e:
-            bad += [f"第 {n} 行 {t}" for t in e]
-            continue
-        ready.append(PartyIn(kind=kind, name=name, contact=x.get("联系人", ""), phone=x.get("电话", ""), address=x.get("地址", ""), level="retail" if x.get("价格类型") == "零售" else "trade",
-                             credit_limit=credit if x.get("欠款额度") else None, note=x.get("备注", ""), opening=opening))
+        if not e:
+            contact, phone = x.get("联系人", ""), x.get("电话", "")
+            more = {key: x[f] for f, (key, _) in BILLING.items() if x.get(f)} | {key: x[f] for f, key in (("分类", "group"), ("等级", "grade")) if x.get(f)}
+            if x.get("送货地址"):
+                more["addresses"] = [dict(contact=contact, phone=phone, address=x["送货地址"], default=True)]
+            b = PartyIn(kind=kind, name=name, contact=contact, phone=phone, address=x.get("地址", ""), level="retail" if x.get("价格类型") == "零售" else "trade", salesman=people[person][0] if person else None,
+                        credit_limit=credit if x.get("欠款额度") else None, note=x.get("备注", ""), opening=opening, profile=Profile(**more) if more else None)
+            options |= {(where, more[key]) for where, key in ((kind, "group"), ("grade", "grade")) if key in more}
+            try:
+                await add_party(w, b)
+            except Stop as stop:
+                e.append(stop.message)
+        bad += [f"第 {n} 行 {t}" for t in e]
     report(bad)
-    for b in ready:
-        await add_party(w, b)
-    return {"count": len(ready)}
+    if options:      # 新的分类和等级也加进选项，列表才能按它筛选
+        await w.db.executemany("INSERT INTO directory(company, kind, name) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [(w.company, *o) for o in sorted(options)])
+    return {"count": len(rows)}
 
 
 # ---------- 导出：和页面上看到的是同一份数据，权限也一样 ----------

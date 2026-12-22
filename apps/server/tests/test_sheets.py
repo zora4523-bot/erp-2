@@ -10,9 +10,9 @@ from openpyxl import Workbook, load_workbook
 
 from erp.rules import Pool, Stop, spread
 
-from .support import D, Fail, Shop, check
+from .support import D, Fail, Shop, check, rows
 from erp import catalog
-from erp.sheets import SAMPLE, everything  # 要排在 support 后面
+from erp.sheets import PARTY_COLS, PRODUCT_COLS, SAMPLE, everything  # 要排在 support 后面
 
 
 def book(head, *rows):
@@ -121,6 +121,129 @@ class Sheets(unittest.TestCase):
             s.call("POST", "/products/import", content=raw)
         self.assertIn("“可乐 330ml”已经有了", e.exception.body["error"])
         self.assertEqual(s.get("/products")["count"], 2)
+
+    def fails(self, s, path, raw):
+        with self.assertRaises(Fail) as e:
+            s.call("POST", path, content=raw)
+        self.assertEqual(e.exception.status, 422)
+        return e.exception.body["rows"]
+
+    def test_import_products_with_every_column(self):
+        """货位、属性、批次、保质期、串码、副单位和两种换算单位都能一次导进来，和在页面上建的一样。"""
+        s = Shop()
+        head = ("商品名称*", "基本单位*", "货位", "属性", "批次管理", "保质期天数", "串码管理", "副单位", "大单位", "换算倍数", "大单位批发价", "大单位零售价",
+                "中单位", "中单位倍数", "中单位条码", "中单位批发价", "中单位零售价")
+        raw = book(
+            head,
+            ("纯牛奶", "盒", "冷库 A-01", "口味 原味；包装：利乐 砖", "是", 180, "否", "", "箱", 24, 68, 79.9, "提", 6, "6901234567890", 18, 21),
+            ("蓝牙耳机", "个", "", "", "", "", "是"),
+            ("散装瓜子", "袋", "", "", "", "", "", "公斤"),
+            ("短袖", "件", "", "颜色 红;尺码=L"),
+            ("短袖", "件", "", "颜色 红;尺码=M"),
+        )
+        self.assertEqual(s.call("POST", "/products/import", content=raw), {"count": 5})
+        got = {(p["name"], p["attributes"].get("尺码", "")): p for p in s.get("/products")["rows"]}
+        milk = got["纯牛奶", ""]
+        self.assertEqual((milk["location"], milk["attributes"], milk["batched"], milk["shelf_days"], milk["serialized"]),
+                         ("冷库 A-01", {"口味": "原味", "包装": "利乐 砖"}, True, 180, False))
+        self.assertEqual([(u["name"], D(u["factor"]), u["barcode"], D(u["trade_price"]), D(u["retail_price"])) for u in milk["units"]],
+                         [("提", 6, "6901234567890", 18, 21), ("箱", 24, "", 68, D("79.9"))])
+        self.assertEqual((got["蓝牙耳机", ""]["serialized"], got["散装瓜子", ""]["secondary_unit"]), (True, "公斤"))
+        self.assertEqual(got["短袖", "M"]["attributes"], {"颜色": "红", "尺码": "M"})
+        again = self.fails(s, "/products/import", raw)      # 同一个文件再导一次，一件也不多
+        self.assertEqual([sum("已经有了" in b and b.startswith(f"第 {n} 行") for b in again) for n in range(2, 7)], [1] * 5)
+        self.assertEqual(s.get("/products")["count"], 5)
+
+    def test_import_products_lists_every_mistake(self):
+        """新列的错误和页面保存时的规则一样，一次列全，整批不进。"""
+        s = Shop()
+        head = ("商品名称*", "基本单位*", "批次管理", "保质期天数", "串码管理", "副单位", "属性", "大单位", "换算倍数", "中单位", "中单位倍数", "中单位条码", "期初数量", "货位")
+        rows = [
+            (("没开批次", "盒", "", 180), "请先开启批次管理"),
+            (("批次带期初", "盒", "是", "", "", "", "", "", "", "", "", "", 5), "期初库存单"),
+            (("串码带期初", "个", "", "", "是", "", "", "", "", "", "", "", 5), "期初库存单"),
+            (("乱填开关", "盒", "要"), "批次管理只能填是或否"),
+            (("保质期太长", "盒", "是", 99999), "保质期天数"),
+            (("保质期小数", "盒", "是", 1.5), "保质期天数"),
+            (("属性没有值", "盒", "", "", "", "", "红色"), "属性"),
+            (("属性重复", "盒", "", "", "", "", "颜色 红；颜色 蓝"), "颜色"),
+            (("属性太多", "盒", "", "", "", "", "；".join(f"第{i}项 值" for i in range(11))), "属性最多"),
+            (("单位重名", "盒", "", "", "", "", "", "箱", 24, "箱", 6), "单位的名字不能一样"),
+            (("副单位重名", "盒", "", "", "", "箱", "", "箱", 24), "副数量单位"),
+            (("只有条码", "盒", "", "", "", "", "", "", "", "", "", "69123"), "中单位"),
+            (("没倍数", "盒", "", "", "", "", "", "", "", "提"), "中单位要填换算倍数"),
+            (("货位太长", "盒", "", "", "", "", "", "", "", "", "", "", "", "长" * 81), "货位太长"),
+        ]
+        bad = self.fails(s, "/products/import", book(head, ("好的", "盒"), *(r for r, _ in rows)))
+        for n, (row, words) in enumerate(rows, 3):
+            mine = [b for b in bad if b.startswith(f"第 {n} 行 ")]
+            self.assertEqual(len(mine), 1, (row, bad))
+            self.assertIn(words, mine[0])
+        s.put("/settings", dict(batch_enabled=False))
+        self.assertIn("第 2 行 请先在经营参数开启批次管理", self.fails(s, "/products/import", book(head, ("牛奶", "盒", "是"))))
+        self.assertEqual(s.get("/products")["count"], 0)
+
+    def test_import_text_limits_never_crash(self):
+        """每个文字列填得太长都要指出是哪一行，不能变成服务器出错。"""
+        s = Shop()
+        for path, must, cols in (("/products/import", {"商品名称*": "货"}, PRODUCT_COLS), ("/parties/import?kind=customer", {"名称*": "客户"}, PARTY_COLS)):
+            for col in cols:
+                head = [*must, col] if col not in must else [col, "备注"]
+                many = [[f"{n}", "字" * n] if col not in must else ["字" * n, ""] for n in (11, 31, 41, 61, 81, 101, 201, 501)]
+                with self.subTest(col=col):
+                    self.assertRegex(self.fails(s, path, book(head, *many))[-1], "^第 9 行 ")
+
+    def test_import_refuses_numbers_already_cut_by_excel(self):
+        """Excel 的数字只有 15 位，超出的会变成 0。银行账号、编号这类要拦下来，存成文字的照常收。"""
+        s = Shop()
+        head = ("名称*", "电话", "银行账号")
+        with self.assertRaisesRegex(Fail, "第 2 行“银行账号”超过 15 位.*文本"):
+            s.call("POST", "/parties/import?kind=supplier", content=book(head, ("甲厂", 13800000000, 6222020200112233445)))
+        s.call("POST", "/parties/import?kind=supplier", content=book(head, ("甲厂", 13800000000, "6222020200112233445")))
+        got = s.get("/parties", kind="supplier", q="甲厂")["rows"][0]
+        self.assertEqual((got["phone"], got["profile"]["bank_account"]), ("13800000000", "6222020200112233445"))
+        for path, cols in (("/products/template", ("商品编号", "条码", "中单位条码")), ("/parties/template", ("电话", "银行账号", "税号"))):
+            ws = load_workbook(io.BytesIO(s.get(path))).active
+            for cell in ws[2]:
+                if cell.value in cols:
+                    self.assertEqual({ws.column_dimensions[cell.column_letter].number_format, ws.cell(3, cell.column).number_format}, {"@"}, cell.value)
+
+    def test_import_parties_with_every_column(self):
+        s = Shop()
+        s.post("/salespeople", dict(name="小周"))
+        head = ("名称*", "联系人", "电话", "分类", "等级", "业务员", "送货地址", "税号", "发票抬头", "开票地址", "开票电话", "开户行", "账户名称", "银行账号", "电子邮箱")
+        raw = book(head, ("城东食堂", "刘师傅", "13900000000", "学校", "A 级", "小周", "城东路 8 号后门", "91330000MA0000000X", "城东食堂", "城东路 8 号", "0571-1", "农行城东支行", "城东食堂", "6222", "a@example.com"),
+                   ("散户张三",))
+        self.assertEqual(s.call("POST", "/parties/import?kind=customer", content=raw), {"count": 2})
+        got = {r["name"]: r for r in s.get("/parties", kind="customer")["rows"]}
+        one = got["城东食堂"]
+        self.assertEqual(one["salesman_name"], "小周")
+        self.assertEqual(one["profile"], {
+            "group": "学校", "grade": "A 级", "addresses": [{"contact": "刘师傅", "phone": "13900000000", "address": "城东路 8 号后门", "default": True}],
+            "tax_id": "91330000MA0000000X", "invoice_title": "城东食堂", "invoice_address": "城东路 8 号", "invoice_phone": "0571-1",
+            "bank": "农行城东支行", "account_name": "城东食堂", "bank_account": "6222", "email": "a@example.com"})
+        options = {(r["kind"], r["name"]) for r in s.get("/directory")["rows"]}
+        self.assertLessEqual({("customer", "学校"), ("grade", "A 级")}, options)      # 列表上能按新分类筛选
+        self.assertEqual([r["name"] for r in s.get("/parties", kind="customer", group="学校")["rows"]], ["城东食堂"])
+        order = s.doc("sale_order", [(s.product("米"), 1, 5)], party=one["id"])
+        self.assertEqual(s.get(f"/docs/{order}")["address"], "城东路 8 号后门")
+
+    def test_import_parties_lists_every_mistake(self):
+        s = Shop()
+        s.post("/salespeople", dict(name="小周"))
+        twin = s.staff("sales")
+        rows("UPDATE member SET name='小周' WHERE account=$1", twin.account)
+        head = ("名称*", "业务员", "等级", "欠款额度")
+        bad = self.fails(s, "/parties/import?kind=customer", book(head, ("甲", "没有这人"), ("乙", "小周"), ("丙",)))
+        self.assertEqual([b[:5] for b in bad], ["第 2 行", "第 3 行"])
+        self.assertIn("没有叫“没有这人”的业务员", bad[0])
+        self.assertIn("不止一个", bad[1])
+        bad = self.fails(s, "/parties/import?kind=supplier", book(head, ("丁", "", "A 级")))
+        self.assertEqual(bad, ["第 2 行 供应商不用填等级，请清空这一列"])
+        clerk = s.staff("sales", perms=["customer.edit", "sale.view"])      # 没有改额度的权限，逐行指出，一个也不建
+        bad = self.fails(clerk, "/parties/import?kind=customer", book(head, ("戊", "", "", 100), ("己",), ("庚", "", "", 200)))
+        self.assertEqual(bad, ["第 2 行 你没有改欠款额度的权限", "第 4 行 你没有改欠款额度的权限"])
+        self.assertEqual(s.get("/parties", kind="customer", q="己")["count"], 0)
 
     def test_export_never_cuts_silently(self):
         async def read(page):

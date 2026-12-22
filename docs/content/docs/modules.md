@@ -37,7 +37,7 @@ type: docs
 | `erp/kit_sales.py` | 核对套餐版本、组成和价格，关联销售单上的整组商品 |
 | `erp/report_scope.py` | 按账套支持的字段确定明细仓库、制单职员和业务员，沿用货单的经手范围 |
 | `erp/exchange.py` | 会员用积分换商品、审核和作废 |
-| `erp/sheets.py` | Excel 模板、导入和导出 |
+| `erp/sheets.py` | Excel 模板、导入和导出。导入逐行调用保存商品、往来单位的同一段代码 |
 | `erp/profit_export.py` | 经营利润导出 Excel，复用经营利润报表口径与权限 |
 | `erp/auth.py` | 客户主站登录、注册、切换企业、加入码、员工管理、开通企业 |
 | `erp/ops_auth.py` | 运营后台独立认证、TOTP（RFC 6238，纯标准库）、角色权限矩阵（`admin`/`support`/`finance`/`release`）与 `staff_session` 会话管理 |

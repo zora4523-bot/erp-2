@@ -616,11 +616,15 @@ async def check_customer_name(w, body):
         raise Stop(409, "已经有同名的往来单位")
 
 
+def party_gate(w: Work, kind: str):
+    w.need(kind + ".edit")
+    if kind + "s" in w.scopes:
+        raise Stop(403, "往来单位范围受限，新增请联系有完整范围的职员")
+
+
 @route(router, "POST", "/parties")
 async def add_party(w: Work, body: PartyIn):
-    w.need(body.kind + ".edit")
-    if body.kind + "s" in w.scopes:
-        raise Stop(403, "往来单位范围受限，新增请联系有完整范围的职员")
+    party_gate(w, body.kind)
     await directory.check_person(w, body.salesman)
     if w.own and body.salesman not in (None, w.account):
         raise Stop(403, "不能指定其他人的客户")
