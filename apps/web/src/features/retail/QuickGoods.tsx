@@ -144,7 +144,7 @@ function QuickGoodsSheet({
           ? '按有权可见的已审零售销售小票统计，已扣退货；优先近 30 天净销量与频次'
           : mode === 'customer'
             ? '按当前客户有权可见的已审零售销售小票统计，已扣退货；优先近 30 天常购频次与净销量'
-            : '当前账套全部在售商品，显示所选仓库授权库存与当前客户零售价')
+            : '当前账套全部在售商品，显示当前客户零售价，库存按仓库授权显示')
 
   const statLabel = (r: Row & { pick?: PickStats }) => {
     const pk = r.pick
@@ -331,9 +331,9 @@ function QuickGoodsSheet({
               const effectivePrice = discounted
                 ? half(big(quote.price).times(rate).div(100), 4).toString()
                 : quote.price
-              const stockBig = big(r.stock)
-              const outOfStock = stockBig.lte(0)
-              const lowStock = !outOfStock && big(r.low_stock).gt(0) && stockBig.lt(r.low_stock)
+              const stockBig = r.stock == null ? null : big(r.stock)
+              const outOfStock = stockBig?.lte(0)
+              const lowStock = stockBig && !outOfStock && big(r.low_stock).gt(0) && stockBig.lt(r.low_stock)
               const stat = statLabel(r)
               const taps = picked[r.id] ?? 0
               const subText = [r.spec, r.code, !category ? r.category_name : ''].filter(Boolean).join(' · ')
@@ -375,9 +375,9 @@ function QuickGoodsSheet({
                         <small>批发价</small>
                       )}
                     </span>
-                    <span className={`qg-stock ${outOfStock ? 'bad-text' : lowStock ? 'qg-warn-text' : 'soft'}`}>
+                    {stockBig && <span className={`qg-stock ${outOfStock ? 'bad-text' : lowStock ? 'qg-warn-text' : 'soft'}`}>
                       库存 {packed(r.stock, r.unit, r.units)}
-                    </span>
+                    </span>}
                   </div>
                 </button>
               )

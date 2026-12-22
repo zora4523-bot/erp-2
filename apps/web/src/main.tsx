@@ -1,54 +1,61 @@
 import { QueryClientProvider } from '@tanstack/react-query'
-import { lazy, StrictMode, Suspense, useEffect } from 'react'
+import { lazy, Suspense, StrictMode, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router'
 import { client } from './api'
-import { businessPages, BusinessScreen } from './features/business-pages'
-import { Cash, Funds } from './pages/cash'
-import { DocView } from './pages/doc-view'
-import { Docs } from './pages/docs'
 import { Home } from './pages/home'
 import { Blocked, Choose, Login } from './pages/login'
-import { Parties, Party } from './pages/parties'
-import { PrintDoc, PrintStatement } from './pages/print'
-import { Products } from './pages/products'
+import { businessPages, BusinessScreen } from './features/business-pages'
+import { boot, Shown, Updates } from './update'
 import { changeServer, inApp, restoreSession, noBars, serverEditable, useUpgrade } from './native'
 import { Session, type Me } from './session'
 import { More, Shell } from './shell'
 import './style.css'
-import { boot, Shown, Updates } from './update'
 import { Empty, Loading, Overlays } from './ui'
 
 const Vendor = lazy(() => import('./pages/vendor').then(({ Vendor }) => ({ default: Vendor })))
-const Trade = lazy(() => import('./pages/reports').then(({ Trade }) => ({ default: Trade })))
-const Profit = lazy(() => import('./pages/reports').then(({ Profit }) => ({ default: Profit })))
-const Flow = lazy(() => import('./pages/reports').then(({ Flow }) => ({ default: Flow })))
-// 切换业务时只加载所需的页面，保留导航和当前登录状态。
-function screenPage(load: () => Promise<{ default: () => React.JSX.Element }>) {
-  const Page = lazy(load)
-  return function DeferredPage() {
-    return <Suspense fallback={<Loading />}><Page /></Suspense>
-  }
-}
-const Moves = screenPage(() => import('./pages/stock').then(m => ({ default: m.Moves })))
-const Stock = screenPage(() => import('./pages/stock').then(m => ({ default: m.Stock })))
-const Logs = screenPage(() => import('./pages/manage').then(m => ({ default: m.Logs })))
-const Members = screenPage(() => import('./pages/manage').then(m => ({ default: m.Members })))
-const Settings = screenPage(() => import('./pages/manage').then(m => ({ default: m.Settings })))
-const DocEdit = screenPage(() => import('./pages/doc-edit').then(m => ({ default: m.DocEdit })))
+const Balances = lazy(() => import('./pages/balances'))
+const Cash = lazy(() => import('./pages/cash').then((m) => ({ default: m.Cash })))
+const Funds = lazy(() => import('./pages/cash').then((m) => ({ default: m.Funds })))
+const DocEdit = lazy(() => import('./pages/doc-edit').then((m) => ({ default: m.DocEdit })))
+const DocView = lazy(() => import('./pages/doc-view').then((m) => ({ default: m.DocView })))
+const Docs = lazy(() => import('./pages/docs').then((m) => ({ default: m.Docs })))
+const Logs = lazy(() => import('./pages/manage').then((m) => ({ default: m.Logs })))
+const Members = lazy(() => import('./pages/manage').then((m) => ({ default: m.Members })))
+const Settings = lazy(() => import('./pages/manage').then((m) => ({ default: m.Settings })))
+const Parties = lazy(() => import('./pages/parties').then((m) => ({ default: m.Parties })))
+const Party = lazy(() => import('./pages/parties').then((m) => ({ default: m.Party })))
+const Products = lazy(() => import('./pages/products').then((m) => ({ default: m.Products })))
+const Flow = lazy(() => import('./pages/reports').then((m) => ({ default: m.Flow })))
+const Profit = lazy(() => import('./pages/reports').then((m) => ({ default: m.Profit })))
+const Trade = lazy(() => import('./pages/reports').then((m) => ({ default: m.Trade })))
+const Moves = lazy(() => import('./pages/stock').then((m) => ({ default: m.Moves })))
+const Stock = lazy(() => import('./pages/stock').then((m) => ({ default: m.Stock })))
+const PrintDoc = lazy(() => import('./pages/print').then((m) => ({ default: m.PrintDoc })))
+const PrintStatement = lazy(() => import('./pages/print').then((m) => ({ default: m.PrintStatement })))
+const Organization = lazy(() => import('./pages/organization'))
+const Numbering = lazy(() => import('./pages/numbering'))
+const Labels = lazy(() => import('./pages/labels'))
+const Devices = lazy(() => import('./pages/devices'))
+const Vouchers = lazy(() => import('./pages/vouchers'))
+const Tracking = lazy(() => import('./pages/tracking'))
+const Portal = lazy(() => import('./pages/portal'))
 
 function App() {
+  const { pathname } = useLocation()
   const need = useUpgrade()
   if (need !== null) return <Upgrade need={need} />
-  // Shown 和真正的那一页一起画：正在试的新页面一画就崩，就不会记住它
-  return <Session>{(me) => <><Shown />{screen(me)}</>}</Session>
+  return (
+    <Session>
+      {(me) => <><Shown /><Suspense fallback={<Loading full />}><Screen me={me} path={pathname} /></Suspense></>}
+    </Session>
+  )
 }
 
-/** 登录状态定下来以后画哪一页 */
-function screen(me: Me | null) {
+function Screen({ me, path: pathname }: { me: Me | null; path: string }) {
   if (!me) return <Login />
-  if (me.account.vendor && (!me.company || location.pathname.startsWith('/vendor'))) return <Routes><Route path="/vendor" element={<Suspense fallback={<Loading />}><Vendor me={me} /></Suspense>} /><Route path="*" element={<Navigate to="/vendor" replace />} /></Routes>
-  if (location.pathname === '/choose') return <Choose me={me} />
+  if (pathname === '/choose') return <Choose me={me} />
+  if (me.account.vendor && (!me.company || pathname.startsWith('/vendor'))) return <Routes><Route path="/vendor" element={<Vendor me={me} />} /><Route path="*" element={<Navigate to="/vendor" replace />} /></Routes>
   if (me.blocked) return <Blocked me={me} />
   if (!me.company) return <Choose me={me} />
   return (
@@ -56,6 +63,12 @@ function screen(me: Me | null) {
       <Route path="/print/doc/:id" element={<PrintDoc />} />
       <Route path="/print/statement/:id" element={<PrintStatement />} />
       <Route element={<Shell />}>
+        {['messages', 'pair', 'books', 'service'].map((p) => <Route key={p} path={'/' + p} element={<Portal />} />)}
+        <Route path="/directory" element={<Organization key="directory" />} />
+        <Route path="/organization" element={<Organization key="organization" />} />
+        <Route path="/numbering" element={<Numbering />} />
+        <Route path="/devices" element={<Devices />} />
+        <Route path="/labels" element={<Labels />} />
         <Route index element={<Home />} />
         <Route path="/docs/:type" element={<Docs />} />
         <Route path="/docs/:type/new" element={<DocEdit />} />
@@ -64,14 +77,19 @@ function screen(me: Me | null) {
         <Route path="/products" element={<Products />} />
         <Route path="/parties/:kind" element={<Parties />} />
         <Route path="/party/:id" element={<Party />} />
+        <Route path="/opening" element={<Navigate to="/docs/stock_in/new?reason=opening" replace />} />
         <Route path="/stock" element={<Stock />} />
+        <Route path="/stock/lots" element={<Tracking />} />
+        <Route path="/stock/serials" element={<Tracking />} />
         <Route path="/stock/moves" element={<Moves />} />
+        <Route path="/vouchers" element={<Vouchers />} />
+        <Route path="/balances" element={<Balances />} />
         <Route path="/cash" element={<Cash />} />
         <Route path="/funds" element={<Funds />} />
-        <Route path="/reports/sales" element={<Suspense fallback={<Loading />}><Trade side="sales" /></Suspense>} />
-        <Route path="/reports/purchases" element={<Suspense fallback={<Loading />}><Trade side="purchases" /></Suspense>} />
-        <Route path="/reports/profit" element={<Suspense fallback={<Loading />}><Profit /></Suspense>} />
-        <Route path="/reports/flow" element={<Suspense fallback={<Loading />}><Flow /></Suspense>} />
+        <Route path="/reports/sales" element={<Trade side="sales" />} />
+        <Route path="/reports/purchases" element={<Trade side="purchases" />} />
+        <Route path="/reports/profit" element={<Profit />} />
+        <Route path="/reports/flow" element={<Flow />} />
         <Route path="/members" element={<Members />} />
         <Route path="/settings" element={<Settings />} />
         <Route path="/logs" element={<Logs />} />

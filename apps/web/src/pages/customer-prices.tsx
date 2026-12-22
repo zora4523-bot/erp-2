@@ -15,10 +15,9 @@ const SOURCE_LABEL: Record<string, [string, string]> = {
 }
 
 export default function CustomerPrices() {
-  const { can, own, company } = useMe()
-  const hasWh = company.warehouses === null || company.warehouses.length > 0
-  const canManage = can('customer.edit') && can('price.edit') && !own && company.warehouses === null
-  const canLookup = (can('sale.edit') || can('sale.view') || can('customer.edit')) && hasWh
+  const { can, whole, hasWarehouse } = useMe()
+  const canManage = can('customer.edit') && can('price.edit') && whole
+  const canLookup = (can('sale.edit') || can('sale.view') || can('customer.edit')) && hasWarehouse
 
   if (!canManage && !canLookup) {
     return (

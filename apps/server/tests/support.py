@@ -129,6 +129,11 @@ class Shop(Client):
         body["lines"] = [x if isinstance(x, dict) else {"product": x[0], "qty": str(x[1]), "price": str(x[2]) if len(x) > 2 else "0"} for x in lines]
         return (who or self).post("/docs", body)["id"]
 
+    def exchange(self, party, product, qty=1, points="1", **kw):
+        body = dict(key=uuid.uuid4().hex, party=party, warehouse=self.wh, approve=True,
+                    lines=[dict(product=product, qty=qty, unit_points=points)], **kw)
+        return self.post("/exchanges", body)["id"]
+
     def cash(self, type, amount, party=None, fund="现金", who=None, **kw):
         funds = kw.pop("funds", None) or ([{"fund": self.funds[fund], "amount": str(amount)}] if amount else [])
         return (who or self).post("/cash", {"key": uuid.uuid4().hex, "type": type, "party": party, "funds": funds, **kw})["id"]
@@ -162,25 +167,56 @@ def rows(sql, *args, db_name="biz0"):
 
 
 CHECKS = {
-    "库存 = 流水合计": "SELECT s.product, s.warehouse, s.qty, coalesce(m.q, 0) FROM stock s LEFT JOIN (SELECT product, warehouse, sum(qty) q FROM stock_move WHERE company = $1 GROUP BY 1, 2) m USING (product, warehouse) WHERE s.company = $1 AND s.qty <> coalesce(m.q, 0)",
-    "成本账 = 流水合计": "SELECT c.product, c.qty, c.value, m.q, m.v FROM product_cost c LEFT JOIN (SELECT product, sum(qty) q, sum(cost) v FROM stock_move WHERE company = $1 GROUP BY 1) m USING (product) WHERE c.company = $1 AND (c.qty <> coalesce(m.q, 0) OR c.value <> coalesce(m.v, 0))",
-    "成本账数量 = 各仓合计": "SELECT c.product, c.qty, s.q FROM product_cost c LEFT JOIN (SELECT product, sum(qty) q FROM stock WHERE company = $1 GROUP BY 1) s USING (product) WHERE c.company = $1 AND c.qty <> coalesce(s.q, 0)",
+    "小票有效积分 = 会员流水": """SELECT t.edition,t.doc,t.points,coalesce(m.points,0) FROM retail_ticket t
+        JOIN doc d ON (d.company,d.edition,d.id)=(t.company,t.edition,t.doc)
+        LEFT JOIN (SELECT edition,party,doc,sum(points) AS points FROM wallet_move
+                   WHERE company=$1 AND doc IS NOT NULL GROUP BY 1,2,3) m
+          ON (m.edition,m.party,m.doc)=(t.edition,t.party,t.doc)
+        WHERE t.company=$1 AND coalesce(m.points,0) <> CASE WHEN d.status='done' THEN t.points ELSE 0 END""",
+    "库存 = 流水合计": "SELECT s.product, s.warehouse, s.qty, coalesce(m.q, 0) FROM stock s LEFT JOIN (SELECT edition, product, warehouse, sum(qty) q FROM stock_move WHERE company = $1 GROUP BY 1, 2, 3) m USING (edition, product, warehouse) WHERE s.company = $1 AND s.qty <> coalesce(m.q, 0)",
+    "成本账 = 流水合计": "SELECT c.product, c.qty, c.value, m.q, m.v FROM product_cost c LEFT JOIN (SELECT edition, product, sum(qty) q, sum(cost) v FROM stock_move WHERE company = $1 GROUP BY 1, 2) m USING (edition, product) WHERE c.company = $1 AND (c.qty <> coalesce(m.q, 0) OR c.value <> coalesce(m.v, 0))",
+    "成本账数量 = 各仓合计": "SELECT c.product, c.qty, s.q FROM product_cost c LEFT JOIN (SELECT edition, product, sum(qty) q FROM stock WHERE company = $1 GROUP BY 1, 2) s USING (edition, product) WHERE c.company = $1 AND c.qty <> coalesce(s.q, 0)",
     "没货时金额为 0": "SELECT * FROM product_cost WHERE company = $1 AND ((qty = 0 AND value <> 0) OR (qty > 0 AND value < 0))",
-    "往来余额 = 流水合计": "SELECT p.id, p.balance, m.a FROM party p LEFT JOIN (SELECT party, sum(amount) a FROM party_move WHERE company = $1 GROUP BY 1) m ON m.party = p.id WHERE p.company = $1 AND p.balance <> coalesce(m.a, 0)",
-    "账户余额 = 流水合计": "SELECT f.id, f.balance, m.a FROM fund f LEFT JOIN (SELECT fund, sum(amount) a FROM fund_move WHERE company = $1 GROUP BY 1) m ON m.fund = f.id WHERE f.company = $1 AND f.balance <> coalesce(m.a, 0)",
-    "已结 = 核销合计": "SELECT d.id, d.settled, a.s FROM doc d LEFT JOIN (SELECT doc, sum(amount) s FROM alloc WHERE company = $1 GROUP BY 1) a ON a.doc = d.id WHERE d.company = $1 AND d.settled <> coalesce(a.s, 0)",
-    "收付款已用 = 核销净额": """SELECT c.id, c.used, x.s FROM cash c LEFT JOIN (SELECT a.cash, sum(a.amount * CASE WHEN d.type IN ('sale_return', 'purchase_return') THEN -1 ELSE 1 END * CASE WHEN k.type IN ('refund', 'pay_back') THEN -1 ELSE 1 END) s
-        FROM alloc a JOIN doc d ON d.company = a.company AND d.id = a.doc JOIN cash k ON k.company = a.company AND k.id = a.cash WHERE a.company = $1 GROUP BY 1) x ON x.cash = c.id WHERE c.company = $1 AND c.used <> coalesce(x.s, 0)""",
+    "往来余额 = 流水合计": "SELECT p.id, p.balance, m.a FROM party p LEFT JOIN (SELECT edition, party, sum(amount) a FROM party_move WHERE company = $1 GROUP BY 1, 2) m ON m.party = p.id AND m.edition = p.edition WHERE p.company = $1 AND p.balance <> coalesce(m.a, 0)",
+    "账户余额 = 流水合计": "SELECT f.id, f.balance, m.a FROM fund f LEFT JOIN (SELECT edition, fund, sum(amount) a FROM fund_move WHERE company = $1 GROUP BY 1, 2) m ON m.fund = f.id AND m.edition = f.edition WHERE f.company = $1 AND f.balance <> coalesce(m.a, 0)",
+    "已结 = 核销合计": "SELECT d.id, d.settled, a.s FROM doc d LEFT JOIN (SELECT edition, doc, sum(amount) s FROM alloc WHERE company = $1 GROUP BY 1, 2) a ON a.doc = d.id AND a.edition = d.edition WHERE d.company = $1 AND d.settled <> coalesce(a.s, 0)",
+    # 按单据方向先汇总核销额，收退款符号只取一次。新库缺少统计信息时也不必先交叉连接整批单、款。
+    "收付款已用 = 核销净额": """SELECT * FROM (
+        SELECT c.id, c.used, coalesce(x.net,0) * CASE WHEN c.type IN ('refund','pay_back') THEN -1 ELSE 1 END AS applied
+        FROM cash c LEFT JOIN (
+            SELECT a.edition, a.cash, sum(CASE WHEN d.type IN ('sale_return','purchase_return') THEN -a.amount ELSE a.amount END) AS net
+            FROM alloc a JOIN doc d ON (d.company,d.edition,d.id)=(a.company,a.edition,a.doc)
+            WHERE a.company=$1 GROUP BY a.edition,a.cash
+        ) x ON x.cash=c.id AND x.edition=c.edition WHERE c.company=$1
+    ) amounts WHERE used<>applied""",
     "往来余额 = 未结单据 − 没用完的钱": """SELECT p.id, p.balance, coalesce(d.s, 0) - coalesce(c.s, 0) AS want FROM party p
-        LEFT JOIN (SELECT party, sum((total - settled) * CASE WHEN type IN ('sale_return', 'purchase_return') THEN -1 ELSE 1 END) s FROM doc WHERE company = $1 AND status = 'done' AND type IN ('sale', 'sale_return', 'purchase', 'purchase_return', 'debt') GROUP BY 1) d ON d.party = p.id
-        LEFT JOIN (SELECT party, sum((amount + discount - used) * CASE WHEN type IN ('refund', 'pay_back') THEN -1 ELSE 1 END) s FROM cash WHERE company = $1 AND status = 'done' GROUP BY 1) c ON c.party = p.id
+        LEFT JOIN (SELECT edition, party, sum((total - settled) * CASE WHEN type IN ('sale_return', 'purchase_return') THEN -1 ELSE 1 END) s FROM doc WHERE company = $1 AND status = 'done' AND type IN ('sale', 'sale_return', 'purchase', 'purchase_return', 'debt') GROUP BY 1, 2) d ON d.party = p.id AND d.edition = p.edition
+        LEFT JOIN (SELECT edition, party, sum((amount + discount - used) * CASE WHEN type IN ('refund', 'pay_back') THEN -1 ELSE 1 END) s FROM cash WHERE company = $1 AND status = 'done' GROUP BY 1, 2) c ON c.party = p.id AND c.edition = p.edition
         WHERE p.company = $1 AND p.balance <> coalesce(d.s, 0) - coalesce(c.s, 0)""",
     "停用的资料没有余额和库存": """SELECT '往来', id::text FROM party WHERE company = $1 AND NOT active AND balance <> 0 UNION ALL SELECT '账户', id::text FROM fund WHERE company = $1 AND NOT active AND balance <> 0
-        UNION ALL SELECT '商品', p.id::text FROM product p JOIN stock s ON s.company = p.company AND s.product = p.id WHERE p.company = $1 AND NOT p.active AND s.qty <> 0""",
-    "单据分摊 = 合计": "SELECT d.id, d.total, sum(l.net) FROM doc d JOIN doc_line l ON l.company = d.company AND l.doc = d.id WHERE d.company = $1 AND d.status = 'done' AND d.type IN ('sale', 'sale_return', 'purchase', 'purchase_return') GROUP BY d.id, d.total HAVING sum(l.net) <> d.total",
-    "单据成本 = 行成本合计": "SELECT d.id, d.cost, sum(l.cost) FROM doc d JOIN doc_line l ON l.company = d.company AND l.doc = d.id WHERE d.company = $1 AND d.type <> 'transfer' GROUP BY d.id, d.cost HAVING sum(l.cost) <> d.cost",
-    "原单已处理数 = 后续单合计": """SELECT l.doc, l.n, l.done, x.q FROM doc_line l LEFT JOIN (SELECT d.src, c.src_line, sum(c.base) q FROM doc d JOIN doc_line c ON c.company = d.company AND c.doc = d.id WHERE d.company = $1 AND d.status = 'done' AND c.src_line IS NOT NULL GROUP BY 1, 2) x
-        ON x.src = l.doc AND x.src_line = l.n WHERE l.company = $1 AND l.done <> coalesce(x.q, 0)""",
+        UNION ALL SELECT '商品', p.id::text FROM product p JOIN stock s ON s.company = p.company AND s.edition = p.edition AND s.product = p.id WHERE p.company = $1 AND NOT p.active AND s.qty <> 0""",
+    "单据分摊 = 合计": "SELECT d.id, d.total, sum(l.net) FROM doc d JOIN doc_line l ON l.company = d.company AND l.edition = d.edition AND l.doc = d.id WHERE d.company = $1 AND d.status = 'done' AND d.type IN ('sale', 'sale_return', 'purchase', 'purchase_return') GROUP BY d.edition,d.id, d.total HAVING sum(l.net) <> d.total",
+    "单据成本 = 行成本合计": "SELECT d.id, d.cost, sum(l.cost) FROM doc d JOIN doc_line l ON l.company = d.company AND l.edition = d.edition AND l.doc = d.id WHERE d.company = $1 AND d.type <> 'transfer' AND NOT l.output GROUP BY d.edition,d.id, d.cost HAVING sum(l.cost) <> d.cost",
+    "变换单产出成本 = 投入成本": """SELECT d.id,d.cost,sum(l.cost) FILTER (WHERE l.output) FROM doc d JOIN doc_line l ON l.company=d.company AND l.edition=d.edition AND l.doc=d.id
+        WHERE d.company=$1 AND d.type IN ('assemble','disassemble') GROUP BY d.edition,d.id,d.cost HAVING sum(l.cost) FILTER (WHERE l.output) IS DISTINCT FROM d.cost""",
+    "批次和副数量 = 追溯流水": """SELECT s.product, s.warehouse,s.batch FROM trace_stock s LEFT JOIN
+        (SELECT edition,product,warehouse,batch,sum(qty) q,sum(secondary) z FROM trace_move WHERE company=$1 GROUP BY 1,2,3,4) t
+        USING(edition,product,warehouse,batch) WHERE s.company=$1 AND (s.qty,s.secondary)<>(coalesce(t.q,0),coalesce(t.z,0))""",
+    "批号库存 = 各仓库存": """SELECT s.edition, s.product, s.warehouse FROM stock s LEFT JOIN
+        (SELECT edition,product,warehouse,sum(qty) q FROM trace_stock WHERE company=$1 GROUP BY 1,2,3) t
+        USING(edition,product,warehouse) JOIN product p ON (s.company,s.edition,s.product)=(p.company,p.edition,p.id)
+        WHERE s.company=$1 AND p.batched AND s.qty<>coalesce(t.q,0)""",
+    "串码在库数 = 各仓库存": """SELECT s.edition,s.product,s.warehouse FROM stock s LEFT JOIN
+        (SELECT h.edition,h.product,h.warehouse,count(*) q FROM serial_card c JOIN serial_step h ON
+         (c.company,c.edition,c.step)=(h.company,h.edition,h.id) WHERE c.company=$1 AND h.state='in' GROUP BY 1,2,3) t
+        USING(edition,product,warehouse) JOIN product p ON (s.company,s.edition,s.product)=(p.company,p.edition,p.id)
+        WHERE s.company=$1 AND p.serialized AND s.qty<>coalesce(t.q,0)""",
+    "客户储值及积分 = 逐笔流水": """SELECT * FROM (
+        SELECT edition,party,id,balance,score,sum(delta) OVER w AS val,sum(points) OVER w AS pts
+        FROM wallet_move WHERE company=$1 WINDOW w AS (PARTITION BY edition,party ORDER BY id)) t
+        WHERE (balance,score)<>(val,pts)""",
+    "原单已处理数 = 后续单合计": """SELECT l.doc, l.n, l.done, x.q FROM doc_line l LEFT JOIN (SELECT d.edition, d.src, c.src_line, sum(c.base) q FROM doc d JOIN doc_line c ON c.company = d.company AND c.edition = d.edition AND c.doc = d.id WHERE d.company = $1 AND d.status = 'done' AND c.src_line IS NOT NULL GROUP BY 1, 2, 3) x
+        ON x.edition = l.edition AND x.src = l.doc AND x.src_line = l.n WHERE l.company = $1 AND l.done <> coalesce(x.q, 0)""",
 }
 
 

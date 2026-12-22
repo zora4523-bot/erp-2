@@ -8,7 +8,7 @@ import { normalizeFilters, type ActivityResponse } from './model'
 import './sales-activity.css'
 
 export default function SalesActivity({ params }: { params: Params }) {
-  const { today, cost, own, can, company } = useMe()
+  const { today, cost, can, whole } = useMe()
   const small = useNarrow()
   const { filters, unfiltered, key } = normalizeFilters(params, today)
   const [open, setOpen] = useState(true)
@@ -22,7 +22,7 @@ export default function SalesActivity({ params }: { params: Params }) {
   const noExport = busy || data.isPending || data.isFetching || !d || !!data.error
 
   const hasCost = cost && d?.cost != null && d?.profit != null
-  const fullOverview = !own && company.warehouses === null && cost && can('report.view') && can('cash.view')
+  const fullOverview = whole && cost && can('report.view') && can('cash.view')
   const ov = fullOverview && unfiltered ? (d?.overview ?? null) : null
 
   const columns: Column[] = [

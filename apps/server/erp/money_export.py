@@ -1,6 +1,7 @@
 """收付款/收支、资金流水、资金账户导出 Excel。复用 money 查询与权限，不另改记账。"""
 import datetime as dt
 from decimal import Decimal
+from typing import Literal
 
 from fastapi import APIRouter, Response
 
@@ -52,7 +53,7 @@ def _title(w: Work) -> str:
 
 def _full_fund_scope(w: Work) -> bool:
     """仅全数据范围允许列示账户余额；仅本人等部分范围不输出余额，防止倒推他人流水或全局余额。"""
-    return not w.own and not getattr(w, "scopes", {})
+    return not money.limited_accounts(w)
 
 
 def _period_label(since: dt.date | None, until: dt.date | None) -> str:
@@ -220,6 +221,11 @@ async def export_cash(
 async def export_fund_moves(
     w: Work,
     fund: int | None = None,
+    item: int | None = None,
+    party: int | None = None,
+    account: int | None = None,
+    kind: str = "",
+    direction: Literal["", "in", "out"] = "",
     since: dt.date | None = None,
     until: dt.date | None = None,
 ):
@@ -233,7 +239,10 @@ async def export_fund_moves(
 
     async def read(page: int):
         nonlocal first
-        res = await money.fund_moves(w, fund=fund, since=since, until=until, page=page, size=PAGE_SIZE)
+        res = await money.fund_moves(
+            w, fund=fund, item=item, party=party, account=account, kind=kind, direction=direction,
+            since=since, until=until, page=page, size=PAGE_SIZE,
+        )
         if first is None:
             first = res
         return res
@@ -279,7 +288,7 @@ async def export_fund_moves(
     if fund is None:
         parts.append("全部账户汇总不含账户互转与期初余额")
     if not show_balance:
-        parts.append("仅本人范围，不列示账户余额")
+        parts.append("仅本人范围，不列示账户余额" if w.own else "仅授权范围，不列示账户余额")
     return await sheets.sheet("资金流水", head, out_rows, "　".join(parts))
 
 
@@ -307,5 +316,6 @@ async def export_funds(w: Work):
         out_rows = [[r["name"], "是" if r["is_default"] else "", "在用" if r["active"] else "已停用", r["note"] or ""] for r in rows]
         if rows:
             out_rows.append(["合计", f"共 {len(rows)} 个（在用 {active_count} 个）", "", ""])
-        note = f"资金账户　{_title(w)}　共 {len(rows)} 个账户（在用 {active_count} 个）　仅本人范围，不列示账户余额"
+        scope = "仅本人范围" if w.own else "仅授权范围"
+        note = f"资金账户　{_title(w)}　共 {len(rows)} 个账户（在用 {active_count} 个）　{scope}，不列示账户余额"
     return await sheets.sheet("资金账户", head, out_rows, note)

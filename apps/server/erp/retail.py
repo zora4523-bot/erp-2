@@ -7,6 +7,7 @@ from fastapi import APIRouter, Query, Response
 
 from .auth import route
 from .db import Args, Work
+from .report_scope import DOC_HANDLERS, MEMBERS, person_filter
 from .rules import ZERO, Stop
 
 router = APIRouter(prefix="/api/retail")
@@ -64,15 +65,18 @@ async def tickets(
     if party is not None:
         where.append(f"d.party = {a(party)}")
     if maker is not None:
-        where.append(f"d.maker = {a(maker)}")
+        where.append(person_filter(a, "d.maker", maker))
     if fund is not None:
         where.append(f"d.paid_fund = {a(fund)}")
     if since:
         where.append(f"d.date >= {a(since)}")
     if until:
         where.append(f"d.date <= {a(until)}")
+    source = "LEFT JOIN doc src ON src.id = d.src"
     if w.own:
-        where.append(f"{a(w.account)} IN (d.maker, d.salesman)")
+        me = a(w.account)
+        where.append(f"{me} IN ({DOC_HANDLERS})")
+        source += f" AND {me} IN (src.maker,src.prepared_by,src.salesman)"
     if w.warehouses is not None:
         where.append(f"d.warehouse = ANY({a(w.warehouses)}::bigint[])")
 
@@ -128,7 +132,7 @@ async def tickets(
         joins = (
             "FROM retail_ticket t JOIN doc d ON d.id = t.doc "
             "JOIN doc_line l ON l.doc = d.id JOIN product g ON g.id = l.product "
-            "LEFT JOIN party p ON p.id = d.party LEFT JOIN doc src ON src.id = d.src"
+            f"LEFT JOIN party p ON p.id = d.party {source}"
         )
         sums = await w.db.fetchrow(
             f"""SELECT count(*) AS count, count(DISTINCT d.id) AS tickets,
@@ -145,9 +149,9 @@ async def tickets(
         )
         rows = await w.db.fetch(
             f"""SELECT d.id AS doc, l.n, d.no, t.kind, d.date, d.status,
-                d.party, p.name AS party_name, coalesce(p.is_default, false) AS walkin,
+                d.party, p.name AS party_name, coalesce(p.walkin, false) AS walkin,
                 d.warehouse, wh.name AS warehouse_name, d.maker, m.name AS maker_name,
-                d.paid_fund, f.name AS paid_fund_name, d.src, src.no AS src_no, d.note AS doc_note, d.created_at,
+                d.paid_fund, f.name AS paid_fund_name, src.id AS src, src.no AS src_no, d.note AS doc_note, d.created_at,
                 l.product, g.code, g.barcode, l.name, l.spec, g.category, c.name AS category_name, g.brand,
                 l.unit, g.unit AS base_unit, l.factor,
                 l.qty, l.base, l.done,
@@ -165,9 +169,9 @@ async def tickets(
                 LEFT JOIN category c ON c.id = g.category
                 LEFT JOIN party p ON p.id = d.party
                 LEFT JOIN warehouse wh ON wh.id = d.warehouse
-                LEFT JOIN member m ON m.account = d.maker
+                LEFT JOIN {MEMBERS} m ON m.account = d.maker
                 LEFT JOIN fund f ON f.id = d.paid_fund
-                LEFT JOIN doc src ON src.id = d.src
+                {source}
                 ORDER BY d.date DESC, d.id DESC, l.n ASC""",
             *a.values,
         )
@@ -189,7 +193,7 @@ async def tickets(
 
     joins = (
         "FROM retail_ticket t JOIN doc d ON d.id = t.doc "
-        "LEFT JOIN party p ON p.id = d.party LEFT JOIN doc src ON src.id = d.src"
+        f"LEFT JOIN party p ON p.id = d.party {source}"
     )
     sums = await w.db.fetchrow(
         f"""SELECT count(*) AS count, count(*) AS tickets,
@@ -208,10 +212,10 @@ async def tickets(
     )
     rows = await w.db.fetch(
         f"""SELECT d.id, d.no, t.kind, d.date, d.status, d.party, p.name AS party_name,
-            coalesce(p.is_default, false) AS walkin, d.warehouse, wh.name AS warehouse_name,
+            coalesce(p.walkin, false) AS walkin, d.warehouse, wh.name AS warehouse_name,
             d.maker, m.name AS maker_name, d.goods, d.discount, d.total, d.paid,
             {doc_cost_col_sql}
-            d.paid_fund, f.name AS paid_fund_name, t.points, d.src, src.no AS src_no,
+            d.paid_fund, f.name AS paid_fund_name, t.points, src.id AS src, src.no AS src_no,
             d.note, d.created_at, d.printed, x.brief, x.lines, x.qty, x.returned_qty,
             CASE WHEN t.kind = 'sale' AND d.status = 'done' THEN x.left_qty ELSE 0 END AS left_qty,
             (t.kind = 'sale' AND d.status = 'done' AND x.left_qty > 0) AS refundable
@@ -221,9 +225,9 @@ async def tickets(
             JOIN retail_ticket t ON t.doc = d.id
             LEFT JOIN party p ON p.id = d.party
             LEFT JOIN warehouse wh ON wh.id = d.warehouse
-            LEFT JOIN member m ON m.account = d.maker
+            LEFT JOIN {MEMBERS} m ON m.account = d.maker
             LEFT JOIN fund f ON f.id = d.paid_fund
-            LEFT JOIN doc src ON src.id = d.src
+            {source}
             LEFT JOIN LATERAL (
                 SELECT string_agg(l.name, '、' ORDER BY l.n) FILTER (WHERE l.n <= 3) AS brief,
                        count(*) AS lines, coalesce(sum(l.base), 0) AS qty,

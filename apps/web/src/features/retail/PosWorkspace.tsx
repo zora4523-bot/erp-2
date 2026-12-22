@@ -1,3 +1,4 @@
+import { OutboundTrace } from '../OutboundTrace'
 import { Scan } from '../../mobile'
 import { inApp, scope as serverScope, server } from '../../native'
 import { Link } from 'react-router'
@@ -37,6 +38,9 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
   const [prefs, setPrefs] = useState(() => readPreferences(scope))
   const [showPrefs, setShowPrefs] = useState(false)
   const [printOffer, setPrintOffer] = useState(false)
+  const priceDigits = me.settings.price_decimals ?? 4
+  const qtyDigits = me.settings.qty_decimals ?? 6
+  const addTax = me.settings.sale_tax === 'net' ? String(me.settings.sale_rate ?? 0) : '0'
   const homesQ = useGet('/warehouses')
   const fundsQ = useGet('/funds')
   const custsQ = useGet('/parties', { kind: 'customer', size: 50, hot: true })
@@ -47,7 +51,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
     [homesQ.data, me.company.warehouses],
   )
   const activeFunds: Row[] = useMemo(() => (fundsQ.data?.rows ?? []).filter((f: Row) => f.active), [fundsQ.data])
-  const walkin: Row | undefined = useMemo(
+  const defaultParty: Row | undefined = useMemo(
     () => (custsQ.data?.rows ?? []).find((p: Row) => p.is_default),
     [custsQ.data],
   )
@@ -92,8 +96,8 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
   }, [mine, warehouse])
 
   useEffect(() => {
-    if (!party && walkin) setParty({ id: walkin.id, name: walkin.name, walkin: !!walkin.is_default, level: walkin.level ?? 'retail' })
-  }, [walkin, party])
+    if (!party && defaultParty) setParty({ id: defaultParty.id, name: defaultParty.name, walkin: !!defaultParty.walkin, level: defaultParty.level ?? 'retail' })
+  }, [defaultParty, party])
 
   useEffect(() => {
     if (!fundsQ.data) return
@@ -120,7 +124,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
     if (!got.data || !party || lastParty.current === party.id) return
     lastParty.current = party.id
     const byId = Object.fromEntries((got.data.rows as Row[]).map((p) => [p.id, p]))
-    const ctx: PricingContext = { partyId: party.id, partyLevel: party.level, warehouseId: warehouse || null }
+    const ctx: PricingContext = { priceDigits, partyId: party.id, partyLevel: party.level, warehouseId: warehouse || null }
     setLines((all) => all.map((l) => {
       if (l.kit || l.touched || l.gift || !byId[l.product]) return l
       const q = priceResolver(byId[l.product], l.unit, ctx)
@@ -130,9 +134,9 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
 
   const canCheckout = canApproveSale(me)
   const canPrice = me.can('price.edit')
-  const pricingCtx: PricingContext = { partyId: party?.id ?? null, partyLevel: party?.level, warehouseId: warehouse || null }
+  const pricingCtx: PricingContext = { priceDigits, partyId: party?.id ?? null, partyLevel: party?.level, warehouseId: warehouse || null }
 
-  const sums = lines.map(lineAmount)
+  const sums = lines.map((l) => lineAmount(l, addTax))
   const goods = sums.reduce((a, b) => a.plus(b), big(0))
   const maxRound = roundDownDiscount(goods)
   const discBig = big(discount)
@@ -146,18 +150,21 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
     const f = unitFactor(info[l.product], l.unit)
     needByProduct[l.product] = (needByProduct[l.product] ?? big(0)).plus(big(l.qty).times(f))
   }
-  const lacks = (l: CartLine) => !!info[l.product] && needByProduct[l.product].gt(big(info[l.product].stock))
+  const lacks = (l: CartLine) => info[l.product]?.stock != null && needByProduct[l.product].gt(big(info[l.product].stock))
 
   const editLine = (id: string, patch: Partial<CartLine>) => {
     setLines((all) => all.map((l) => (l.uid === id ? { ...l, ...patch } : l)))
     setShortIds([])
   }
 
+  const trace = (line: CartLine) => <OutboundTrace line={line} product={info[line.product]} warehouse={warehouse}
+    factor={unitFactor(info[line.product], line.unit).toString()} lines={lines} apply={editLine} />
+
   const addProduct = (p: Row, unitName?: string) => {
     const unit = unitName ?? p.unit
     setSeen((s) => ({ ...s, [p.id]: p }))
     setShortIds([])
-    const found = live.current.find((l) => !l.kit && l.product === p.id && l.unit === unit && !l.gift)
+    const found = live.current.find((l) => !l.kit && l.product === p.id && l.unit === unit && !l.gift && !l.batch && !l.serials?.length && !l.secondary)
     if (found) {
       editLine(found.uid, { qty: plain(big(found.qty).plus(1).toString()) })
       return
@@ -230,7 +237,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
     const p = info[l.product]
     if (!p) return
     const quote = priceResolver(p, unit, pricingCtx)
-    editLine(l.uid, { unit, price: quote.price, rate: quote.rate ?? '100', touched: false })
+    editLine(l.uid, { unit, serials: undefined, secondary: undefined, price: quote.price, rate: quote.rate ?? '100', touched: false })
   }
 
   const clearCart = () => {
@@ -239,7 +246,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
     setNote('')
     setShortIds([])
     setKey(newKey())
-    setParty(walkin ? { id: walkin.id, name: walkin.name, walkin: true, level: walkin.level ?? 'retail' } : null)
+    setParty(defaultParty ? { id: defaultParty.id, name: defaultParty.name, walkin: !!defaultParty.walkin, level: defaultParty.level ?? 'retail' } : null)
     lastParty.current = null
     setPaidFund(resolveFund(activeFunds, prefs))
     if (prefs.autoFocusScan && !small) requestAnimationFrame(() => {
@@ -272,7 +279,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
       discount,
       paidFundId: paidFund,
       note,
-      lines: lines.map((l) => ({ product: l.product, unit: l.unit, qty: l.qty, price: l.price, rate: l.rate, gift: l.gift, touched: l.touched, kit: l.kit })),
+      lines: lines.map((l) => ({ product: l.product, unit: l.unit, qty: l.qty, price: l.price, rate: l.rate, gift: l.gift, touched: l.touched, kit: l.kit, batch: l.batch, serials: l.serials, secondary: l.secondary })),
     }
     if (!persistHolds([entry, ...holds])) return
     clearCart()
@@ -290,13 +297,13 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
     if (!h.partyId) throw new Error('挂单缺少原客户，无法取单')
     const original = await api<Row>('GET', `/parties/${h.partyId}`)
     if (!original.active || original.kind !== 'customer') throw new Error('原客户已不可用，挂单已保留')
-    const nextParty = { id: original.id, name: original.name, walkin: !!original.is_default, level: original.level ?? 'retail' }
+    const nextParty = { id: original.id, name: original.name, walkin: !!original.walkin, level: original.level ?? 'retail' }
 
     const pids = [...new Set(h.lines.map((l) => l.product))].join(',')
     const r = await api('GET', '/products' + query({ ids: pids, size: 500, warehouse: nextWh, party: nextParty?.id, kind: 'sale' }))
     const byId = Object.fromEntries((r.rows as Row[]).map((p) => [p.id, p]))
     const restored: CartLine[] = []
-    const ctx: PricingContext = { partyId: nextParty?.id ?? null, partyLevel: nextParty?.level, warehouseId: nextWh }
+    const ctx: PricingContext = { priceDigits, partyId: nextParty?.id ?? null, partyLevel: nextParty?.level, warehouseId: nextWh }
     let repriced = false
     for (const l of h.lines) {
       const p = byId[l.product]
@@ -313,6 +320,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
         spec: p.spec ?? '',
         unit,
         qty: l.qty,
+        batch: l.batch, serials: l.serials, secondary: l.secondary,
         price: l.kit || (canPrice && l.touched) ? l.price : quote.price,
         rate: l.kit || (canPrice && l.touched) ? l.rate : quote.rate ?? '100',
         kit: l.kit,
@@ -362,6 +370,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
         price: plain(l.price),
         rate: plain(l.rate || 100),
         gift: l.gift,
+        batch: l.batch, serials: l.serials, secondary: l.secondary || undefined,
       })),
       discount: discBig.gt(0) ? discBig.toFixed(2) : '0',
       paid: total.toFixed(2),
@@ -727,7 +736,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
       <span>{p.name}<small>{[p.spec, p.code].filter(Boolean).join(' · ')}</small></span>
       <span className="side-info">
         ¥{showPrice(priceResolver(p, p.unit, pricingCtx).price)}　
-        <span className={big(p.stock).lte(0) ? 'bad-text' : ''}>库存 {packed(p.stock, p.unit, p.units)}</span>
+        {p.stock != null && <span className={big(p.stock).lte(0) ? 'bad-text' : ''}>库存 {packed(p.stock, p.unit, p.units)}</span>}
       </span>
     </span>
   )
@@ -841,18 +850,19 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
                     <b>{i + 1}. {l.name}<small className="mute"> {l.spec}</small>{l.kit && <small className="sub">{l.kit.label}</small>}</b>
                     <span className="amount">{l.gift ? '赠品' : `¥${money(sums[i].toString())}`}</span>
                   </div>
-                  {info[l.product] && <div className="line mute"><small>库存 {packed(info[l.product].stock, info[l.product].unit, info[l.product].units)}</small></div>}
+                  {trace(l)}
+                  {info[l.product]?.stock != null && <div className="line mute"><small>库存 {packed(info[l.product].stock, info[l.product].unit, info[l.product].units)}</small></div>}
                   <div className="row">
                     <span className="stepper">
                       <button type="button" disabled={!!l.kit} aria-label="减少" onClick={() => editLine(l.uid, { qty: big(l.qty).gt(1) ? plain(big(l.qty).minus(1).toString()) : '1' })}><Minus size={15} /></button>
-                      <Num places={6} disabled={!!l.kit} aria-label="数量" value={l.qty} onChange={(qty) => editLine(l.uid, { qty })} />
+                      <Num places={qtyDigits} disabled={!!l.kit} aria-label="数量" value={l.qty} onChange={(qty) => editLine(l.uid, { qty })} />
                       <button type="button" disabled={!!l.kit} aria-label="增加" onClick={() => editLine(l.uid, { qty: plain(big(l.qty).plus(1).toString()) })}><Plus size={15} /></button>
                     </span>
                     {unitsOf(l).length > 1 ? <Pick disabled={!!l.kit} aria-label="单位" value={l.unit} onChange={(u) => changeUnit(l, u)} options={unitsOf(l).map((u) => [u, u])} /> : <span>{l.unit}</span>}
                     {!l.gift && big(l.rate).lt(100) && <small className="mute">{plain(l.rate)}%</small>}
-                    {!l.gift && <Num places={4} aria-label="单价" value={l.price} disabled={locked(l)} onChange={(price) => editLine(l.uid, { price, touched: true })} />}
+                    {!l.gift && <Num places={priceDigits} aria-label="单价" value={l.price} disabled={locked(l)} onChange={(price) => editLine(l.uid, { price, touched: true })} />}
                     <span className="push" />
-                    {canPrice && !l.kit && <button type="button" className="icon-btn" aria-label="赠品" style={l.gift ? { color: 'var(--main)' } : undefined} onClick={() => editLine(l.uid, { gift: !l.gift })}><Gift size={17} /></button>}
+                    {canPrice && me.settings.gifts !== false && !l.kit && <button type="button" className="icon-btn" aria-label="赠品" style={l.gift ? { color: 'var(--main)' } : undefined} onClick={() => editLine(l.uid, { gift: !l.gift })}><Gift size={17} /></button>}
                     <button type="button" className="icon-btn" aria-label={l.kit ? "移除整套" : "删除"} onClick={() => setLines(withoutItem(lines, l))}><Trash2 size={17} /></button>
                   </div>
                 </div>
@@ -879,24 +889,25 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
                       <td>{i + 1}</td>
                       <td>
                         {l.name}{l.kit && <span className="sub">{l.kit.label}</span>}{l.gift && <> <Badge tone="main">赠</Badge></>}
+                        {trace(l)}
                         <span className={`sub ${lacks(l) ? 'bad-text' : ''}`}>
-                          {[l.spec, info[l.product] && `库存 ${packed(info[l.product].stock, info[l.product].unit, info[l.product].units)}`].filter(Boolean).join(' · ')}
+                          {[l.spec, info[l.product]?.stock != null && `库存 ${packed(info[l.product].stock, info[l.product].unit, info[l.product].units)}`].filter(Boolean).join(' · ')}
                         </span>
                       </td>
                       <td className="r">
                         <span className="stepper">
                           <button type="button" disabled={!!l.kit} aria-label="减少" onClick={() => editLine(l.uid, { qty: big(l.qty).gt(1) ? plain(big(l.qty).minus(1).toString()) : '1' })}><Minus size={14} /></button>
-                          <Num places={6} disabled={!!l.kit} aria-label={`${l.name} 数量`} value={l.qty} onChange={(qty) => editLine(l.uid, { qty })} />
+                          <Num places={qtyDigits} disabled={!!l.kit} aria-label={`${l.name} 数量`} value={l.qty} onChange={(qty) => editLine(l.uid, { qty })} />
                           <button type="button" disabled={!!l.kit} aria-label="增加" onClick={() => editLine(l.uid, { qty: plain(big(l.qty).plus(1).toString()) })}><Plus size={14} /></button>
                         </span>
                       </td>
                       <td>{unitsOf(l).length > 1 ? <Pick disabled={!!l.kit} aria-label="单位" value={l.unit} onChange={(u) => changeUnit(l, u)} options={unitsOf(l).map((u) => [u, u])} /> : l.unit}</td>
-                      <td><Num places={4} aria-label={`${l.name} 单价`} value={l.gift ? '0' : l.price} disabled={l.gift || locked(l)} onChange={(price) => editLine(l.uid, { price, touched: true })} /></td>
+                      <td><Num places={priceDigits} aria-label={`${l.name} 单价`} value={l.gift ? '0' : l.price} disabled={l.gift || locked(l)} onChange={(price) => editLine(l.uid, { price, touched: true })} /></td>
                       {canPrice && <td><Num places={4} aria-label={`${l.name} 折扣`} value={l.rate} disabled={l.gift || locked(l)} onChange={(rate) => editLine(l.uid, { rate: big(rate).gt(100) ? '100' : rate })} /></td>}
                       <td className="r strong">{money(sums[i].toString())}</td>
                       <td>
                         <span className="row" style={{ flexWrap: 'nowrap', gap: 0 }}>
-                          {canPrice && !l.kit && <button type="button" className="icon-btn" title="赠品" aria-label="赠品" style={l.gift ? { color: 'var(--main)' } : undefined} onClick={() => editLine(l.uid, { gift: !l.gift })}><Gift size={15} /></button>}
+                          {canPrice && me.settings.gifts !== false && !l.kit && <button type="button" className="icon-btn" title="赠品" aria-label="赠品" style={l.gift ? { color: 'var(--main)' } : undefined} onClick={() => editLine(l.uid, { gift: !l.gift })}><Gift size={15} /></button>}
                           <button type="button" className="icon-btn" title={l.kit ? "移除整套" : "删除"} aria-label={l.kit ? `移除整套 ${l.kit.label}` : `删除 ${l.name}`} onClick={() => setLines(withoutItem(lines, l))}><Trash2 size={15} /></button>
                         </span>
                       </td>
@@ -927,8 +938,8 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
                   text={party?.name ?? ''}
                   placeholder="选择客户（默认散客）"
                   load={(q, more) => ['/parties', { kind: 'customer', q, size: more.size, hot: true }]}
-                  show={(r) => <span className="opt"><span>{r.name}<small>{r.phone}</small></span>{r.is_default && <Badge>散客</Badge>}</span>}
-                  onPick={(r) => setParty({ id: r.id, name: r.name, walkin: !!r.is_default, level: r.level ?? 'retail' })}
+                  show={(r) => <span className="opt"><span>{r.name}<small>{r.phone}</small></span>{r.walkin && <Badge>散客</Badge>}</span>}
+                  onPick={(r) => setParty({ id: r.id, name: r.name, walkin: !!r.walkin, level: r.level ?? 'retail' })}
                 />
               </Field>
             </div>
@@ -958,7 +969,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
           </div>
 
           <div className="retail-total">
-            <div className="sum-line"><span>货款合计</span><span className="n strong">¥{money(goods.toString())}</span></div>
+            <div className="sum-line"><span>货款合计{big(addTax).gt(0) && <small>（含税 {plain(addTax)}%）</small>}</span><span className="n strong">¥{money(goods.toString())}</span></div>
             <div className="sum-line" ref={discountBoxRef}>
               <span>
                 整单优惠
@@ -1011,7 +1022,7 @@ export function PosWorkspace({ priceResolver = resolveRetailPrice, onReturn }: P
                 <div className="retail-hold-row" key={h.id}>
                   <div>
                     <b>{h.savedAt || '挂单'} · {h.lines.length} 行商品</b>
-                    <span className="sub">约 ¥{money(holdTotal(h).toString())}{h.note ? ` · ${h.note}` : ''}</span>
+                    <span className="sub">约 ¥{money(holdTotal(h, addTax).toString())}{h.note ? ` · ${h.note}` : ''}</span>
                   </div>
                   <span className="row">
                     <button type="button" className="btn main tiny" disabled={resuming} onClick={() => resumeHold(h)}>取单</button>

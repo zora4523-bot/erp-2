@@ -15,7 +15,7 @@ android {
     defaultConfig {
         applicationId "com.erp2.app"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
+        versionCode 2
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionName webVersion
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"

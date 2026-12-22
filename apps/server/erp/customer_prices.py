@@ -10,7 +10,8 @@ from pydantic import BaseModel, Field
 
 from .auth import route
 from .db import Args, Work, plain
-from .rules import ZERO, Stop
+from .report_scope import SALES_STAFF
+from .rules import ZERO, Stop, unit_price
 
 router = APIRouter(prefix="/api/customer-prices")
 Page = Annotated[int, Query(ge=1, le=100000)]
@@ -41,7 +42,7 @@ def _party_mine(w: Work, p) -> bool:
 def manage_gate(w: Work):
     """全企业等级定价只允许具备 customer.edit 与 price.edit 且不限仓、不限本人的岗位维护。"""
     w.need("customer.edit", "price.edit")
-    if w.own or w.warehouses is not None or getattr(w, "scopes", {}):
+    if not w.whole:
         raise Stop(403, "客户等级定价是全企业价格表，你的范围只有一部分")
 
 
@@ -53,27 +54,18 @@ def lookup_gate(w: Work):
         raise Stop(403, "你还没有能用的仓库，不能查询客户适用价")
 
 
-def unit_price_of(p, u, field: str) -> Decimal:
-    """大单位没单独定价时，按基本单位价格乘换算倍数。"""
-    base = _dec(p[field])
-    if u is None:
-        return base
-    own = _dec(u[field])
-    return own if own > 0 else (base * _dec(u["factor"])).quantize(Q4, ROUND_HALF_UP)
-
-
-def default_sale_price(p, u, level: str) -> Decimal:
+def default_sale_price(p, u, level: str, digits: int) -> Decimal:
     first, second = ("retail_price", "trade_price") if level == "retail" else ("trade_price", "retail_price")
-    v = unit_price_of(p, u, first)
-    return v if v > 0 else unit_price_of(p, u, second)
+    v = unit_price(p, u, first, digits)
+    return v if v > 0 else unit_price(p, u, second, digits)
 
 
-def compute_tier_entry(base_price: Decimal, mode: str, p, u, factor: Decimal, level: str, tier_id: int, tier_name: str) -> dict:
+def compute_tier_entry(base_price: Decimal, mode: str, p, u, factor: Decimal, level: str, tier_id: int, tier_name: str, digits: int) -> dict:
     """将基本单位的等级指定价换算到目标单位，并按单价或折后单价生成 (price, rate)，避免重复打折。"""
     target = (base_price * factor).quantize(Q4, ROUND_HALF_UP)
-    ref = default_sale_price(p, u, level)
+    ref = default_sale_price(p, u, level, digits)
     min_base = _dec(p["min_price"])
-    min_unit = (min_base * factor).quantize(Q4, ROUND_HALF_UP) if min_base > 0 else ZERO
+    min_unit = min_base * factor
     price, rate, net = target, FULL, target
     if mode == "discounted" and ref > target:
         calc = (target * FULL / ref).quantize(Q4, ROUND_HALF_UP)
@@ -116,10 +108,10 @@ async def tier_prices_for_products(w: Work, party_id: int, products: list[dict])
         if rule is None:
             continue
         by_unit: dict[str, dict] = {}
-        base_entry = compute_tier_entry(rule["price"], rule["mode"], p, None, Decimal(1), party["level"], tier["id"], tier["name"])
+        base_entry = compute_tier_entry(rule["price"], rule["mode"], p, None, Decimal(1), party["level"], tier["id"], tier["name"], w.price_digits)
         by_unit[p["unit"]] = {k: base_entry[k] for k in ("price", "rate", "net", "mode", "tier", "tier_name")}
         for u in p.get("units") or []:
-            entry = compute_tier_entry(rule["price"], rule["mode"], p, u, _dec(u["factor"]), party["level"], tier["id"], tier["name"])
+            entry = compute_tier_entry(rule["price"], rule["mode"], p, u, _dec(u["factor"]), party["level"], tier["id"], tier["name"], w.price_digits)
             by_unit[u["name"]] = {k: entry[k] for k in ("price", "rate", "net", "mode", "tier", "tier_name")}
         out[p["id"]] = by_unit
     return out
@@ -136,12 +128,14 @@ async def tier_prices_for_doc(w: Work, party, goods: dict, units: dict) -> dict[
     if not rules:
         return {}
     out: dict[tuple[int, str], dict] = {}
+    by_product: dict[int, list] = {}
+    for (pid, name), u in units.items():
+        by_product.setdefault(pid, []).append((name, u))
     for pid, rule in rules.items():
         p = goods[pid]
-        out[(pid, p["unit"])] = compute_tier_entry(rule["price"], rule["mode"], p, None, Decimal(1), party["level"], tier["id"], tier["name"])
-        for (upid, uname), u in units.items():
-            if upid == pid:
-                out[(pid, uname)] = compute_tier_entry(rule["price"], rule["mode"], p, u, _dec(u["factor"]), party["level"], tier["id"], tier["name"])
+        out[(pid, p["unit"])] = compute_tier_entry(rule["price"], rule["mode"], p, None, Decimal(1), party["level"], tier["id"], tier["name"], w.price_digits)
+        for uname, u in by_product.get(pid, []):
+            out[(pid, uname)] = compute_tier_entry(rule["price"], rule["mode"], p, u, _dec(u["factor"]), party["level"], tier["id"], tier["name"], w.price_digits)
     return out
 
 
@@ -190,10 +184,10 @@ async def resolve_applicable_prices(w: Work, party_id: int, product_ids: list[in
         unit_defs = [(p["unit"], None, Decimal(1)), *((u["name"], u, _dec(u["factor"])) for u in units_by_prod.get(pid, []))]
         by_unit: dict[str, dict] = {}
         for uname, u, factor in unit_defs:
-            ref = default_sale_price(p, u, party["level"])
-            min_unit = (_dec(p["min_price"]) * factor).quantize(Q4, ROUND_HALF_UP) if _dec(p["min_price"]) > 0 else ZERO
+            ref = default_sale_price(p, u, party["level"], w.price_digits)
+            min_unit = _dec(p["min_price"]) * factor
             if rule is not None:
-                e = compute_tier_entry(rule["price"], rule["mode"], p, u, factor, party["level"], tier["id"], tier["name"])
+                e = compute_tier_entry(rule["price"], rule["mode"], p, u, factor, party["level"], tier["id"], tier["name"], w.price_digits)
                 by_unit[uname] = {"unit": uname, "factor": factor, "source": "tier", "mode": e["mode"], "price": e["price"], "rate": e["rate"], "net": e["net"],
                                   "default_price": e["default_price"], "min_price": e["min_price"], "below_min": e["below_min"]}
             elif (lp := last_map.get((pid, uname))) is not None:
@@ -300,7 +294,7 @@ async def list_customers(w: Work, tier: int | None = None, assigned: Literal["",
     count = await w.db.fetchval(f"SELECT count(*) FROM party p LEFT JOIN customer_price_party a ON a.party = p.id WHERE {cond}", *a.values)
     rows = await w.db.fetch(f"""SELECT p.id AS party, p.name, p.contact, p.phone, p.level, p.salesman, m.name AS salesman_name, p.is_default, p.active,
         a.tier, t.name AS tier_name, t.active AS tier_active
-        FROM party p LEFT JOIN customer_price_party a ON a.party = p.id LEFT JOIN customer_price_tier t ON t.id = a.tier LEFT JOIN member m ON m.account = p.salesman
+        FROM party p LEFT JOIN customer_price_party a ON a.party = p.id LEFT JOIN customer_price_tier t ON t.id = a.tier LEFT JOIN {SALES_STAFF} m ON m.account = p.salesman
         WHERE {cond} ORDER BY p.is_default DESC, p.id DESC LIMIT {a(size)} OFFSET {a((page - 1) * size)}""", *a.values)
     return {"rows": [dict(r) for r in rows], "page": page, "size": size, "count": count}
 
@@ -598,7 +592,7 @@ async def preview_discount(w: Work, tier: int, body: TierBulkPreviewIn):
 
         fill_price, fill_rate = None, None
         if valid_new:
-            entry = compute_tier_entry(new_price, body.mode, p, None, Decimal(1), body.base, t["id"], t["name"])
+            entry = compute_tier_entry(new_price, body.mode, p, None, Decimal(1), body.base, t["id"], t["name"], w.price_digits)
             fill_price, fill_rate = entry["price"], entry["rate"]
 
         units_out = []

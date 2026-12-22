@@ -69,6 +69,14 @@ async def copy(src, dst, company: int, *, agree=None, owner=None) -> int | None:
         frozen = await src.fetchval("SELECT frozen FROM tenant WHERE id = $1", company)
         if frozen is None:
             raise RuntimeError(f"来源库里没有企业 {company}")
+        # 读取来源企业的发号上界。目标段较小时沿用更高的逻辑段，
+        # 同库恢复还要保留现库已经用过的段，历史编号不回收。
+        last = await src.fetchval("SELECT last_value+id_shift FROM id_seq, tenant WHERE id=$1", company)
+        base = await dst.fetchval("SELECT last_value FROM id_seq") // BLOCK
+        old = await dst.fetchval("SELECT id_shift FROM tenant WHERE id=$1", company) or 0
+        shift = max(old, (last // BLOCK + 1 - base) * BLOCK)
+        if (base + 1) * BLOCK + shift > 2**53:
+            raise RuntimeError("目标编号超出客户端可精确表示的范围")
         if agree is not None:
             if frozen:
                 raise RuntimeError("来源是已停用的迁移副本，请核对恢复时间和集群")
@@ -81,6 +89,7 @@ async def copy(src, dst, company: int, *, agree=None, owner=None) -> int | None:
             # 保留现行授权及已经发出去的单号。临时表只存在于本次恢复事务。
             await dst.execute("CREATE TEMP TABLE live_member ON COMMIT DROP AS SELECT * FROM member WHERE company = $1", company)
             await dst.execute("CREATE TEMP TABLE issued ON COMMIT DROP AS SELECT * FROM counter WHERE company = $1", company)
+            await dst.execute("CREATE TEMP TABLE live_box ON COMMIT DROP AS SELECT * FROM printer_box WHERE company = $1", company)
         for t in reversed(tables):
             await dst.execute(f"DELETE FROM {_mine(t)}{int(company)}")
         for t in tables:
@@ -93,20 +102,40 @@ async def copy(src, dst, company: int, *, agree=None, owner=None) -> int | None:
             if a != b:
                 raise RuntimeError(f"{t} 应有 {a} 行，只拷到 {b} 行")
             total += b
-        await dst.execute("UPDATE tenant SET frozen = false WHERE id = $1", company)
+        await dst.execute("UPDATE tenant SET frozen=false, id_shift=$2 WHERE id=$1", company, shift)
         if agree is not None:
             await _keep_current(dst, company, owner)
     return total
 
 
 async def _keep_current(dst, company, owner):
+    # 一次运维恢复也是一次账套切换。废弃旧预览和在途的打印任务，防止恢复后重复出纸。
+    await dst.execute("UPDATE tenant SET pending=NULL, generation=id_shift+nextval('id_seq') WHERE id=$1", company)
+    await dst.execute(
+        """UPDATE print_job SET payload=NULL,
+        state=CASE WHEN state='queued' THEN 'expired' ELSE 'unknown' END
+        WHERE company=$1 AND state IN ('queued','claimed')""",
+        company,
+    )
+    # 设备是否仍然授权以现库为准。备份独有的设备只保留历史引用，重新上线需重新绑定。
+    await dst.execute("UPDATE printer_box SET active=false,seen=NULL WHERE company=$1", company)
+    await dst.execute("""INSERT INTO printer_box(company,id,name,proof,active)
+        SELECT company,id,name,proof,active FROM live_box
+        ON CONFLICT (company,proof) DO UPDATE SET name=excluded.name,active=excluded.active""")
     # 备份有而现库没有的普通员工，保留历史归属，待老板复核后再启用。
-    await dst.execute("""UPDATE member SET active = false WHERE company = $1 AND account <> $2
-        AND NOT EXISTS (SELECT 1 FROM live_member l WHERE l.account = member.account)""", company, owner)
+    await dst.execute(
+        """UPDATE member SET active = false WHERE company = $1 AND account <> $2
+        AND NOT EXISTS (SELECT 1 FROM live_member l WHERE l.account = member.account)""",
+        company,
+        owner,
+    )
     await dst.execute("""INSERT INTO member SELECT * FROM live_member
         ON CONFLICT (company, account) DO UPDATE SET role = excluded.role, perms = excluded.perms,
-        see_cost = excluded.see_cost, own_only = excluded.own_only, warehouses = excluded.warehouses,
+        see_cost = excluded.see_cost, own_only = excluded.own_only, warehouses = excluded.warehouses, store = excluded.store, scopes = excluded.scopes,
         active = excluded.active""")
+    # 保留范围键及原授权，避免缺失门店资料时意外扩大可见范围。
+    await dst.execute("""UPDATE member m SET store=NULL WHERE company=$1 AND store IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM store s WHERE s.company=m.company AND s.id=m.store)""", company)
     await dst.execute("""INSERT INTO counter SELECT * FROM issued
         ON CONFLICT (company, name, day) DO UPDATE SET n = greatest(counter.n, excluded.n)""")
 
@@ -143,14 +172,15 @@ async def move(company: int, to: str) -> int:
             raise RuntimeError(f"企业 {company} 已经在 {to}")
         a, b = [await c.fetchval("SELECT last_value FROM id_seq") // BLOCK for c in (src, dst)]
         if a == b:
-            raise RuntimeError(f"{at['db']} 和 {to} 的编号在同一段，搬过去会撞号。新库要从更大的编号开始")
+            raise RuntimeError(f"{at['db']} 和 {to} 使用同一原始号段，请核对业务库配置")
         await _fence(src, company, True)
         try:
             total = await copy(src, dst, company)
+            await plat.execute("UPDATE company SET db = $2 WHERE id = $1", company, to)
         except BaseException:
             await _fence(src, company, False)       # 没搬成，继续用旧库
             raise
-        await plat.execute("UPDATE company SET db = $2 WHERE id = $1", company, to)
+        # 离开 _route 时平台事务才提交。结果不明时不可擅自解冻，否则可能同时存在两个可写副本。
         return total
 
 

@@ -1,15 +1,14 @@
 """销售分析按天补充：开单与退货笔数、销售开单金额、实际优惠及全公司期间经营概览。"""
 import datetime as dt
 from decimal import Decimal
+from typing import Literal
 
 from fastapi import APIRouter, Response
 
 from . import reports
 from .auth import route
-from .catalog import Page, Size, words
-from .db import Args, Work
-from .docs import DOC_HANDLERS
-from .report_scope import LINE_WAREHOUSE
+from .catalog import Page, Size
+from .db import Work
 from .rules import ZERO, Stop
 
 router = APIRouter(prefix="/api")
@@ -67,35 +66,24 @@ def _pack(row, show_cost: bool) -> dict:
 
 def _can_overview(w: Work, q: str, party, salesman, warehouse, category, product) -> bool:
     unfiltered = not q.strip() and all(v is None for v in (party, salesman, warehouse, category, product))
-    full_scope = not w.own and w.warehouses is None and not getattr(w, "scopes", {})
-    return unfiltered and full_scope and w.cost and w.can("report.view") and w.can("cash.view")
+    return unfiltered and w.whole and w.cost and w.can("report.view") and w.can("cash.view")
 
 
 async def _overview(w: Work, since: dt.date, until: dt.date, q: str, party, salesman, warehouse, category, product):
     if not _can_overview(w, q, party, salesman, warehouse, category, product):
         return None
     p = await reports.profit(w, since=since, until=until)
-    keys = ("income", "expense", "net", "gross", "receive_discount", "pay_discount", "counted", "stock_out", "stock_in", "fix", "orders")
-    out = {k: _zero(p[k]) if isinstance(p[k], Decimal) else p[k] for k in keys}
-    if "purchase_difference" in p:
-        out["purchase_difference"] = _zero(p["purchase_difference"])
-    return out
+    keys = ("income", "expense", "net", "gross", "receive_discount", "pay_discount", "counted", "stock_out", "stock_in", "fix", "orders", "purchase_difference")
+    return {k: _zero(p[k]) if isinstance(p[k], Decimal) else p[k] for k in keys}
 
 
-async def _query(w: Work, since: dt.date, until: dt.date, q: str, party, salesman, warehouse, category, product, page: int, size: int) -> dict:
+async def _query(w: Work, since: dt.date, until: dt.date, q: str, party, salesman, warehouse, category, product, page: int, size: int, extra: tuple) -> dict:
     if since > until:
         raise Stop(422, "开始日期不能晚于结束日期")
-    a = Args(since, until)
-    where = ["d.status = 'done'", "d.type IN ('sale', 'sale_return')", "d.date BETWEEN $1 AND $2"]
-    for col, val in (("d.party", party), ("d.salesman", salesman), (LINE_WAREHOUSE, warehouse), ("p.category", category), ("l.product", product)):
-        if val is not None:
-            where.append(f"{col} = {a(val)}")
-    where += words(a, q, "p.name", "p.code", "p.pinyin", "t.name", "t.pinyin")
-    if w.own:
-        where.append(f"{a(w.account)} IN ({DOC_HANDLERS})")
-    if w.warehouses is not None:
-        where.append(f"{LINE_WAREHOUSE} = ANY({a(w.warehouses)}::bigint[])")
-    cond = " AND ".join(where)
+    a, bills, lines = reports.trade_scope(
+        w, "sale", since, until, q, party, salesman, warehouse, category, product, *extra
+    )
+    cond = " AND ".join(bills + lines)
     joins = f"FROM doc d {_LINES} JOIN product p ON p.id = l.product LEFT JOIN party t ON t.id = d.party"
     aggs = f"""count(DISTINCT d.id) FILTER (WHERE d.type = 'sale') AS sale_docs,
         count(DISTINCT d.id) FILTER (WHERE d.type = 'sale_return') AS return_docs,
@@ -121,10 +109,13 @@ async def _query(w: Work, since: dt.date, until: dt.date, q: str, party, salesma
 async def sales_activity(
     w: Work, since: dt.date, until: dt.date, q: str = "", party: int | None = None, salesman: int | None = None,
     warehouse: int | None = None, category: int | None = None, product: int | None = None, page: Page = 1, size: Size = 50,
+    attribute: str = "", brand: str = "", business: Literal["", "normal", "return", "retail", "trade"] = "",
+    gift: Literal["", "only", "exclude"] = "", employee: int | None = None, store: int | None = None,
 ):
     w.need("report.view")
-    data = await _query(w, since, until, q, party, salesman, warehouse, category, product, page, size)
-    data["overview"] = await _overview(w, since, until, q, party, salesman, warehouse, category, product)
+    extra = (attribute, brand, business, gift, employee, store)
+    data = await _query(w, since, until, q, party, salesman, warehouse, category, product, page, size, extra)
+    data["overview"] = None if any(v not in (None, "") for v in extra) else await _overview(w, since, until, q, party, salesman, warehouse, category, product)
     return data
 
 
@@ -158,21 +149,24 @@ def _export_row(label: str, row: dict, show_cost: bool) -> list:
 async def export_sales_activity(
     w: Work, since: dt.date, until: dt.date, q: str = "", party: int | None = None, salesman: int | None = None,
     warehouse: int | None = None, category: int | None = None, product: int | None = None,
+    attribute: str = "", brand: str = "", business: Literal["", "normal", "return", "retail", "trade"] = "",
+    gift: Literal["", "only", "exclude"] = "", employee: int | None = None, store: int | None = None,
 ):
     w.need("report.view")
+    extra = (attribute, brand, business, gift, employee, store)
     from . import sheets
 
     totals: dict | None = None
 
     async def read(page: int):
         nonlocal totals
-        res = await _query(w, since, until, q, party, salesman, warehouse, category, product, page, 500)
+        res = await _query(w, since, until, q, party, salesman, warehouse, category, product, page, 500, extra)
         if totals is None:
             totals = res
         return res
 
     rows = await sheets.everything(read, MAX_EXPORT)
-    overview = await _overview(w, since, until, q, party, salesman, warehouse, category, product)
+    overview = None if any(v not in (None, "") for v in extra) else await _overview(w, since, until, q, party, salesman, warehouse, category, product)
     show_cost = w.cost
     body = [_export_row(r["key"], r, show_cost) for r in rows]
     if rows and totals is not None:

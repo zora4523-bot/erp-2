@@ -4,6 +4,10 @@ import { maxReturnQty } from './model.ts'
 
 export type ReturnDocLine = {
   n: number
+  batches?: { batch: string }[]
+  serials?: string[]
+  secondary_unit?: string
+  qtyDigits?: number
   product?: number
   name: string
   spec?: string
@@ -164,7 +168,7 @@ function lineMatchSource(line: ReturnDocLine, token: string): MatchSource | null
 }
 
 function toCandidate(line: ReturnDocLine, qtys: ReturnQtyMap, matchedBy: MatchSource): ScanCandidate {
-  const max = maxReturnQty(line.base, line.done, line.factor)
+  const max = maxReturnQty(line.base, line.done, line.factor, line.qtyDigits, line.qty)
   const curRaw = qtys[line.n] ?? ''
   const current = curRaw === '' ? big(0) : big(curRaw)
   const rem = max.minus(current)
@@ -186,7 +190,7 @@ function toCandidate(line: ReturnDocLine, qtys: ReturnQtyMap, matchedBy: MatchSo
 
 export function selectedReturnLines(lines: ReturnDocLine[], qtys: ReturnQtyMap): SelectedReturnLine[] {
   return lines
-    .map((line) => ({ line, qty: qtys[line.n] ?? '', max: maxReturnQty(line.base, line.done, line.factor) }))
+    .map((line) => ({ line, qty: qtys[line.n] ?? '', max: maxReturnQty(line.base, line.done, line.factor, line.qtyDigits, line.qty) }))
     .filter((x) => x.qty !== '' && big(x.qty).gt(0))
 }
 
@@ -201,7 +205,7 @@ export function resolveReturnScan(lines: ReturnDocLine[], qtys: ReturnQtyMap, ra
   const matched: Array<{ line: ReturnDocLine; matchedBy: MatchSource; max: Big }> = []
   for (const line of lines) {
     const matchedBy = lineMatchSource(line, code)
-    if (matchedBy) matched.push({ line, matchedBy, max: maxReturnQty(line.base, line.done, line.factor) })
+    if (matchedBy) matched.push({ line, matchedBy, max: maxReturnQty(line.base, line.done, line.factor, line.qtyDigits, line.qty) })
   }
   if (!matched.length) return { kind: 'not_found', code }
 
@@ -264,7 +268,7 @@ export function resolveReturnScan(lines: ReturnDocLine[], qtys: ReturnQtyMap, ra
 export function applyCandidateStep(lines: ReturnDocLine[], qtys: ReturnQtyMap, lineNo: number): CandidatePickResult {
   const line = lines.find((x) => x.n === lineNo)
   if (!line) return { ok: false, reason: 'not_found' }
-  const max = maxReturnQty(line.base, line.done, line.factor)
+  const max = maxReturnQty(line.base, line.done, line.factor, line.qtyDigits, line.qty)
   if (max.lte(0)) return { ok: false, reason: 'exhausted', line }
   const cur = big(qtys[line.n] ?? '')
   const rem = max.minus(cur)
@@ -340,7 +344,7 @@ export function applyFillAllToReturnState<TPreview>(
 ): ReturnFormState<TPreview> {
   const qtys: ReturnQtyMap = {}
   for (const l of lines) {
-    const m = maxReturnQty(l.base, l.done, l.factor)
+    const m = maxReturnQty(l.base, l.done, l.factor, l.qtyDigits, l.qty)
     qtys[l.n] = fillAll && m.gt(0) ? plain(m.toString()) : ''
   }
   return { qtys, preview: null, key: nextKey() }
@@ -355,7 +359,7 @@ export function applyManualQtyToReturnState<TPreview>(
 ): ReturnFormState<TPreview> {
   const line = lines.find((l) => l.n === lineNo)
   if (!line) return state
-  const m = maxReturnQty(line.base, line.done, line.factor)
+  const m = maxReturnQty(line.base, line.done, line.factor, line.qtyDigits, line.qty)
   const clamped = m.lte(0) ? '' : rawValue !== '' && big(rawValue).gt(m) ? plain(m.toString()) : rawValue
   return {
     qtys: { ...state.qtys, [lineNo]: clamped },
@@ -373,7 +377,7 @@ export function applyStepQtyToReturnState<TPreview>(
 ): ReturnFormState<TPreview> {
   const line = lines.find((l) => l.n === lineNo)
   if (!line) return state
-  const m = maxReturnQty(line.base, line.done, line.factor)
+  const m = maxReturnQty(line.base, line.done, line.factor, line.qtyDigits, line.qty)
   if (m.lte(0)) return state
   const cur = big(state.qtys[lineNo] ?? '')
   let nextVal: string
@@ -409,7 +413,7 @@ export function applyScanSequence<TPreview>(
 /** 统一校验退货弹窗当前是否允许扫码、改量与核算。 */
 export function getReturnGuard(input: ReturnGuardInput): ReturnGuardResult {
   const lines = input.doc?.lines ?? []
-  const refundableCount = lines.filter((l) => maxReturnQty(l.base, l.done, l.factor).gt(0)).length
+  const refundableCount = lines.filter((l) => maxReturnQty(l.base, l.done, l.factor, l.qtyDigits, l.qty).gt(0)).length
 
   if (input.hasError) {
     return { editable: false, canScan: false, canEditQty: false, canPreview: false, refundableCount, reason: 'error' }

@@ -216,7 +216,7 @@ export default function OrderReport() {
   const [exportExcel, exporting] = useSubmit(() => download('/export/orders', queryParams))
 
   const d = data.data
-  const showStock = canStock && (!d || d.stock !== undefined)
+  const showStock = canStock && d?.stock !== undefined && !d.stock_unavailable
   const hasClosed = !!d && (big(d.closed_qty).gt(0) || big(d.closed_amount).gt(0))
   const exportDisabled = exporting || data.isFetching || !d || !!data.error || d.count === 0
 
@@ -305,7 +305,7 @@ export default function OrderReport() {
 
   const renderCard = (r: Row) => {
     if (group === 'product') {
-      const short = sale && big(r.open_qty).gt(0) && big(r.stock).lt(r.open_qty)
+      const short = showStock && sale && big(r.open_qty).gt(0) && big(r.stock).lt(r.open_qty)
       return (
         <>
           <div className="line"><b className="ell">{r.name}</b><span className="amount">{openLabel} {qty(r.open_qty)}{r.unit}</span></div>
@@ -335,7 +335,7 @@ export default function OrderReport() {
         </>
       )
     }
-    const short = sale && big(r.open_qty).gt(0) && big(r.stock).lt(r.open_qty)
+    const short = showStock && sale && big(r.open_qty).gt(0) && big(r.stock).lt(r.open_qty)
     return (
       <>
         <div className="line"><b className="ell">{r.name}</b><span className="amount">{openLabel} {qty(r.open_qty)}{r.unit}</span></div>
@@ -540,6 +540,7 @@ export default function OrderReport() {
             <span>共 <b>{d.count}</b> 条</span>
             <span>按订单日期统计（基本单位），不含草稿和作废</span>
             {showStock && <span>当前库存按授权仓库统计，总计按商品去重</span>}
+            {canStock && d.stock_unavailable && <span>所选范围没有可查库存的仓库</span>}
           </div>
         )}
         <List

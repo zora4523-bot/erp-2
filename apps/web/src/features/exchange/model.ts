@@ -1,8 +1,9 @@
+import type { Trace } from '../OutboundTrace'
 import { big, half, plain } from '../../format.ts'
 
 export const MAX_EXCHANGE_LINES = 500
 
-export type DraftLine = {
+export type DraftLine = Trace & {
   uid: string
   product: number
   name: string

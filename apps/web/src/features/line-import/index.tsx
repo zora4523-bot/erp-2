@@ -259,7 +259,7 @@ export function LineImport({ type, warehouse, party, disabled, remaining, onAppl
                             </div>
                             <div className="li-card-meta">
                               <span>编号 {r.product.code}</span>
-                              <span>库存 {packed(r.product.stock, r.product.unit, r.product.units)}</span>
+                              {r.product.stock != null && <span>库存 {packed(r.product.stock, r.product.unit, r.product.units)}</span>}
                               {preview.priced && (
                                 <span>单价 {r.price !== undefined && r.price !== null && r.price !== '' ? showPrice(r.price) : '按开单价'}</span>
                               )}
@@ -288,7 +288,7 @@ export function LineImport({ type, warehouse, party, disabled, remaining, onAppl
                                 <td>
                                   {r.product.name}
                                   <span className="sub">
-                                    {[r.product.spec, r.product.code, `库存 ${packed(r.product.stock, r.product.unit, r.product.units)}`]
+                                    {[r.product.spec, r.product.code, r.product.stock != null && `库存 ${packed(r.product.stock, r.product.unit, r.product.units)}`]
                                       .filter(Boolean)
                                       .join(' · ')}
                                   </span>

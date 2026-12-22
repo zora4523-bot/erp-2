@@ -1,6 +1,6 @@
 {
   "name": "erp-mobile",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "Apache-2.0",
   "description": "iOS 和安卓 App：把 apps/web 打包好的页面装进 Capacitor，界面和功能都在 apps/web 里",

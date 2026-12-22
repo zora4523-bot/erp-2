@@ -1,5 +1,5 @@
 import { FingerprintPattern, ScanFace } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { ApiError, client, post, useGet } from '../api'
 import { left, offerFace } from '../face'
 import { face, faceName, noBars, platform, rememberPassword, server, serverEditable, setServer, type FaceKind } from '../native'
@@ -7,6 +7,7 @@ import type { Me } from '../session'
 import { changeCompany, leave } from '../shell'
 import { Field, Text, useSubmit } from '../ui'
 
+const ComputerLogin = lazy(() => import('./computer-login'))
 /**
  * 登录后整页重新打开，不在登录页里跳：服务器上有新页面时，网页直接拿到新的（服务器按这家企业给），
  * App 打开时也会换上已下载好的新页面。登录前只知道全部发布的版本，登录后才知道这家企业在不在试点里
@@ -21,6 +22,8 @@ let tried = false      // 打开 App 时自动弹一次面容 ID，只弹这一�
 
 export function Login() {
   useEffect(noBars, [])      // 手机 App 的登录页不要原生导航栏和标签栏
+  const [qr, setQr] = useState(false)
+  const [remember, setRemember] = useState(() => localStorage.getItem('login:autofill') !== 'off')
   const [join, setJoin] = useState(false), [f, setF] = useState({ phone: face.get()?.phone ?? '', password: '', name: '', company: '' }), [wrong, setWrong] = useState(''), [busy, setBusy] = useState(false)
   const [kind, setKind] = useState<FaceKind | null>(null), device = kind && !join ? face.get() : null
   const [address, setAddress] = useState(server()), [checked, setChecked] = useState(server())
@@ -39,7 +42,7 @@ export function Login() {
       setBusy(false)
       return
     }
-    await rememberPassword(f.phone, f.password)      // iPhone 弹出“存储密码”
+    if (join || remember) await rememberPassword(f.phone, f.password)      // iPhone 弹出“存储密码”
     await offerFace(f.phone).catch(() => {})         // 问要不要开面容 ID 登录
     await enter()
   }
@@ -73,16 +76,22 @@ export function Login() {
       }
     })
   }, []) // eslint-disable-line
+  if (qr) return <Suspense fallback={<div className="center-page">正在打开扫码登录…</div>}><ComputerLogin onBack={() => setQr(false)} /></Suspense>
   return (
     <div className="login">
       <form onSubmit={go}>
         <div className="logo"><img src="/icon.svg" alt="" /><div><h1>进销存</h1><span className="mute">{join ? '注册后可以免费试用' : '进货、销售、库存、收付款'}</span></div></div>
         {join && <><Field label="企业名称"><Text value={f.company} onChange={set('company')} placeholder="例如：王记批发部" autoFocus required /></Field><Field label="你的名字"><Text value={f.name} onChange={set('name')} autoComplete="name" required /></Field></>}
         {serverEditable && <Field label="服务器地址" hint={platform === 'ios' ? '请输入 HTTPS 地址，模拟器调试可用 http://127.0.0.1:8000' : platform === 'android' ? '本机调试用 http://127.0.0.1:8000' : '测试用，例如 http://192.168.1.5:8000'}><Text value={address} onChange={(v) => (setAddress(v), setWrong(''))} onBlur={check} disabled={busy} inputMode="url" autoCapitalize="none" autoCorrect="off" required /></Field>}
-        <Field label="手机号"><Text value={f.phone} onChange={(v) => set('phone')(v.replace(/\D/g, '').slice(0, 11))} inputMode="numeric" autoComplete="username" autoFocus={!join && platform !== 'ios' && platform !== 'android'} required /></Field>
-        <Field label="密码" hint={join ? '至少 8 位' : undefined}><Text type="password" value={f.password} onChange={set('password')} autoComplete={join ? 'new-password' : 'current-password'} required /></Field>
+        <Field label="手机号"><Text value={f.phone} onChange={(v) => set('phone')(v.replace(/\D/g, '').slice(0, 11))} inputMode="numeric" name="username" autoComplete={join || remember ? 'username' : 'off'} autoFocus={!join && platform !== 'ios' && platform !== 'android'} required /></Field>
+        <Field label="密码" hint={join ? '至少 8 位' : undefined}><Text type="password" value={f.password} onChange={set('password')} name="password" autoComplete={join ? 'new-password' : remember ? 'current-password' : 'off'} required /></Field>
+        {!join && <label className="row soft"><input type="checkbox" checked={remember} onChange={(e) => {
+          setRemember(e.target.checked)
+          localStorage.setItem('login:autofill', e.target.checked ? 'on' : 'off')
+        }} />使用系统密码管理器记住密码</label>}
         {wrong && <p className="wrong" role="alert">{wrong}</p>}
         <button className="btn main big" disabled={busy}>{busy ? '请稍等…' : join ? '注册并进入' : '登录'}</button>
+        {!join && platform === 'web' && <button type="button" className="btn" disabled={busy} onClick={() => setQr(true)}>手机扫码登录</button>}
         {kind && device && <button type="button" className="btn big" disabled={busy} onClick={() => byFace(kind)}>{kind === 'face' ? <ScanFace size={20} /> : <FingerprintPattern size={20} />}用{faceName(kind)} 登录</button>}
         {open.data?.signup && <p className="swap">{join ? '已经有账号？' : '还没有账号？'}<button type="button" className="link" onClick={() => (setJoin(!join), setWrong(''))}>{join ? '去登录' : '注册试用'}</button></p>}
       </form>

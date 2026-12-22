@@ -9,7 +9,7 @@ from .auth import route
 from .catalog import Page, Size
 from .db import Args, Work, plain
 from .docs import DOC_HANDLERS
-from .report_scope import DOC_MAKER, LINE_WAREHOUSE, SALES_STAFF
+from .report_scope import DOC_MAKER, LINE_WAREHOUSE, MEMBERS, SALES_STAFF
 from .rules import ZERO, Stop
 
 router = APIRouter(prefix="/api")
@@ -177,14 +177,14 @@ async def orders(
     page: Page = 1,
     size: Size = 50,
 ):
-    """按订单日期统计销售待交或进货待收，支持按商品、往来单位和单行明细查看。"""
+    """按订单日期统计销售待交或进货待收。stock_unavailable 为真时，授权仓交集为空，stock 的零值不代表实物缺货。"""
     doc_type = _gate(w, side)
 
     if since and until and since > until:
         raise Stop(422, "开始日期不能晚于结束日期")
-    see_stock = w.can("stock.view")
+    see_stock = w.can_query_stock(warehouse)
     order_warehouses = list(w.warehouses) if w.warehouses is not None else None
-    raw_stock_wh = getattr(w, "stock_warehouses", w.warehouses)
+    raw_stock_wh = w.stock_warehouses
     stock_warehouses = list(raw_stock_wh) if raw_stock_wh is not None else None
 
     a = Args(doc_type)
@@ -198,8 +198,8 @@ async def orders(
         ("d.party", party),
         ("l.product", product),
         ("p.category", category),
-        (DOC_MAKER, maker),
-        ("d.salesman", salesman),
+        ("mk.account", maker),
+        ("sm.account", salesman),
     ):
         if val is not None:
             where.append(f"{col} = {a(val)}")
@@ -226,7 +226,8 @@ async def orders(
     if see_stock:
         wh_p = a(warehouse)
         swh_p = a(stock_warehouses)
-        inv_cte = f""", inv AS (
+        # 大量订单行可共用一份库存。按往来单位汇总时尤其要避免为每行重扫相同的商品集合。
+        inv_cte = f""", inv AS MATERIALIZED (
             SELECT s.product, sum(s.qty) AS qty
             FROM stock s
             WHERE s.product IN (SELECT DISTINCT product FROM calc)
@@ -240,8 +241,8 @@ async def orders(
             d.id AS doc, d.no, d.date, d.closed,
             d.party, t.name AS party_name,
             {LINE_WAREHOUSE} AS warehouse, h.name AS warehouse_name,
-            {DOC_MAKER} AS maker, mk.name AS maker_name,
-            d.salesman, sm.name AS salesman_name,
+            mk.account AS maker, mk.name AS maker_name,
+            sm.account AS salesman, sm.name AS salesman_name,
             l.n, l.product, p.code, p.barcode, p.brand,
             coalesce(cat.name, '') AS category_name,
             p.name AS product_name, p.spec AS product_spec,
@@ -262,7 +263,7 @@ async def orders(
         LEFT JOIN category cat ON cat.id = p.category
         JOIN party t ON t.id = d.party
         JOIN warehouse h ON h.id = {LINE_WAREHOUSE}
-        LEFT JOIN member mk ON mk.account = {DOC_MAKER}
+        LEFT JOIN {MEMBERS} mk ON mk.account = {DOC_MAKER}
         LEFT JOIN {SALES_STAFF} sm ON sm.account = d.salesman
         WHERE {' AND '.join(where)}
     ), calc AS (
@@ -345,7 +346,13 @@ async def orders(
         LIMIT {limit_p} OFFSET {offset_p}"""
 
     rows = [dict(r) for r in await w.db.fetch(sql, *a.values)]
-    return {"rows": rows, "page": page, "size": size, "side": side, "group": group, **dict(sums)}
+    out = {"rows": rows, "page": page, "size": size, "side": side, "group": group, **dict(sums)}
+    if not see_stock and w.can("stock.view"):
+        # 老客户端约定空授权集的合计为零。跳过库存查询，并让新客户端区分空集和真实零库存。
+        out.update(stock=ZERO, stock_unavailable=True)
+        for row in rows:
+            row["stock"] = ZERO
+    return out
 
 
 @route(
@@ -415,7 +422,7 @@ async def export_orders(
 
     rows = await sheets.everything(read, EXPORT_LIMIT)
     assert first is not None
-    see_stock = w.can("stock.view")
+    see_stock = w.can_query_stock(warehouse)
     title, head, body = _build_export(side, group, open_only, see_stock, rows, first)
     company_title = w.settings.get("print_title") or w.me["tenant_name"]
     if since and until:

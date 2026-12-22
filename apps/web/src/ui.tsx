@@ -76,6 +76,8 @@ type Toast = { id: number; text: string; kind: 'ok' | 'bad' }
 type Ask = { title: string; body?: ReactNode; ok?: string; no?: string; other?: string; danger?: boolean; tell?: boolean; done: (yes: boolean | 'other') => void }      // no 是“取消”按钮的字；other 给了就多一个按钮，点它得到 'other'
 let toasts: Toast[] = []
 let asking: Ask | null = null
+// 模态窗外的元素会失去交互，旧版 WebView 也没有 Popover。提示跟随最后打开的窗口。
+const sheets: HTMLDialogElement[] = []
 const ears = new Set<() => void>()
 const tell = () => ears.forEach((f) => f())
 const listen = (f: () => void) => (ears.add(f), () => void ears.delete(f))
@@ -104,16 +106,7 @@ export const ask = (a: Omit<Ask, 'done'>) =>
 export function Overlays() {
   const list = useSyncExternalStore(listen, () => toasts)
   const a = useSyncExternalStore(listen, () => asking)
-  const box = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {      // 提示要盖在弹窗上面
-    const el = box.current as (HTMLDivElement & { showPopover?: () => void; hidePopover?: () => void }) | null
-    if (!el?.showPopover) return
-    el.setAttribute('popover', 'manual')
-    if (list.length) {
-      if (el.matches(':popover-open')) el.hidePopover!()
-      el.showPopover()
-    } else if (el.matches(':popover-open')) el.hidePopover!()
-  }, [list])
+  const host = useSyncExternalStore(listen, () => sheets[sheets.length - 1] ?? document.body)
   return (
     <>
       {a && (
@@ -122,9 +115,9 @@ export function Overlays() {
           {a.body && <div className="ask">{a.body}</div>}
         </Sheet>
       )}
-      <div className="toasts" ref={box} role="status" aria-live="polite">
+      {createPortal(<div className="toasts" role="status" aria-live="polite">
         {list.map((t) => <div key={t.id} className={`toast ${t.kind}`}>{t.kind === 'ok' ? <CircleCheck size={18} /> : <CircleAlert size={18} />}<span>{t.text}</span></div>)}
-      </div>
+      </div>, host)}
     </>
   )
 }
@@ -138,9 +131,16 @@ export function Sheet({ title, onClose, onLeave = onClose, children, foot, wide,
     const el = ref.current!
     const from = document.activeElement as HTMLElement | null
     el.showModal()
+    sheets.push(el)
+    tell()
     const first = el.querySelector<HTMLElement>('[data-auto]') ?? (narrow.matches ? null : el.querySelector<HTMLElement>('.sheet-body :is(input, select, textarea):not([type=checkbox], [hidden], :disabled)'))
     ;(first ?? el).focus()
-    return () => (el.close(), from?.focus?.())
+    return () => {
+      sheets.splice(sheets.indexOf(el), 1)
+      el.close()
+      tell()
+      from?.focus?.()
+    }
   }, [])
   return createPortal(
     <dialog ref={ref} tabIndex={-1} className={`sheet ${wide ? 'wide' : ''} ${small ? 'small' : ''} ${tall ? 'tall' : ''}`} onCancel={(e) => (e.preventDefault(), e.stopPropagation(), onLeave())}
@@ -462,16 +462,16 @@ export function Stat({ label, value, sub, to, tone }: { label: string; value: Re
 }
 
 /** 弹窗里的表单：取消 + 保存。填了东西又误点到外面或按了 Esc，先问一句再关。 */
-export function FormSheet({ title, onClose, onSave, children, wide, save = '保存', more }: { title: string; onClose: () => void; onSave: () => Promise<unknown>; children: ReactNode; wide?: boolean; save?: string; more?: ReactNode }) {
+export function FormSheet({ title, onClose, onSave, onDraft, children, wide, save = '保存', more }: { title: string; onClose: () => void; onSave: () => Promise<unknown>; onDraft?: () => Promise<unknown>; children: ReactNode; wide?: boolean; save?: string; more?: ReactNode }) {
   const dirty = useRef(false)
-  const [run, busy] = useSubmit(async () => {
-    await onSave()
+  const [run, busy] = useSubmit(async (draft=false) => {
+    if (await (draft && onDraft ? onDraft() : onSave()) === false) return
     await refresh()
     onClose()
   })
   const leave = async () => (!dirty.current || (await ask({ title: '不保存就关掉吗？', body: '刚才填的内容会丢掉。', ok: '关掉', danger: true }))) && onClose()
   return (
-    <Sheet title={title} wide={wide} onClose={onClose} onLeave={leave} foot={<>{more}<span className="push" /><button className="btn" onClick={onClose}>取消</button><button className="btn main" disabled={busy} onClick={() => run()}>{busy ? '保存中…' : save}</button></>}>
+    <Sheet title={title} wide={wide} onClose={onClose} onLeave={leave} foot={<>{more}{onDraft && <button className="btn" disabled={busy} onClick={() => run(true)}>存草稿</button>}<span className="push" /><button className="btn" onClick={onClose}>取消</button><button className="btn main" disabled={busy} onClick={() => run()}>{busy ? '保存中…' : save}</button></>}>
       <form className="grid" onInput={() => (dirty.current = true)} onSubmit={(e) => (e.preventDefault(), e.stopPropagation(), run())}>{children}<button hidden /></form>
     </Sheet>
   )

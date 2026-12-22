@@ -468,12 +468,7 @@ class ReturnImportTest(unittest.TestCase):
         _, ret_ticket = self.return_sale(sale2["id"], [dict(src_line=1, qty="1")])
         void_sale = self.checkout(lines=[dict(product=self.p1, qty="1", price="2.50")], paid="2.50")
         s.act(void_sale["id"], "void")
-        ex_doc = s.doc("stock_out", [(self.p1, 1)], reason="gift")
-        db_rows(
-            "INSERT INTO retail_ticket(company, doc, party, kind, points, line_points, native, hash) "
-            "VALUES ($1, $2, $3, 'exchange', -1, '{}', false, 'ex-ri')",
-            s.id, ex_doc, self.c1,
-        )
+        ex_doc = s.exchange(self.c1, self.p1)
         before_invalid = self.snapshot()
         valid_xlsx = make_xlsx(("原小票号*", "原单行号*", "原单单位*", "本次退货数量*"), (sale1["no"], 1, "瓶", 1))
         for bad_src in (wholesale, draft_sale, ret_ticket["id"], void_sale["id"], ex_doc):

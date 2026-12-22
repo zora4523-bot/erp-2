@@ -26,7 +26,8 @@ export default function TransferLog() {
   const { can, own, today, company, account } = useMe()
   const small = useNarrow()
   const canView = can('cash.view')
-  const canEdit = can('cash.edit')
+  const { settings } = useMe()
+  const canEdit = can('cash.edit') && (settings.auto_approve || can('cash.approve'))
   const [createState, setCreateState] = useState<{ seq: number; initial: TransferDraftSeed | null } | null>(null)
   const createSeqRef = useRef(0)
 

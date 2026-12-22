@@ -10,5 +10,5 @@ export function useScanQueue() {
     tail.current = result
     return result
   }
-  return { enqueue, scanning: pending > 0 }
+  return { enqueue, pending, scanning: pending > 0 }
 }

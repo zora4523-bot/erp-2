@@ -80,7 +80,7 @@ function RestockSheet({ initialWarehouse, initialQuery, initialCategory, onClose
   )
   const supplierAllowed = canLoadSuppliers(access)
 
-  const homesQ = useGet<{ rows: WarehouseRow[] }>('/warehouses')
+  const homesQ = useGet<{ rows: WarehouseRow[] }>('/warehouses', { purpose: 'stock' })
   const groupsQ = useGet<{ rows: Row[] }>('/categories')
 
   const permittedWarehouses = useMemo(

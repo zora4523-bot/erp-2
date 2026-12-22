@@ -11,7 +11,7 @@ from urllib.parse import quote
 
 from openpyxl import load_workbook
 
-from .support import Client, D, Fail, Shop, check, rows
+from .support import Client, D, Fail, Shop, check
 
 SECRET = {"cost", "buy_price", "profit", "gross", "stock_value", "all_value", "last"}
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -125,12 +125,7 @@ class TicketTools(unittest.TestCase):
         cashier = s.staff("manager", see_cost=False)
         # 批发单和兑换单不能混入
         s.doc("sale", [(self.p_drink, 2, "3.50")], party=self.c1, note="午间大单")
-        ex_doc = s.doc("stock_out", [(self.p_drink, 1)], reason="gift", note="午间大单")
-        rows(
-            "INSERT INTO retail_ticket(company, doc, party, kind, points, line_points, native, hash) "
-            "VALUES ($1, $2, $3, 'exchange', -1, '{}', false, 'ex-tools')",
-            s.id, ex_doc, self.c1,
-        )
+        s.exchange(self.c1, self.p_drink, note="午间大单")
 
         # T1: 老板 / 现金 / 2行（饮料 2*5=10 + 零食 3*4=12 = 22，整单优惠 2.20 -> 实收 19.80）
         # 分摊：饮料 10 - 1.00 = 9.00 (成本 4.00, 毛利 5.00)；零食 12 - 1.20 = 10.80 (成本 4.50, 毛利 6.30)

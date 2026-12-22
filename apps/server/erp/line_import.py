@@ -433,7 +433,7 @@ async def preview(
             if bar_val:
                 all_keys.add(bar_val)
 
-        qty_val, err_q = _parse_decimal(cells.get("qty"), "数量", 6, QTY_LIMIT, allow_zero=allow_zero_qty)
+        qty_val, err_q = _parse_decimal(cells.get("qty"), "数量", w.qty_digits, QTY_LIMIT, allow_zero=allow_zero_qty)
         if err_q:
             row_errs.append(("qty", "invalid", err_q))
         elif qty_val is None:
@@ -444,7 +444,7 @@ async def preview(
             row_errs.append(("unit", "invalid", err_u))
 
         price_cell = cells.get("price")
-        price_val, err_p = _parse_decimal(price_cell, "单价", 4, PRICE_LIMIT, allow_zero=True)
+        price_val, err_p = _parse_decimal(price_cell, "单价", w.price_digits, PRICE_LIMIT, allow_zero=True)
         if err_p:
             row_errs.append(("price", "invalid", err_p))
         elif price_val is not None:
@@ -660,7 +660,7 @@ async def preview(
                     price_val = item["price"]
                     if price_val is not None and k.module == "sale":
                         if not w.can("price.edit"):
-                            listed = [v for f in ("trade_price", "retail_price") if (v := docs.unit_price(matched_prod, unit_obj, f))]
+                            listed = [v for f in ("trade_price", "retail_price") if (v := docs.unit_price(matched_prod, unit_obj, f, w.price_digits))]
                             tier = tiers_map.get((matched_prod["id"], final_unit))
                             lp = last_map.get((matched_prod["id"], final_unit))
                             if tier is not None:

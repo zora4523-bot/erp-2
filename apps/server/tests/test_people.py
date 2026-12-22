@@ -2,6 +2,8 @@
 import asyncio
 import unittest
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import asyncpg
 import httpx
@@ -362,6 +364,28 @@ class People(unittest.TestCase):
         w.post("/choose", {"company": a.id})
         w.get("/products")
         self.refused(409, "只能由本人修改密码", a.post, f"/members/{me['account']['id']}/password", {"password": "newpass12"})
+
+    def test_join_and_member_reset_are_serialized(self):
+        a, b = Shop("甲公司"), Shop("乙公司")
+        w = a.staff("sales")
+        invitation = b.post("/members", {"phone": w.phone, "name": "跨店店员", "role": "keeper"})
+        ready = Barrier(2, timeout=10)
+        join = (w, "/join", dict(company=b.id, code=invitation["code"], password="onlyme123"))
+        reset = (a, f"/members/{w.account}/password", dict(password="newpass12"))
+
+        def apply(args):
+            actor, path, data = args
+            ready.wait()
+            return actor.http.post(path, json=data).status_code
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            result = tuple(workers.map(apply, (join, reset)))
+        # 先接受邀请则原店不能再重设。先重设则旧会话退出，邀请仍待确认。
+        self.assertIn(result, ((200, 409), (401, 200)))
+        joined = result[0] == 200
+        me = Client().login(w.phone, "onlyme123" if joined else "newpass12").get("/me")
+        self.assertEqual({row["id"] for row in me["companies"]}, {a.id, b.id} if joined else {a.id})
+        self.assertEqual(len(me["invites"]), 0 if joined else 1)
 
     def test_joining_needs_the_code(self):
         """别人拿我的手机号抢先注册过，也冒充不了我：别家添加这个手机号时，要填那家当面给的加入码才进得去。"""

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { usualLine } from '../src/features/pricing.ts'
 
 import {
   canApproveSale, holdTotal, holdsKey, lineAmount, loadHolds, MAX_HOLDS, maxReturnQty,
@@ -101,4 +102,36 @@ test('挂单只读入当前账号的有效条目，存储异常不误报保存�
   storage.setItem = () => { throw new Error('浏览器存储空间不足') }
   assert.equal(saveHolds(1, 2, book, [ticket]), false)
   assert.equal(loadHolds(1, 2, book).length, MAX_HOLDS)
+})
+
+test('收银与销售单按行加税，挂单按当前税率试算，等级价保留服务器确定的精度', () => {
+  const item = { ...line, qty: '3', price: '3.33', rate: '100' }
+  assert.equal(lineAmount(item, '10').toString(), '10.99')
+  assert.equal(lineAmount({ ...item, gift: true }, '10').toString(), '0')
+  assert.equal(holdTotal({ ...ticket, lines: [item], discount: '0.01' }, '10').toString(), '10.98')
+  const price = { ...drink, retail_price: '3.3456' }
+  const settings = { ...context, priceDigits: 2 }
+  assert.equal(resolveRetailPrice(price, '瓶', settings).price, '3.35')
+  assert.equal(resolveRetailPrice(price, '箱', settings).price, '20.07')
+  assert.equal(resolveRetailPrice({ ...price, tier_price: { 瓶: { price: '3.1234', rate: '100' } } }, '瓶', settings).price, '3.1234')
+})
+
+test('高精度原单退清时优先按旧单位数量，已退部分保留剩余基本数精度', () => {
+  assert.equal(maxReturnQty('1.23456789', '0', '1', 2, '1.23456789').toString(), '1.23456789')
+  assert.equal(maxReturnQty('1.23456789', '1.23456788', '1', 2).toFixed(), '0.00000001')
+  assert.equal(maxReturnQty('1', '0', '3', 8).toString(), '0.33333333')
+})
+
+test('开单和收银保留核准的等级价与折扣，资料默认价才按当前精度换算', () => {
+  const p = { ...drink, retail_price: '1.23456789', buy_price: '9.87', last_price: { 瓶: '4.23' },
+    tier_price: { 瓶: { price: '2.3456', rate: '100' }, 箱: { price: '57.5', rate: '61.7283' } } }
+  for (const unit of ['瓶', '箱']) {
+    const q = usualLine(p, unit, false, 'retail', 2)
+    assert.deepEqual(q, p.tier_price[unit])
+    assert.deepEqual(resolveRetailPrice(p, unit, { ...context, priceDigits: 2 }), { ...q, source: 'level' })
+  }
+  assert.equal(usualLine({ ...p, tier_price: null }, '瓶', false, 'retail', 2).price, '4.23')
+  assert.equal(usualLine({ ...p, tier_price: null }, '箱', false, 'retail', 8).price, '7.40740734')
+  assert.equal(usualLine({ ...p, last_price: null }, '瓶', true, 'trade', 0).price, '10')
+  assert.equal(usualLine({ ...drink, retail_price: '0.001' }, '瓶', false, 'retail', 2).price, '10')
 })

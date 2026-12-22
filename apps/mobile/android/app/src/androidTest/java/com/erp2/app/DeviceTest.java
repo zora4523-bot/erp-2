@@ -2,11 +2,18 @@ package com.erp2.app;
 
 import static org.junit.Assert.*;
 import android.Manifest;
+import android.app.Activity;
+import androidx.activity.result.ActivityResult;
+import com.google.zxing.client.android.Intents;
 import android.app.job.JobScheduler;
 import android.os.Build;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
+import java.nio.charset.Charset;
+import java.util.Arrays;
 import android.content.ContextWrapper;
 import android.content.SharedPreferences;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -18,6 +25,62 @@ import org.junit.runner.RunWith;
 
 @RunWith(AndroidJUnit4.class)
 public final class DeviceTest {
+    @Test public void scannerAcceptsConfiguredStringOrBytesOnly() {
+        assertTrue(InputPlugin.valid("com.vendor.SCAN", "barcode.data"));
+        assertFalse(InputPlugin.valid("android.intent.action.MAIN", "foo"));
+        assertFalse(InputPlugin.valid("com.android.test", "bar"));
+        assertFalse(InputPlugin.valid("a b", "value"));
+        assertFalse(InputPlugin.valid("a", null));
+        Intent input = new Intent("com.vendor.SCAN");
+        assertNull(InputPlugin.code(input, "value", "UTF-8"));
+        input.putExtra("value", "  0000291\r\n");
+        assertEquals("0000291", InputPlugin.code(input, "value", "UTF-8"));
+        input.putExtra("value", "商品-123".getBytes(Charset.forName("GB18030")));
+        assertEquals("商品-123", InputPlugin.code(input, "value", "GB18030"));
+        input.putExtra("value", "X\nY");
+        assertNull(InputPlugin.code(input, "value", "UTF-8"));
+        input.putExtra("value", new byte[]{(byte)0xc2});
+        assertNull(InputPlugin.code(input, "value", "UTF-8"));
+        byte[] bytes = new byte[257];
+        Arrays.fill(bytes, (byte)'X');
+        input.putExtra("value", bytes);
+        assertNull(InputPlugin.code(input, "value", "UTF-8"));
+    }
+
+    @Test public void cameraDistinguishesCancelDenialAndInvalidCodes() throws Exception {
+        assertFalse(DevicePlugin.scanAnswer(new ActivityResult(Activity.RESULT_CANCELED, null), 256).has("code"));
+        Intent denied = new Intent().putExtra(Intents.Scan.MISSING_CAMERA_PERMISSION, true);
+        assertTrue(assertThrows(IllegalArgumentException.class,
+            () -> DevicePlugin.scanAnswer(new ActivityResult(Activity.RESULT_CANCELED, denied), 256))
+            .getMessage().contains("相机权限"));
+        Intent value = new Intent().putExtra(Intents.Scan.RESULT, "  0000291\r\n");
+        ActivityResult result = new ActivityResult(Activity.RESULT_OK, value);
+        assertEquals("0000291", DevicePlugin.scanAnswer(result, 256).getString("code"));
+        value.putExtra(Intents.Scan.RESULT, "AB\nCD");
+        assertThrows(IllegalArgumentException.class, () -> DevicePlugin.scanAnswer(result, 256));
+        char[] chars = new char[257];
+        Arrays.fill(chars, 'X');
+        for (int limit : new int[] {100, 160, 256}) {
+            String entry = new String(chars, 0, limit);
+            value.putExtra(Intents.Scan.RESULT, entry);
+            assertEquals(entry, DevicePlugin.scanAnswer(result, limit).getString("code"));
+            value.putExtra(Intents.Scan.RESULT, entry + "Y");
+            assertThrows(IllegalArgumentException.class, () -> DevicePlugin.scanAnswer(result, limit));
+        }
+    }
+
+    @Test public void outgoingImageIsReadOnlyForTheChosenRecipient() {
+        Uri uri = Uri.parse("content://sample.fileprovider/outgoing/file.png");
+        Intent send = SharePlugin.imageIntent(uri);
+        assertEquals(Intent.ACTION_SEND, send.getAction());
+        assertEquals("image/png", send.getType());
+        assertEquals(uri, send.getClipData().getItemAt(0).getUri());
+        assertEquals(uri, send.getExtras().get(Intent.EXTRA_STREAM));
+        assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, send.getFlags());
+        assertNull(send.getPackage());
+        assertNull(send.getComponent());
+    }
+
     @Test public void remindersOnlyOnCategoryIncreases() throws Exception {
         JSONObject old = new JSONObject().put("draft", 5);
         assertFalse(ReminderJob.increased(old, old));

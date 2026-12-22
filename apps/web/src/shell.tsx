@@ -1,8 +1,9 @@
-import { ArrowLeftRight, Boxes, ChartColumn, ChevronDown, ClipboardCheck, HandCoins, History, House, KeyRound, LayoutGrid, LogOut, Package, PackageMinus, PackagePlus, Plus, ReceiptText, Settings, ShoppingCart, Store, TrendingUp, Truck, Undo2, UserCog, Users, Wallet, type LucideIcon } from 'lucide-react'
+import { Bell, BookOpen, CalendarClock, ContactRound, FileCheck2, Layers3, MonitorCheck, PackageOpen, PanelsTopLeft, Printer, ScanBarcode, Tags, Wrench, ArrowLeftRight, Boxes, ChartColumn, ChevronDown, ClipboardCheck, HandCoins, History, House, KeyRound, LayoutGrid, LogOut, Package, PackageMinus, PackagePlus, Plus, ReceiptText, Settings, ShoppingCart, Store, TrendingUp, Truck, Undo2, UserCog, Users, Wallet, type LucideIcon } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ExitGuard } from './use-exit-guard'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
-import { client, logout, post } from './api'
+import { client, logout, post, useGet } from './api'
+import { money, qty } from './format'
 import { left, renewFace, turnOffFace, turnOnFace } from './face'
 import { Reminders } from './mobile'
 import { appVersion, BACK, canGoBack, bars, face, faceName, nativeBars, setTabs, useBack, useTabClick, type FaceKind, type Tab } from './native'
@@ -30,6 +31,12 @@ const NAV: { title?: string; items: Item[] }[] = [
   { title: '商品和库存', items: [
     { to: '/products', name: '商品', icon: Package },
     { to: '/stock', name: '库存查询', icon: Boxes, perm: ['stock.view'] },
+    { to: '/stock/lots', name: '批次与效期', icon: CalendarClock, perm: ['stock.view'] },
+    { to: '/stock/serials', name: '串码跟踪', icon: ScanBarcode, perm: ['stock.view'] },
+    { to: '/docs/assemble', name: '组装', icon: Layers3, perm: ['stock.view'] },
+    { to: '/docs/disassemble', name: '拆卸', icon: PackageOpen, perm: ['stock.view'] },
+    { to: '/opening', name: '期初库存', icon: PackagePlus, perm: ['stock.edit'] },
+    { to: '/labels', name: '商品标签', icon: Tags, perm: ['stock.view'] },
     { to: '/docs/count', name: '盘点', icon: ClipboardCheck, perm: ['stock.view'] },
     { to: '/docs/transfer', name: '调拨', icon: ArrowLeftRight, perm: ['stock.view'] },
     { to: '/docs/stock_in', name: '其他入库', icon: PackagePlus, perm: ['stock.view'] },
@@ -37,15 +44,27 @@ const NAV: { title?: string; items: Item[] }[] = [
   ] },
   { title: '资金', items: [
     { to: '/cash', name: '收付款和收支', icon: HandCoins, perm: ['cash.view'] },
+    { to: '/vouchers', name: '收付和核销凭证', icon: FileCheck2, perm: ['cash.view'] },
+    { to: '/balances', name:'应收和应付', icon:ReceiptText, perm:['cash.view'] },
     { to: '/funds', name: '资金账户', icon: Wallet, perm: ['cash.view'] },
   ] },
   { title: '报表', items: [
     { to: '/reports/sales', name: '销售统计', icon: ChartColumn, perm: ['report.view'] },
     { to: '/reports/purchases', name: '进货统计', icon: ChartColumn, perm: ['report.view', 'cost'] },
-    { to: '/reports/profit', name: '经营利润', icon: TrendingUp, perm: ['report.view', 'cost', 'whole'] },
+    { to: '/reports/profit', name: '经营利润', icon: TrendingUp, perm: ['report.view', 'cash.view', 'cost', 'whole'] },
     { to: '/reports/flow', name: '收发存', icon: ChartColumn, perm: ['report.view', 'all'] },
   ] },
+  { title: '我的', items: [
+    { to: '/messages', name: '消息与帮助', icon: Bell },
+    { to: '/pair', name: '电脑登录', icon: MonitorCheck },
+    { to: '/devices', name: '扫码与打印', icon: Printer },
+    { to: '/service', name: '会员服务', icon: ContactRound, perm: ['owner'] },
+  ] },
   { title: '管理', items: [
+    { to: '/directory', name: '基础资料', icon: PanelsTopLeft },
+    { to: '/organization', name: '门店仓库与人员', icon: Store },
+    { to: '/numbering', name: '字段与编号', icon: Wrench, perm: ['setting.edit'] },
+    { to: '/books', name: '初始化与恢复', icon: BookOpen, perm: ['owner'] },
     { to: '/members', name: '员工和权限', icon: UserCog, perm: ['member.edit'] },
     { to: '/settings', name: '系统设置', icon: Settings, perm: ['setting.edit'] },
     { to: '/logs', name: '操作日志', icon: History, perm: ['log.view'] },
@@ -53,9 +72,9 @@ const NAV: { title?: string; items: Item[] }[] = [
 ]
 
 /** 报表和管理要全部满足，其他的有一项就显示 */
-function useNav() {
+export function useNav() {
   const me = useMe(), { can, cost, own, company } = me
-  const ok = (p: string) => (p === 'cost' ? cost : p === 'all' ? !own : p === 'whole' ? !own && !company.warehouses : can(p))
+  const ok = (p: string) => (p === 'owner' ? company.member.role === 'owner' : p === 'cost' ? cost : p === 'all' ? !own : p === 'whole' ? me.whole : can(p))
   return NAV.map(g => {
     const items = g.items.filter(i => !i.perm || (g.title === '报表' ? i.perm.every(ok) : i.perm.some(ok)))
     const extra = businessPages.filter(p => p.section === g.title && p.allowed(me))
@@ -63,15 +82,21 @@ function useNav() {
   }).filter(g => g.items.length)
 }
 
-export const CREATE: [string, string, LucideIcon, string][] = [
+const CREATE: [string, string, LucideIcon, string][] = [
   ['sale', '销售单', ShoppingCart, 'sale.edit'], ['sale_order', '销售订单', ReceiptText, 'sale.edit'], ['sale_return', '销售退货单', Undo2, 'sale.edit'],
   ['purchase', '进货单', Truck, 'buy.edit'], ['purchase_order', '进货订单', ReceiptText, 'buy.edit'], ['purchase_return', '进货退货单', Undo2, 'buy.edit'],
+  ['assemble', '组装单', Layers3, 'stock.edit'], ['disassemble', '拆卸单', PackageOpen, 'stock.edit'],
   ['count', '盘点单', ClipboardCheck, 'stock.edit'], ['transfer', '调拨单', ArrowLeftRight, 'stock.edit'], ['stock_in', '其他入库单', PackagePlus, 'stock.edit'], ['stock_out', '其他出库单', PackageMinus, 'stock.edit'],
 ]
 
 export async function leave() {
-  left.mark()      // 登录页就不自动弹面容 ID 了
-  await logout()
+  try {
+    await logout()
+    left.mark()
+  } catch {
+    toast('尚未退出登录，请检查网络后重试', 'bad')
+    return
+  }
   client.clear()
   location.replace('/')
 }
@@ -135,36 +160,24 @@ export function Shell() {
   )
 }
 
+export function useCreateItems() {
+  const { can, company } = useMe()
+  if (company.warehouses?.length === 0) return []
+  const stock = company.member.scopes?.stock
+  const count = can('stock.view') && (!stock || stock.some(id => !company.warehouses || company.warehouses.includes(id)))
+  return CREATE.filter(([type, , , p]) => can(p) && (type !== 'count' || count))
+}
+
 function CreateMenu() {
-  const { can } = useMe()
-  const list = CREATE.filter(([, , , p]) => can(p))
+  const list = useCreateItems()
   if (!list.length) return null
   return <Menu className="btn main block" button={<><Plus size={17} />开单</>}>{(close) => list.map(([t, name, Icon]) => <Link key={t} to={`/docs/${t}/new`} onClick={close}><Icon size={16} />{name}</Link>)}</Menu>
 }
 
-function Tabs() {
+function useTabs() {
   const { can } = useMe()
   const [open, setOpen] = useState(false)
-  const list = CREATE.filter(([, , , p]) => can(p))
-  const docs = can('sale.view') ? 'sale' : can('buy.view') ? 'purchase' : 'stock_in'
-  return (
-    <nav className="tabs">
-      <NavLink to="/" end><House size={21} />首页</NavLink>
-      <NavLink to={`/docs/${docs}`} className={({ isActive }) => (isActive || location.pathname.startsWith('/doc') ? 'active' : '')}><ReceiptText size={21} />单据</NavLink>
-      {list.length ? <button className="go" onClick={() => setOpen(true)}><span><Plus size={24} /></span>开单</button> : <NavLink to="/products"><Package size={21} />商品</NavLink>}
-      <NavLink to={can('stock.view') ? '/stock' : '/products'}><Boxes size={21} />库存</NavLink>
-      <NavLink to="/more"><LayoutGrid size={21} />更多</NavLink>
-      {open && <Sheet title="开什么单" onClose={() => setOpen(false)}><div className="more-grid">{list.map(([t, name, Icon]) => <Link key={t} to={`/docs/${t}/new`} onClick={() => setOpen(false)}><Icon size={24} />{name}</Link>)}</div></Sheet>}
-    </nav>
-  )
-}
-
-/** 手机 App 的底部标签：和 Tabs 一样的五个，画在原生标签栏上。“开单”还是弹出页面里的面板 */
-function NativeTabs({ guard }: { guard: ExitGuard }) {
-  const { can } = useMe()
-  const go = useNavigate(), { pathname } = useLocation()
-  const [open, setOpen] = useState(false)
-  const list = CREATE.filter(([, , , p]) => can(p))
+  const list = useCreateItems()
   const docs = can('sale.view') ? 'sale' : can('buy.view') ? 'purchase' : can('stock.view') ? 'stock_in' : ''
   const items: (Tab & { to: string })[] = [{ id: 'home', title: '首页', icon: 'house', to: '/' }]
   if (docs) items.push({ id: 'docs', title: '单据', icon: 'doc.text', to: `/docs/${docs}` })
@@ -172,6 +185,33 @@ function NativeTabs({ guard }: { guard: ExitGuard }) {
   if (!list.length || !can('stock.view')) items.push({ id: 'products', title: '商品', icon: 'shippingbox', to: '/products' })
   if (can('stock.view')) items.push({ id: 'stock', title: '库存', icon: 'cube.box', to: '/stock' })
   items.push({ id: 'more', title: '更多', icon: 'square.grid.2x2', to: '/more' })
+  const chooser = open ? <Sheet title="开什么单" onClose={() => setOpen(false)}><div className="more-grid">{list.map(([t, name, Icon]) => <Link key={t} to={`/docs/${t}/new`} onClick={() => setOpen(false)}><Icon size={24} />{name}</Link>)}</div></Sheet> : null
+  return { items, setOpen, chooser }
+}
+
+const tabIcons: Record<string, LucideIcon> = { home: House, docs: ReceiptText, products: Package, stock: Boxes, more: LayoutGrid }
+
+function Tabs() {
+  const { items, setOpen, chooser } = useTabs()
+  const { pathname } = useLocation()
+  return (
+    <nav className="tabs">
+      {items.map(({ id, title, to }) => {
+        if (id === 'create') return <button key={id} className="go" onClick={() => setOpen(true)}><span><Plus size={24} /></span>{title}</button>
+        const Icon = tabIcons[id]
+        return <NavLink key={id} to={to} end={id === 'home'} className={({ isActive }) => isActive || (id === 'docs' && pathname.startsWith('/doc')) ? 'active' : ''}>
+          <Icon size={21} />{title}
+        </NavLink>
+      })}
+      {chooser}
+    </nav>
+  )
+}
+
+/** 网页与原生底栏使用同一份岗位菜单和开单面板。 */
+function NativeTabs({ guard }: { guard: ExitGuard }) {
+  const go = useNavigate(), { pathname } = useLocation()
+  const { items, setOpen, chooser } = useTabs()
   const key = items.map((x) => x.id + x.to).join()
   // 选中哪个标签照着实际的标签配置算：单据详情也算“单据”，几个标签指向同一页时选第一个，找不到就都不选
   const tab = pathname === '/' ? 'home' : pathname.startsWith('/doc') ? 'docs' : items.find((x) => x.to && x.to !== '/' && pathname.startsWith(x.to))?.id ?? null
@@ -186,22 +226,30 @@ function NativeTabs({ guard }: { guard: ExitGuard }) {
       else go(x.to, { replace: x.to === '/' })
     }
   })
-  return open ? <Sheet title="开什么单" onClose={() => setOpen(false)}><div className="more-grid">{list.map(([t, name, Icon]) => <Link key={t} to={`/docs/${t}/new`} onClick={() => setOpen(false)}><Icon size={24} />{name}</Link>)}</div></Sheet> : null
+  return chooser
 }
 
 /** 手机上的“更多”。最下面写着页面和 App 外壳的版本，客服问“用的哪一版”时看这里 */
 export function More() {
   const nav = useNav(), { company, companies, invites, account } = useMe()
+  const { data: h } = useGet('/home', undefined, { stale: 45_000 })
+  const summary = (title: string) => {
+    if (title === '销售' && h?.month) return '本月销售 ' + money(h.month.amount)
+    if (title === '报表' && h?.month?.profit !== undefined) return '本月毛利 ' + money(h.month.profit)
+    if (title === '商品和库存' && h?.stock_qty !== undefined) return '共 ' + qty(h.stock_qty) + (h.stock_value !== undefined ? ' · 金额 ' + money(h.stock_value) : '')
+    if (title === '资金' && h?.receivable !== undefined) return (h.scoped ? '范围内应收 ' : '应收 ') + money(h.receivable) + (h.payable !== undefined ? ' · 应付 ' + money(h.payable) : '')
+  }
   const [pass, setPass] = useState(false)
   return (
     <Page title="更多">
       <div className="card pad"><div className="line"><b>{company.name}</b><span className="soft">到期 {company.expires}</span></div><div className="line soft"><span>{company.member.name} · {company.member.role_name}</span><span>{account.phone}</span></div></div>
-      {nav.filter((g) => g.title).map((g) => <section className="card" key={g.title}><h2>{g.title}</h2><div className="more-grid">{g.items.map((x) => <Link key={x.to} to={x.to}><x.icon size={24} />{x.name}</Link>)}</div></section>)}
+      {nav.filter((g) => g.title).map((g) => <section className="card" key={g.title}><h2 className="row">{g.title}<small className="soft">{summary(g.title!)}</small></h2><div className="more-grid">{g.items.map((x) => <Link key={x.to} to={x.to}><x.icon size={24} />{x.name}</Link>)}</div></section>)}
       <section className="card"><div className="more-grid" style={{ paddingTop: 12 }}>
         <Reminders />
         <button onClick={() => setPass(true)}><KeyRound size={24} />修改密码</button>
         {companies.length > 1 && companies.filter((c) => c.id !== company.id).map((c) => <button key={c.id} onClick={() => changeCompany(c.id)}><Store size={24} />{c.name}</button>)}
         {invites.map((c) => <a key={c.id} href="/choose"><Store size={24} />加入 {c.name}</a>)}
+        {account.vendor && <a href="/vendor"><Store size={24} />厂商后台</a>}
         <button onClick={leave}><LogOut size={24} />退出登录</button>
       </div></section>
       <FaceSwitch phone={account.phone} />

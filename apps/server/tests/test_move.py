@@ -52,6 +52,29 @@ class Move(unittest.TestCase):
         self.assertEqual(self.docs(s, "biz0"), old + 1)
         check(self, s.id)
 
+    def test_roundtrip_keeps_accounting_and_notice_order(self):
+        s = self.filled()
+        c = s.party()
+        s.put("/settings", dict(wallet_enabled=True))
+        old = None
+        for db in ("biz1", "biz0", "biz1"):
+            asyncio.run(move(s.id, db))
+            notice = s.post("/content", dict(kind="notice", title=db, body="月末盘点"))["id"]
+            messages = s.get("/content")
+            self.assertEqual((messages["unread"], messages["rows"][0]["id"]), (1, notice))
+            s.post("/content/read")
+            plan = s.post("/books/preview", dict(mode="keep"))
+            s.put("/settings", dict(print_title=db))
+            with self.assertRaisesRegex(Fail, "预览后"):
+                s.post("/books/apply", dict(name=plan["name"], challenge=plan["challenge"]))
+            s.post("/wallet", dict(party=c, key=uuid.uuid4().hex, amount=13, fund=s.funds["现金"]))
+            if old:
+                self.assertGreater(notice, old)
+            old = notice
+        self.assertEqual(float(s.get(f"/wallet/{c}")["balance"]), 39)
+        for name, sql in CHECKS.items():
+            self.assertFalse(rows(sql, s.id, db_name="biz1"), name)
+
     def test_selling_while_moving(self):
         """一边开单一边搬：报成功的单一张不少，一张不重。"""
         s, done, stop, wrong = self.filled(), [], threading.Event(), []
@@ -129,6 +152,9 @@ class Move(unittest.TestCase):
         self.assertEqual(self.docs(other, "biz0"), kept)
         self.assertEqual(s.get(f"/files/{s.file}"), PNG)
         check(self, other.id)
+        with self.assertRaisesRegex(Fail, "账套已切换"):
+            s.doc("sale", [(s.p, 1, 9)], party=s.walkin)
+        s.http.headers["X-ERP-Book"] = str(s.get("/me")["company"]["generation"])
         s.doc("sale", [(s.p, 1, 9)], party=s.walkin)
         check(self, s.id)
 
@@ -158,6 +184,21 @@ class Move(unittest.TestCase):
         for name, sql in CHECKS.items():
             self.assertFalse(rows(sql, empty.id, db_name="biz1"), name)
 
+    def test_restore_allows_disabling_staff_with_missing_store(self):
+        s = self.filled()
+        self.backup(s)
+        store = s.post("/stores", dict(name="短期分店"))["id"]
+        wh = s.post("/warehouses", dict(name="短期仓", store=store))["id"]
+        staff = s.staff(store=store, scopes={"stores": [store], "customers": [s.party()]}, warehouses=[wh])
+        asyncio.run(restore(s.id, DB.url("erp_owner", "biz1"), lambda _: True))
+        s.http.headers["X-ERP-Book"] = str(s.get("/me")["company"]["generation"])
+        data = next(r for r in s.get("/members")["rows"] if r["account"] == staff.account)
+        self.assertEqual((data["store"], data["scopes"]["stores"], data["warehouses"]), (None, [store], [wh]))
+        self.assertEqual(staff.get("/parties", kind="customer")["count"], 0)
+        s.put(f"/members/{staff.account}", dict(data, active=False))
+        with self.assertRaises(Fail):
+            staff.get("/products")
+
     def test_restore_keeps_revocations_and_issued_numbers(self):
         s = self.filled()
         staff = s.staff()
@@ -171,6 +212,7 @@ class Move(unittest.TestCase):
             staff.get("/products")
         self.assertEqual(denied.exception.status, 403)
         added.get("/products")
+        s.http.headers["X-ERP-Book"] = str(s.get("/me")["company"]["generation"])
         new = s.doc("sale", [(s.p, 1, 9)], party=s.walkin)
         self.assertNotEqual(s.get(f"/docs/{new}")["no"], issued)
         check(self, s.id)

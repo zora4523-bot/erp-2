@@ -61,7 +61,7 @@ def _gate(w: Work, since: dt.date, until: dt.date):
 
 
 async def _warehouse_scope(w: Work, warehouse: int | None):
-    whs = getattr(w, "stock_warehouses", w.warehouses)
+    whs = w.stock_warehouses
     # 企业级成本尾差 fix 无仓库归属：仅在全仓且具备成本权限时计入，限仓或单仓筛选均不含全局尾差。
     include_fix = w.cost and whs is None and warehouse is None
     empty_scope = False

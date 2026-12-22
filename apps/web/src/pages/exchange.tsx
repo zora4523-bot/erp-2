@@ -1,3 +1,4 @@
+import { OutboundTrace } from '../features/OutboundTrace'
 import { Ban, Barcode, Check, Copy, Download, Plus, Trash2, Undo2, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
@@ -302,18 +303,22 @@ function ExchangeDetail({ id, canCreate, onClose, onCopy }: { id: number; canCre
   )
 }
 
-function LineRows({ lines, stockById, small, onEdit, onDrop }: { lines: DraftLine[]; stockById: Record<number, string>; small: boolean; onEdit: (u: string, x: Partial<DraftLine>) => void; onDrop: (u: string) => void }) {
+function LineRows({ lines, products, warehouse, small, onEdit, onDrop }: { lines: DraftLine[]; products: Record<number, Row>; warehouse: number; small: boolean; onEdit: (u: string, x: Partial<DraftLine>) => void; onDrop: (u: string) => void }) {
+  const { settings } = useMe()
+  const trace = (line: DraftLine) => <OutboundTrace line={line} product={products[line.product]} warehouse={warehouse}
+    lines={lines} apply={onEdit} />
   if (!lines.length) return <p className="soft" style={{ padding: '10px 0' }}>请扫条码回车添加或搜索要兑换的商品（仅支持基本单位出库）。</p>
   if (small) return <div className="cards">{lines.map((l) => {
-    const stock = stockById[l.product] ?? l.stock
+    const stock = products[l.product]?.stock
     return (
       <div className="m-line" key={l.uid}>
         <div className="line"><b>{l.name}</b><button type="button" className="icon-btn" aria-label="删除" onClick={() => onDrop(l.uid)}><Trash2 size={16} /></button></div>
-        <div className="line soft"><small>{[l.spec, `基本单位：${l.unit}`, `库存 ${qty(stock)}`].filter(Boolean).join(' · ')}</small><b className="n">{money(linePts(l).toString())}</b></div>
+        <div className="line soft"><small>{[l.spec, `基本单位：${l.unit}`, stock != null && `库存 ${qty(stock)}`].filter(Boolean).join(' · ')}</small><b className="n">{money(linePts(l).toString())}</b></div>
         <div className="row">
-          <Field label={`数量(${l.unit})`}><Num places={6} value={l.qty} onChange={(v) => onEdit(l.uid, { qty: v })} /></Field>
+          <Field label={`数量(${l.unit})`}><Num places={settings.qty_decimals ?? 6} value={l.qty} onChange={(v) => onEdit(l.uid, { qty: v })} /></Field>
           <Field label="每单位积分"><Num places={4} value={l.unit_points} placeholder="0" onChange={(v) => onEdit(l.uid, { unit_points: v })} /></Field>
         </div>
+        {trace(l)}
         <div style={{ marginTop: 8 }}><Text value={l.note} maxLength={200} placeholder="行备注（可选）" onChange={(note) => onEdit(l.uid, { note })} /></div>
       </div>
     )
@@ -321,12 +326,12 @@ function LineRows({ lines, stockById, small, onEdit, onDrop }: { lines: DraftLin
   return <div className="table-box"><table className="dense lines">
     <thead><tr><th>#</th><th className="c-name">商品</th><th className="r c-qty">数量</th><th className="r c-price">每单位积分</th><th className="r c-sum">行积分</th><th className="c-note">备注</th><th className="c-x" /></tr></thead>
     <tbody>{lines.map((l, i) => {
-      const stock = stockById[l.product] ?? l.stock
+      const stock = products[l.product]?.stock
       return (
         <tr key={l.uid}>
           <td>{i + 1}</td>
-          <td>{l.name}<span className="sub">{[l.spec, `单位 ${l.unit}`, `库存 ${qty(stock)}`].filter(Boolean).join(' · ')}</span></td>
-          <td><Num places={6} value={l.qty} aria-label={`${l.name}数量`} onChange={(v) => onEdit(l.uid, { qty: v })} /></td>
+          <td>{l.name}{trace(l)}<span className="sub">{[l.spec, `单位 ${l.unit}`, stock != null && `库存 ${qty(stock)}`].filter(Boolean).join(' · ')}</span></td>
+          <td><Num places={settings.qty_decimals ?? 6} value={l.qty} aria-label={`${l.name}数量`} onChange={(v) => onEdit(l.uid, { qty: v })} /></td>
           <td><Num places={4} value={l.unit_points} placeholder="0" aria-label={`${l.name}每单位积分`} onChange={(v) => onEdit(l.uid, { unit_points: v })} /></td>
           <td className="r strong">{money(linePts(l).toString())}</td>
           <td><Text value={l.note} maxLength={200} placeholder="备注" onChange={(note) => onEdit(l.uid, { note })} /></td>
@@ -380,8 +385,8 @@ function ExchangeForm({ initial, onClose, onSaved }: { initial?: ExchangeDraftSe
   const avail = ptsQ.data ? big(ptsQ.data.points) : null
   const lineIds = [...new Set(lines.map((l) => l.product))].sort((a, b) => a - b).join(',')
   const stockQ = useGet(lineIds && whId ? '/products' : null, { ids: lineIds, warehouse: whId, size: 500 }, { keep: false })
-  const stockById = useMemo(
-    () => Object.fromEntries(((stockQ.data?.rows ?? []) as Row[]).map((p) => [p.id, String(p.stock ?? '0')])),
+  const products = useMemo(
+    () => Object.fromEntries(((stockQ.data?.rows ?? []) as Row[]).map((p) => [p.id, p])),
     [stockQ.data],
   )
 
@@ -462,7 +467,7 @@ function ExchangeForm({ initial, onClose, onSaved }: { initial?: ExchangeDraftSe
       const body = same([who.id, whId, date, note, lines, actualIn, paidIn, approve], () => ({
         key, party: who.id, warehouse: whId, date: date || null, note, approve,
         actual_points: actualPts.toFixed(2), paid_points: paidPts.toFixed(2),
-        lines: lines.map((l) => ({ product: l.product, unit: l.unit, qty: plain(l.qty), unit_points: plain(l.unit_points), note: l.note })),
+        lines: lines.map((l) => ({ product: l.product, unit: l.unit, qty: plain(l.qty), unit_points: plain(l.unit_points), note: l.note, batch: l.batch, serials: l.serials, secondary: l.secondary || undefined })),
       }))
       const r = await post('/exchanges', body)
       submitGuard.markSucceeded()
@@ -548,9 +553,9 @@ function ExchangeForm({ initial, onClose, onSaved }: { initial?: ExchangeDraftSe
         <div className="grid" onInput={() => (dirty.current = true)}>
           <Field label="客户（仅已建档客户）" must>
             <Combo text={who?.name ?? ''} placeholder="选择客户" load={(q, more) => ['/parties', { kind: 'customer', q, size: more.size, hot: true }]}
-              show={(r) => <span className="opt"><span>{r.name}{r.is_default && <small>散客不可兑换</small>}</span>{r.phone && <span className="side-info">{r.phone}</span>}</span>}
+              show={(r) => <span className="opt"><span>{r.name}{r.walkin && <small>散客不可兑换</small>}</span>{r.phone && <span className="side-info">{r.phone}</span>}</span>}
               onPick={(r) => {
-                if (r.is_default) return toast('散客不能兑换积分，请选择已建档客户', 'bad')
+                if (r.walkin) return toast('散客不能兑换积分，请选择已建档客户', 'bad')
                 dirty.current = true
                 if (who?.id !== r.id) scanCtrl.invalidate()
                 setWho({ id: r.id, name: r.name })
@@ -601,11 +606,11 @@ function ExchangeForm({ initial, onClose, onSaved }: { initial?: ExchangeDraftSe
           </span>
           <Scan disabled={busy || !whId || !!scanText.trim() || pendingScans > 0} onCode={code => scanBarcode(code)} />
           <Combo text="" keep placeholder="搜索商品添加（基本单位）" load={(q, more) => ['/products', { q, warehouse: whId || undefined, size: more.size, hot: true }]}
-            show={(r) => <span className="opt"><span>{r.name}{r.spec && <small>{r.spec}</small>}</span><span className="side-info">库存 {qty(r.stock)} {r.unit}</span></span>}
+            show={(r) => <span className="opt"><span>{r.name}{r.spec && <small>{r.spec}</small>}</span>{r.stock != null && <span className="side-info">库存 {qty(r.stock)} {r.unit}</span>}</span>}
             onPick={addProduct}
             onEnter={(code) => scanBarcode(code, { silentNotFound: !/^\d{8,}$/.test(code) })} />
         </div>
-        <LineRows lines={lines} stockById={stockById} small={small} onEdit={(u, x) => (dirty.current = true, setLines((all) => all.map((l) => (l.uid === u ? { ...l, ...x } : l))))}
+        <LineRows lines={lines} products={products} warehouse={whId} small={small} onEdit={(u, x) => (dirty.current = true, setLines((all) => all.map((l) => (l.uid === u ? { ...l, ...x } : l))))}
           onDrop={(u) => (dirty.current = true, setLines((all) => all.filter((l) => l.uid !== u)))} />
         <div className="sum-box" style={{ paddingInline: 0 }}>
           <div className="sum-line"><span>单据积分（自动合计）</span><span className="n strong">{money(docPts.toString())}</span></div>

@@ -7,6 +7,13 @@ export type SalesFilterParams = {
   party?: string
   warehouse?: string
   category?: string
+  employee?: string
+  store?: string
+  salesman?: string
+  brand?: string
+  attribute?: string
+  business?: string
+  gift?: string
 }
 
 type Numeric = string | number | null | undefined
@@ -111,8 +118,8 @@ const hasBoth = (v: Values) => hasValue(v.cost) && hasValue(v.profit)
 const toBig = (v: Numeric) => new Big(hasValue(v) ? v : 0)
 
 export function buildSalesDayQueryParams(filters: SalesFilterParams, page: number, size = PAGE_SIZE) {
-  const { since, until, q, party, warehouse, category } = filters
-  return { group: 'day', since, until, q, party, warehouse, category, page, size }
+  const { since, until, q, party, warehouse, category, employee, store, salesman, brand, attribute, business, gift } = filters
+  return { group: 'day', since, until, q, party, warehouse, category, employee, store, salesman, brand, attribute, business, gift, page, size }
 }
 
 export function buildSalesAnalysisQueryKey(companyId: number, canSeeCost: boolean, filters: SalesFilterParams) {

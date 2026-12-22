@@ -33,7 +33,7 @@ const SPECS: Record<MoneyExportKind, ExportSpec> = {
     label: '导出流水',
     ariaLabel: '导出资金流水',
     queryKeys: ['/funds/moves'],
-    allowedKeys: ['fund', 'since', 'until'],
+    allowedKeys: ['fund', 'item', 'party', 'account', 'kind', 'direction', 'since', 'until'],
   },
   funds: {
     path: '/export/funds',

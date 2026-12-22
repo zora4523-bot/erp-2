@@ -554,6 +554,11 @@ class TierBulkDiscount(unittest.TestCase):
         asyncio.run(backup())
         s.put(f"/customer-prices/tiers/{t2}/items", {"items": [{"product": s.p3, "price": "19.9", "mode": "price"}]})
         asyncio.run(restore(s.id, DB.url("erp_owner", "biz1"), lambda _: True))
+        # 原位恢复提升了账套代次，旧请求必须被拦，重新确认后才允许查询回执。
+        with self.assertRaises(Fail) as stale:
+            s.post(f"/customer-prices/tiers/{t2}/discount/apply", move_body)
+        self.assertEqual(stale.exception.status, 409)
+        s.http.headers["X-ERP-Book"] = str(s.get("/me")["company"]["generation"])
         self.assertEqual(D(s.get("/customer-prices/applicable", party=s.c1, product=s.p3)["rows"][0]["net"]), D("18"))
 
         self.assertTrue(s.post(f"/customer-prices/tiers/{t2}/discount/apply", move_body)["repeated"])

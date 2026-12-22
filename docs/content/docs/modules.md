@@ -20,6 +20,11 @@ type: docs
 | `erp/retail_core.py` | 零售结算、原单分次退货、积分余额与兑换。以小票标识货单，由原有审核流程记账 |
 | `erp/money.py` | 钱的接口：收付款、收支、互转、核销、对账单、资金账户 |
 | `erp/catalog.py` | 资料：商品、分类、客户、供应商、仓库、图片、设置、日志 |
+| `erp/directory.py`、`erp/recognize.py` | 门店与业务员、基础选项、文字开单候选 |
+| `erp/tracking.py` | 行仓库、批次效期、串码和副数校验与查询。实际出入库由 `engine.py` 处理 |
+| `erp/vouchers.py`、`erp/wallet.py` | 收支与核销单、审批、充值、储值和积分 |
+| `erp/printing.py`、`erp/attachments.py` | 小票和标签、设备绑定及任务回执、附件归属 |
+| `erp/portal.py`、`erp/books.py` | 电脑登录确认、企业内容和已读、套餐、账套预览与确认 |
 | `erp/reports.py` | 库存查询、收发存、销售和进货统计、经营利润、首页 |
 | `erp/trade_compare.py` | 按商品、天或月份核对进销、退货、均价、分摊成本和毛利 |
 | `erp/inventory_flow.py` | 商品收发明细、业务来源汇总和进销存变动数量与金额 |
@@ -55,6 +60,8 @@ Capacitor 9 的工程，只是个壳：把 `apps/web` 打包好的页面装进�
 | `android/.../MainActivity.java`、`BarsPlugin.java` | 安卓：注册插件、原生导航栏和标签栏、系统返回、键盘与系统栏留白 |
 | `android/.../DevicePlugin.java`、`ScanActivity.java` | 扫码、系统文件选择与分块写入、提醒开关 |
 | `android/.../PrinterPlugin.java`、`Receipt.java` | 系统打印、已配对的经典蓝牙小票机、中文小票编码 |
+| `android/.../InputPlugin.java`、`SharePlugin.java` | 手持机广播、生成临时图片并调用系统分享 |
+| `android/.../RadioPlugin.java`、`PrintFrame.java` | 经典与低功耗蓝牙发现和连接、写入通道、分包及超时 |
 | `android/.../SessionStore.java`、`ReminderJob.java` | 加密存取登录凭证、后台检查待办 |
 | `android/.../UpdaterPlugin.java` | 远程下发：下载、验签、退回自带页面、清理旧版本 |
 | `android/app/src/test`、`android/app/src/androidTest` | JVM 单元测试、模拟器或专用测试机的设备测试 |
@@ -79,6 +86,12 @@ Capacitor 9 的工程，只是个壳：把 `apps/web` 打包好的页面装进�
 | `format.ts` | 金额、数量、日期的显示 |
 | `kinds.ts` | 单据种类的名字和颜色 |
 | `pages/` | 各个页面：首页、单据列表和开单、单据详情、商品、往来、库存、收付款、报表、员工和设置、打印、厂商后台 |
+| `directory.tsx`、`pages/organization.tsx`、`pages/variants.tsx` | 基础选项、门店、业务员和商品组合 |
+| `pages/entry.tsx`、`pages/line-options.tsx`、`pages/trade-options.tsx` | 文字与跨单带入、批次串码、单据费用和配送 |
+| `pages/tracking.tsx`、`pages/balances.tsx`、`pages/vouchers.tsx` | 追溯明细、往来汇总、收支与核销凭证 |
+| `peripherals.ts`、`pages/devices.tsx`、`pages/labels.tsx`、`paper-image.ts` | 本机设备设置、任务、标签和保存或分享单据图片 |
+| `pages/computer-login.tsx`、`pages/portal.tsx` | 电脑和手机登录确认、消息、服务和账套 |
+| `pages/parameters.tsx`、`pages/numbering.tsx` | 参数、授权、单号和字段配置 |
 | `features/sales-analysis/` | 销售统计的按天曲线图表、分页取齐与局部样式 |
 | `features/retail/`、`pages/retail.tsx` | 扫码收银、挂单取单、零售退货和小票记录 |
 | `features/KitPicker.tsx`、`pages/doc-edit.tsx` | 套餐选择、等级价、扫码和草稿回填 |
@@ -86,6 +99,7 @@ Capacitor 9 的工程，只是个壳：把 `apps/web` 打包好的页面装进�
 | `pages/exchange.tsx`、`pages/invoices.tsx` | 积分兑换与销售、进货开票登记 |
 | `pages/order-report.tsx`、`pages/trade-compare.tsx`、`pages/commission.tsx` | 订单履约、进销对比和业绩提成 |
 | `pages/inventory-flow.tsx`、`pages/stock.tsx` | 进销存变动、来源汇总和出入流水 |
+| `features/OutboundTrace.tsx` | 收银、按原单退货及兑换的批次、串码和副数量 |
 | `style.css` | 全站共用样式 |
 
 ## 测试 `apps/server/tests`
@@ -99,6 +113,11 @@ Capacitor 9 的工程，只是个壳：把 `apps/web` 打包好的页面装进�
 | `test_load.py` | 很多人同时用：不超卖、不重复开单、不卡死，账始终对得上 |
 | `test_move.py` | 搬家、从备份找回一家、图片放对象存储 |
 | `test_sheets.py` | Excel 导入导出，以及算钱用的小函数 |
+| `test_acceptance_batches.py`、`test_tracking.py` | 批次、效期、串码、副数量、调拨、盘点及组装拆卸 |
+| `test_business.py`、`test_directory.py` | 文字开单、单号、资料和数据范围 |
+| `test_trade.py`、`test_vouchers.py` | 税价、储值积分、费用、统计、核销、重试和并发 |
+| `test_books.py`、`test_portal.py`、`test_printing.py` | 新账套和恢复、扫码和试用、打印指令、领取与回执 |
+| `test_combined_schema.py`、`test_integrated_business.py` | 两种历史库升级、跨账套及交易链路，含积分、追溯和退货尾差 |
 | `test_profit_export.py` | 经营利润导出 Excel：口径核对、费用增减、退货、空期间、跨企业隔离与权限拒绝 |
 | `test_retail_core.py` | 收银重试、并发退货、分摊尾差、作废冲回、散客和企业隔离 |
 
@@ -109,6 +128,7 @@ Capacitor 9 的工程，只是个壳：把 `apps/web` 打包好的页面装进�
 | 位置 | 内容 |
 |---|---|
 | `ops/pigsty/` | 集群与告警模板、操作步骤。见 [Pigsty 部署](/docs/pigsty/) |
+| `tools/print_box.py` | [云打印接收端](/docs/printing/)，支持写文件验证和发送到局域网打印机 |
 | `tools/app_openapi.py` | 从程序导出接口说明到 `docs/static/openapi/app.json`，每个接口一句中文说明 |
 | `tools/docs.sh`、`tools/check_site.py` | 生成文档站、检查站内链接 |
 | `tools/bundle.py` | 把打包好的页面做成远程下发的压缩包，离线签名 |

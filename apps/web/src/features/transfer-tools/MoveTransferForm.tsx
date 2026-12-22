@@ -37,7 +37,8 @@ export type MoveTransferFormProps = {
 export function MoveTransferForm({ initial, onClose }: MoveTransferFormProps) {
   const { today, can } = useMe()
   const go = useNavigate()
-  const canEdit = can('cash.edit')
+  const { settings } = useMe()
+  const canEdit = can('cash.edit') && (settings.auto_approve || can('cash.approve'))
   const fundsQ = useGet('/funds', undefined, { fresh: true })
   const fundsLoaded = Boolean(fundsQ.data)
   const fundsReady = fundsLoaded && !fundsQ.error
@@ -109,7 +110,7 @@ export function MoveTransferForm({ initial, onClose }: MoveTransferFormProps) {
 
   const [runSubmit, busy] = useSubmit(async () => {
     if (!confirmOpenRef.current || !confirmData) return
-    if (!canEdit) throw new Error('你没有登记收付款的权限')
+    if (!canEdit) throw new Error('当前没有直接登记账户互转的权限')
     if (fundsQ.error) throw new Error(fundsQ.error.message || '资金账户加载失败，请重试')
     if (!fundsQ.data) throw new Error('资金账户仍在加载，请稍候')
 
@@ -231,7 +232,7 @@ export function MoveTransferForm({ initial, onClose }: MoveTransferFormProps) {
       if (decision.kind === 'open_confirm') {
         cur.openConfirm()
       } else if (decision.reason === 'no_permission') {
-        toast('你没有登记收付款的权限', 'bad')
+        toast('当前没有直接登记账户互转的权限', 'bad')
       } else if (decision.reason === 'funds_not_ready') {
         toast(cur.fundsError ? '资金账户加载失败，请重试' : '资金账户仍在加载，请稍候', 'bad')
       }
@@ -426,7 +427,7 @@ export function MoveTransferForm({ initial, onClose }: MoveTransferFormProps) {
               </p>
             )}
 
-            {!canEdit && <p className="wide bad-text">你没有登记收付款的权限</p>}
+            {!canEdit && <p className="wide bad-text">当前没有直接登记账户互转的权限</p>}
           </form>
         </div>
       </Sheet>

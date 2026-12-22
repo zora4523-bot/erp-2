@@ -499,6 +499,41 @@ class OrderTools(unittest.TestCase):
         self.assertEqual((data_ew, total_ew), ([], None))
         check(self, s.id)
 
+    def test_order_stock_unavailable_is_not_a_physical_zero(self):
+        s = Shop("预定库存范围")
+        other = s.warehouse("可见但无货")
+        p = s.product("套件", trade_price=6, buy_price=4)
+        customer, supplier = s.party(), s.party("supplier", "上游")
+        s.doc("purchase", [(p, 9, 4)], party=supplier)
+        perms = ["report.view", "sale.view", "buy.view", "stock.view"]
+        empty = s.staff("finance", perms=perms, see_cost=True, own_only=False, scopes={"stock": []})
+        split = s.staff("finance", perms=perms, see_cost=True, own_only=False, scopes={"stock": [other]})
+        for side, kind, party in (("sales", "sale_order", customer), ("purchases", "purchase_order", supplier)):
+            for warehouse in (s.wh, other):
+                s.doc(kind, [(p, 2, 6)], party=party, warehouse=warehouse)
+            for group in ("product", "party", "detail"):
+                params = dict(side=side, group=group)
+                for employee, warehouse, docs in ((empty, None, 2), (split, s.wh, 1)):
+                    filters = params if warehouse is None else params | dict(warehouse=warehouse)
+                    r = employee.get("/reports/orders", **filters)
+                    self.assertEqual((r["docs"], D(r["order_qty"])), (docs, D(2 * docs)))
+                    self.assertIs(r.get("stock_unavailable"), True)
+                    self.assertEqual(D(r["stock"]), 0)
+                    self.assertTrue(all(D(row["stock"]) == 0 for row in r["rows"]))
+                    book, _, note, columns, rows, _ = parse_book(self.export_raw(employee, **filters).content)
+                    book.close()
+                    self.assertTrue(rows)
+                    self.assertNotIn("当前库存", columns)
+                    self.assertNotIn("授权库存", note)
+                visible = split.get("/reports/orders", **params, warehouse=other)
+                self.assertNotIn("stock_unavailable", visible)
+                self.assertEqual(D(visible["stock"]), 0)
+                book, _, _, _, _, total = parse_book(self.export_raw(split, **params, warehouse=other).content)
+                book.close()
+                self.assertEqual(num_cell(total["当前库存"]), 0)
+                self.assertEqual(D(s.get("/reports/orders", **params)["stock"]), 9)
+        check(self, s.id)
+
     def test_direct_export_entry_checks_perm_and_split_stock_warehouses(self):
         """直接调用 export_orders 仍强制校验权限，并遵守异仓库存授权。"""
         from erp import db, order_report

@@ -14,7 +14,7 @@ from .auth import route
 from .catalog import Page, Size, words
 from .db import Args, Work, plain
 from .docs import DOC_HANDLERS
-from .report_scope import DOC_MAKER, LINE_WAREHOUSE, SALES_STAFF
+from .report_scope import DOC_MAKER, LINE_WAREHOUSE, MEMBERS, SALES_STAFF
 from .rules import DOCS, ZERO, Stop
 
 router = APIRouter(prefix="/api")
@@ -47,12 +47,12 @@ def _commission_cell(r: dict):
 
 def can_edit_plans(w: Work) -> bool:
     """提成方案影响全企业核算，需完整授权的 setting.edit（全范围、全仓库、可看成本）。"""
-    return w.can("setting.edit") and not w.own and w.warehouses is None and not getattr(w, "scopes", {}) and w.cost
+    return w.can("setting.edit") and w.whole and w.cost
 
 
 def need_plan_edit(w: Work):
     w.need("setting.edit")
-    if w.own or w.warehouses is not None or getattr(w, "scopes", {}):
+    if not w.whole:
         raise Stop(403, "提成方案作用于整个企业，你的范围只有一部分")
     w.need_cost()
 
@@ -130,6 +130,8 @@ async def list_plans(
     where = ["true"]
     if not editable and w.own:
         where.append(f"(p.account IS NULL OR p.account = {a(w.account)})")
+    elif "employees" in w.scopes or "stores" in w.scopes:
+        where.append(f"(p.account IS NULL OR p.account IN (SELECT account FROM {SALES_STAFF} staff))")
     if account is not None:
         where.append(f"p.account = {a(account)}")
     if scope == "default":
@@ -145,11 +147,11 @@ async def list_plans(
     rows = await w.db.fetch(
         f"""SELECT p.id, p.version, p.rev, p.account, m.name AS account_name, m.active AS account_active,
                p.basis, p.rate, p.effective_from, p.effective_to, p.active, p.note,
-               p.maker, mk.name AS maker_name, p.created_at, p.disabled_at, p.disabled_by, db.name AS disabled_by_name
+               mk.account AS maker, mk.name AS maker_name, p.created_at, p.disabled_at, db.account AS disabled_by, db.name AS disabled_by_name
             FROM commission_plan p
-            LEFT JOIN member m ON m.account = p.account
-            LEFT JOIN member mk ON mk.account = p.maker
-            LEFT JOIN member db ON db.account = p.disabled_by
+            LEFT JOIN {SALES_STAFF} m ON m.account = p.account
+            LEFT JOIN {MEMBERS} mk ON mk.account = p.maker
+            LEFT JOIN {MEMBERS} db ON db.account = p.disabled_by
             WHERE {cond}
             ORDER BY p.active DESC, (p.account IS NOT NULL) ASC, p.account ASC NULLS FIRST, p.effective_from DESC, p.version DESC, p.id DESC
             LIMIT {a(size)} OFFSET {a((page - 1) * size)}""",
@@ -183,11 +185,11 @@ async def create_plan(w: Work, body: PlanIn):
 
     target_name = "默认方案"
     if body.account is not None:
-        m = await w.db.fetchrow("SELECT account, name, active FROM member WHERE account = $1", body.account)
+        m = await w.db.fetchrow(f"SELECT account, name, active FROM {SALES_STAFF} s WHERE account = $1", body.account)
         if m is None:
-            raise Stop(422, "员工不存在")
+            raise Stop(422, "员工不存在" if body.account >= 0 else "业务员不存在")
         if not m["active"]:
-            raise Stop(409, f"员工“{m['name']}”已停用")
+            raise Stop(409, f"{'员工' if body.account > 0 else '业务员'}“{m['name']}”已停用")
         target_name = m["name"]
 
     latest = await w.db.fetchrow(
@@ -221,8 +223,8 @@ async def disable_plan(w: Work, ref: int, body: PlanDisableIn):
     need_plan_edit(w)
     await w.db.execute("SELECT 1 FROM tenant WHERE id = $1 FOR NO KEY UPDATE", w.company)
     p = await w.db.fetchrow(
-        """SELECT p.id, p.version, p.rev, p.account, p.effective_from, p.effective_to, p.active, m.name AS account_name
-           FROM commission_plan p LEFT JOIN member m ON m.account = p.account
+        f"""SELECT p.id, p.version, p.rev, p.account, p.effective_from, p.effective_to, p.active, m.name AS account_name
+           FROM commission_plan p LEFT JOIN {SALES_STAFF} m ON m.account = p.account
            WHERE p.id = $1 FOR NO KEY UPDATE OF p""",
         ref,
     )
@@ -299,7 +301,9 @@ async def commission_report(
     if w.warehouses is not None:
         line_where.append(f"{LINE_WAREHOUSE} = ANY({a(w.warehouses)})")
 
-    post_where = ["true"]
+    # 原销售单若超出范围，不把关联退货误算成未指定人员的提成。
+    doc_where.append("(d.type <> 'sale_return' OR d.src IS NULL OR o.id IS NOT NULL)")
+    post_where = ["(b.owner_account IS NULL OR ow.account IS NOT NULL)"]
     if w.own:
         me = a(w.account)
         post_where.append(f"b.owner_account = {me}")
@@ -320,8 +324,8 @@ async def commission_report(
             d.id, d.no, d.type, d.date,
             scope.warehouse, coalesce(wh.name, '多个仓库') AS warehouse_name,
             d.party, pt.name AS party_name, pt.pinyin AS party_pinyin,
-            {DOC_MAKER} AS maker, mk.name AS maker_name,
-            d.salesman, sm.name AS salesman_name,
+            mk.account AS maker, mk.name AS maker_name,
+            sm.account AS salesman, sm.name AS salesman_name,
             d.src, o.no AS src_no, o.date AS src_date,
             CASE WHEN d.type = 'sale_return' AND d.src IS NOT NULL THEN {original_owner} ELSE {owner} END AS owner_account,
             CASE WHEN d.type = 'sale_return' AND d.src IS NOT NULL THEN o.date ELSE d.date END AS plan_date,
@@ -344,7 +348,7 @@ async def commission_report(
         LEFT JOIN doc o ON o.id = d.src
         LEFT JOIN warehouse wh ON wh.id = scope.warehouse
         LEFT JOIN party pt ON pt.id = d.party
-        LEFT JOIN member mk ON mk.account = {DOC_MAKER}
+        LEFT JOIN {MEMBERS} mk ON mk.account = {DOC_MAKER}
         LEFT JOIN {SALES_STAFF} sm ON sm.account = d.salesman
         WHERE {' AND '.join(doc_where)}
     ),

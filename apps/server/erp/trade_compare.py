@@ -9,7 +9,7 @@ from .auth import route
 from .catalog import Page, Size, words
 from .db import Args, Work
 from .docs import DOC_HANDLERS
-from .report_scope import DOC_MAKER, LINE_WAREHOUSE, SALES_STAFF
+from .report_scope import DOC_MAKER, LINE_WAREHOUSE, MEMBERS, person_filter
 from .rules import ZERO, Stop
 
 router = APIRouter(prefix="/api")
@@ -29,12 +29,7 @@ BASIS = {
     "note": "数量按商品基本单位汇总。退货率为退货量除以原量，均价为退货前的成交额除以原量。净额已分摊整单优惠与费用，销售净额减去结转成本即为毛利。分母不大于零时显示横线。",
 }
 
-GROUPS = {
-    "product": ("l.product", "max(p.name)", "max(p.code)", "max(p.spec)", "max(p.brand)", "max(p.unit)"),
-    "day": ("d.date", "to_char(d.date, 'YYYY-MM-DD')", "''", "''", "''", "''"),
-    "month": ("to_char(d.date, 'YYYY-MM')", "to_char(d.date, 'YYYY-MM')", "''", "''", "''", "''"),
-}
-
+GROUPS = {"product": "l.product", "day": "d.date", "month": "to_char(d.date, 'YYYY-MM')"}
 GROUP_LABELS = {"product": "按商品", "day": "按天", "month": "按月"}
 
 METRIC_HEADS = [
@@ -163,7 +158,7 @@ async def compare(
 
     if since > until:
         raise Stop(422, "开始日期不能晚于结束日期")
-    key, name, code, spec, brand_col, unit = GROUPS[group]
+    key = GROUPS[group]
     a = Args(list(TYPES), since, until)
     where = ["d.status = 'done'", "d.type = ANY($1::text[])", "d.date BETWEEN $2 AND $3"]
     if warehouse is not None:
@@ -172,7 +167,7 @@ async def compare(
         where.append(f"p.category = {a(category)}")
     where += words(a, brand, "p.brand")
     if maker is not None:
-        where.append(f"{DOC_MAKER} = {a(maker)}")
+        where.append(person_filter(a, DOC_MAKER, maker))
     where += words(a, note, "d.note", "l.note")
     where += words(a, q, "p.name", "p.code", "p.spec", "p.barcode", "p.pinyin", "p.brand")
     if w.own:
@@ -192,19 +187,34 @@ async def compare(
         coalesce(sum(l.net) FILTER (WHERE d.type = 'sale'), 0) AS sale_gross_amount,
         coalesce(sum(l.net) FILTER (WHERE d.type = 'sale_return'), 0) AS sale_return_amount,
         coalesce(sum(CASE d.type WHEN 'sale' THEN l.cost WHEN 'sale_return' THEN -l.cost ELSE 0 END), 0) AS sale_cost"""
-    join = "FROM doc d JOIN doc_line l ON l.doc = d.id JOIN product p ON p.id = l.product"
-
-    sums = await w.db.fetchrow(f"SELECT count(DISTINCT {key}) AS count, {aggs} {join} WHERE {cond}", *a.values)
-    inner = f"SELECT {key} AS key, {name} AS name, {code} AS code, {spec} AS spec, {brand_col} AS brand, {unit} AS unit, {aggs} {join} WHERE {cond} GROUP BY {key}"
+    # 先按授权行归组。商品有外键，仅在按资料筛选时才需在此步联表。
+    join = "JOIN product p ON p.id = l.product" if category is not None or brand.strip() or q.strip() else ""
     order = (
         "key DESC"
         if group in ("day", "month")
         else "abs(sale_gross_amount - sale_return_amount) + abs(buy_gross_amount - buy_return_amount) DESC, abs(sale_gross_amount) + abs(buy_gross_amount) DESC, key ASC"
     )
-    rows = await w.db.fetch(
-        f"SELECT * FROM ({inner}) t ORDER BY {order} LIMIT {a(size)} OFFSET {a((page - 1) * size)}",
+    if group == "product":
+        fields, info = "p.name, p.code, p.spec, p.brand, p.unit", "LEFT JOIN product p ON p.id=g.key"
+    else:
+        label = "to_char(g.key, 'YYYY-MM-DD')" if group == "day" else "g.key"
+        fields, info = f"{label} AS name, '' AS code, '' AS spec, '' AS brand, '' AS unit", ""
+    # 键都非空，ROLLUP 的空键行是全表合计。同一张单含多种商品时，总笔数须单独去重。
+    result = await w.db.fetch(
+        f"""WITH grouped AS MATERIALIZED (
+                SELECT {key} AS key, {aggs}
+                FROM doc d JOIN doc_line l ON l.doc=d.id {join}
+                WHERE {cond} GROUP BY ROLLUP({key})
+            ), page AS (
+                SELECT * FROM grouped WHERE key IS NOT NULL
+                ORDER BY {order} LIMIT {a(size)} OFFSET {a((page - 1) * size)}
+            )
+            SELECT g.*, {fields}, (SELECT count(*)-1 FROM grouped) AS count
+            FROM (SELECT * FROM grouped WHERE key IS NULL UNION ALL SELECT * FROM page) g {info}
+            ORDER BY g.key IS NOT NULL, {order}""",
         *a.values,
     )
+    sums, *rows = result
     out = [
         {"key": r["key"], "name": r["name"], "code": r["code"], "spec": r["spec"], "brand": r["brand"], "unit": r["unit"], **_metrics(r)}
         for r in rows
@@ -289,7 +299,7 @@ async def export_compare(
     if brand.strip():
         filters.append(f"品牌：{brand.strip()}")
     if maker is not None:
-        maker_name = await w.db.fetchval(f"SELECT s.name FROM {SALES_STAFF} s WHERE s.account = $1", maker)
+        maker_name = await w.db.fetchval(f"SELECT s.name FROM {MEMBERS} s WHERE s.account = $1", maker)
         if maker_name:
             filters.append(f"制单人：{maker_name}")
     if note.strip():

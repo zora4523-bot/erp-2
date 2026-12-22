@@ -79,14 +79,14 @@ class KitExpandIn(BaseModel):
 
 def can_manage(w: Work) -> bool:
     """维护套餐必须同时具备商品和改价权限，且不限仓、不限本人。"""
-    return w.can("product.edit") and w.can("price.edit") and w.warehouses is None and not w.own and not getattr(w, "scopes", {})
+    return w.can("product.edit") and w.can("price.edit") and w.whole
 
 
 def need_manage(w: Work):
     w.need("product.edit", "price.edit")
     if w.warehouses is not None:
         raise Stop(403, "受限于指定仓库的员工不能维护商品套餐")
-    if getattr(w, "scopes", {}):
+    if w.scopes:
         raise Stop(403, "维护商品套餐需要完整数据范围")
     if w.own:
         raise Stop(403, "仅看本人单据的员工不能维护商品套餐")
@@ -243,7 +243,7 @@ def allocate_kit_lines(
             "amount": amount,
             "gift": False,
             "note": note,
-            "stock": item["stock"],
+            **({"stock": item["stock"]} if "stock" in item else {}),
         })
 
     if sum((cents(m.qty * m.price * m.rate / FULL) for m in line_models), ZERO) != raw_total:
@@ -336,11 +336,13 @@ async def _fetch_items(w: Work, kit_ids: list[int], warehouse: int | None = None
             coalesce((SELECT sum(s.qty) FROM stock s WHERE s.product = p.id AND ($2::bigint IS NULL OR s.warehouse = $2) AND ($3::bigint[] IS NULL OR s.warehouse = ANY($3))), 0) AS stock
         FROM product_kit_item i JOIN product_kit k ON k.id = i.kit JOIN product p ON p.id = i.product
         WHERE i.kit = ANY($1) AND NOT k.removed ORDER BY i.kit, i.n""",
-        kit_ids, warehouse, getattr(w, "stock_warehouses", w.warehouses),
+        kit_ids, warehouse, w.stock_warehouses if w.can_query_stock(warehouse) else [],
     )
     grouped: dict[int, list[dict]] = defaultdict(list)
     for r in rows:
         item = dict(r)
+        if not w.can_query_stock(warehouse):
+            item.pop("stock", None)
         kid = item.pop("kit")
         grouped[kid].append(item)
     return grouped

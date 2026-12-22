@@ -466,6 +466,29 @@ class TradeCompare(unittest.TestCase):
         self.assertEqual(set(by_key(w2)), {p_gift})
         check(self, s.id)
 
+    def test_delegated_multi_warehouse_receipt_counts_once_on_empty_pages(self):
+        s = Shop()
+        sales = s.staff("finance", own_only=True)
+        s.put("/settings", dict(choose_preparer=True))
+        north = s.warehouse("分仓")
+        first, second = s.product(name="礼品甲", brand="新品"), s.product(name="礼品乙", brand="常规")
+        opening = [dict(product=first, warehouse=s.wh, qty=10, price=1),
+                   dict(product=first, warehouse=north, qty=10, price=1),
+                   dict(product=second, warehouse=north, qty=10, price=1)]
+        s.doc("stock_in", opening, reason="opening")
+        s.doc("sale", [dict(row, qty=1, price=2) for row in opening], party=s.party(), prepared_by=sales.account)
+        s.doc("sale", [(first, 1, 10)], party=s.party())  # 本人范围外
+        for group, count in (("product", 2), ("day", 1), ("month", 1)):
+            with self.subTest(group=group):
+                params = dict(group=group, since=s.today, until=s.today, size=1)
+                all_rows = sales.get("/reports/compare", **params)
+                past = sales.get("/reports/compare", page=3, **params)
+                self.assertEqual((past["rows"], past["count"], past["totals"]), ([], count, all_rows["totals"]))
+                self.assertEqual((past["totals"]["sale_docs"], D(past["totals"]["sale_gross_amount"])), (1, 6))
+                narrowed = sales.get("/reports/compare", warehouse=north, brand="新品", q="礼品", **params)
+                self.assertEqual((narrowed["count"], D(narrowed["totals"]["sale_qty"])), (1, 1))
+        check(self, s.id)
+
 
 if __name__ == "__main__":
     unittest.main()

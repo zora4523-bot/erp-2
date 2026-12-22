@@ -15,7 +15,6 @@ from .rules import ZERO, Stop
 router = APIRouter(prefix="/api/return-import")
 SrcId = Annotated[int, Query(gt=0)]
 XLSX = line_import.XLSX
-QTY_STEP = Decimal("0.000001")
 LINE_NO_LIMIT = Decimal(1_000_000)
 
 TEMPLATE_HEAD = [
@@ -61,11 +60,14 @@ def _clean_dec(val: Decimal) -> Decimal:
     return ZERO if val == 0 else val
 
 
-def _max_return_qty(base: Decimal, done: Decimal, factor: Decimal) -> Decimal:
-    left = base - done
-    if left <= ZERO or factor <= ZERO:
+def _max_return_qty(line, digits: int) -> Decimal:
+    left = line["base"] - line["done"]
+    if left <= ZERO or line["factor"] <= ZERO:
         return ZERO
-    return _clean_dec((left / factor).quantize(QTY_STEP, ROUND_DOWN))
+    if not line["done"]:
+        return line["qty"]  # 原始单位换算有舍入，整行按当时数量退
+    step = Decimal(1).scaleb(-max(6, digits, -left.normalize().as_tuple().exponent))
+    return _clean_dec((left / line["factor"]).quantize(step, ROUND_DOWN))
 
 
 def _parse_line_no(c: line_import.CellInfo | None) -> tuple[int | None, str | None]:
@@ -135,6 +137,8 @@ async def _load_origin(w: Work, src: int) -> tuple[dict, list[dict]]:
         src,
     )
     if row is None:
+        if w.warehouses is not None:
+            raise Stop(403, "找不到这张单，或这个仓库不在你的范围内")
         raise Stop(404, "找不到这张单")
     d = dict(row)
     w.in_warehouse(d["warehouse"])
@@ -178,7 +182,7 @@ async def template(w: Work, src: SrcId):
     has_left = False
     data_rows: list[list] = []
     for x in lines:
-        max_qty = _max_return_qty(x["base"], x["done"], x["factor"])
+        max_qty = _max_return_qty(x, w.qty_digits)
         if max_qty <= ZERO:
             continue
         has_left = True
@@ -218,7 +222,7 @@ async def template(w: Work, src: SrcId):
 async def preview(w: Work, request: Request, src: SrcId):
     """只读核对上传的原单退货 .xlsx，整批校验票号、原单行号、单位、商品信息与剩余可退余量，绝不写库或锁原单。"""
     d, lines = await _load_origin(w, src)
-    if not any(_max_return_qty(x["base"], x["done"], x["factor"]) > ZERO for x in lines):
+    if not any(_max_return_qty(x, w.qty_digits) > ZERO for x in lines):
         raise Stop(409, "这张小票的商品已经全部退完，没有剩余可退数量")
 
     col_map, raw_rows = await line_import.read_workbook(request, columns=COLUMNS, required=REQUIRED)
@@ -229,7 +233,7 @@ async def preview(w: Work, request: Request, src: SrcId):
     seen_lines: dict[int, int] = {}
     valid_items: list[dict] = []
     errors: list[dict] = []
-    unit_step = Decimal(1).scaleb(-max(6, getattr(w, "qty_digits", 6)))
+    unit_step = Decimal(1).scaleb(-max(6, w.qty_digits))
 
     for row_no, cells in raw_rows:
         qty_cell = cells.get("qty")
@@ -279,7 +283,7 @@ async def preview(w: Work, request: Request, src: SrcId):
         elif unit_val.startswith("="):
             row_errs.append(("unit", "format", "原单单位包含公式，请改为纯文本后再导入"))
 
-        qty_val, err_q = line_import._parse_decimal(qty_cell, "本次退货数量", 6, line_import.QTY_LIMIT, allow_zero=False)
+        qty_val, err_q = line_import._parse_decimal(qty_cell, "本次退货数量", 8, line_import.QTY_LIMIT, allow_zero=False)
         if err_q:
             row_errs.append(("qty", "invalid", err_q))
         elif qty_val is None:
@@ -365,12 +369,16 @@ async def preview(w: Work, request: Request, src: SrcId):
                     row_errs.append(("product", "inactive", f"原单第 {src_line} 行商品“{orig['name']}”已停用，不能退货"))
 
                 left = orig["base"] - orig["done"]
-                max_qty = _max_return_qty(orig["base"], orig["done"], orig["factor"])
+                max_qty = _max_return_qty(orig, w.qty_digits)
                 if left <= ZERO or max_qty <= ZERO:
                     row_errs.append(("qty", "exhausted", f"原单第 {src_line} 行“{orig['name']}”已全部退完，没有剩余可退数量"))
                 elif qty_val is not None:
-                    calc_base = (qty_val * orig["factor"]).quantize(unit_step, ROUND_HALF_UP)
-                    if calc_base <= ZERO:
+                    raw = qty_val * orig["factor"]
+                    kept = qty_val == orig["qty"]
+                    calc_base = orig["base"] if kept else raw if raw == left else raw.quantize(unit_step, ROUND_HALF_UP)
+                    if not kept and raw != left and qty_val != round(qty_val, w.qty_digits):
+                        row_errs.append(("qty", "invalid", f"本次退货数量最多 {w.qty_digits} 位小数"))
+                    elif calc_base <= ZERO:
                         row_errs.append(("qty", "invalid", "本次退货数量过小"))
                     elif calc_base > left or qty_val > max_qty:
                         row_errs.append((

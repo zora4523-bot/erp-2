@@ -18,8 +18,8 @@ class KitGroup(BaseModel):
     last_line: int = Field(ge=1, le=500)
 
 
-async def validate(w: Work, b) -> dict[int, str]:
-    """按当前套餐重新展开，核对顺序、数量、成交价及单位。返回可信的行号和备注。"""
+async def validate(w: Work, b) -> dict[int, tuple[str, str]]:
+    """按当前套餐重新展开，核对顺序、数量、成交价及单位。返回服务端核对的行备注和统计分组名。"""
     if not b.kits:
         return {}
     from .product_kits import allocate_kit_lines, need_expand, _fetch_items
@@ -53,7 +53,11 @@ async def validate(w: Work, b) -> dict[int, str]:
             if (x.product, x.unit, x.qty, x.price, x.rate, x.gift) != (
                     item.product, item.unit, item.qty, item.price, item.rate, item.gift):
                 raise Stop(409, "套餐组成或分摊价格已变化，请重新选择整个套餐", code="stale")
-            notes[n] = item.note
+            label = kit["name"]
+            if len(label) > 60:
+                suffix = f"…#{kit['id']}"
+                label = label[:60-len(suffix)] + suffix
+            notes[n] = item.note, label
     return notes
 
 

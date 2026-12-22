@@ -4,13 +4,14 @@ import { Link } from 'react-router'
 import { download, newKey, post, useGet, type Row } from '../api'
 import { big, day, money, qty, time } from '../format'
 import { useMe } from '../session'
+import { useStaff } from '../directory'
 import { Badge, Empty, Field, FormSheet, List, Num, Page, Pick, Range, Search, Text, toast, useFilters, useNarrow, useSame, useSubmit, type Column } from '../ui'
 import './reports.css'
 
 const BASIS: Record<string, string> = { sales: '净销售额', profit: '毛利' }
 const BY_OPTIONS: [string, string][] = [['salesman', '按销售业务员'], ['maker', '按制单人']]
 const TABS: [string, string][] = [['summary', '提成汇总'], ['detail', '单据明细'], ['plans', '提成方案']]
-const PLAN_SCOPES: [string, string][] = [['', '全部范围'], ['default', '默认方案'], ['member', '员工方案']]
+const PLAN_SCOPES: [string, string][] = [['', '全部范围'], ['default', '默认方案'], ['member', '个人方案']]
 const PLAN_STATUS: [string, string][] = [['', '全部状态'], ['active', '生效中'], ['inactive', '已停用']]
 
 function planLabel(r: Row) {
@@ -31,9 +32,9 @@ function CommissionCell({ r }: { r: Row }) {
 }
 
 export default function Commission() {
-  const { today, cost, own, can, company } = useMe()
+  const { today, cost, own, can, whole } = useMe()
   const small = useNarrow()
-  const canEdit = can('setting.edit') && !own && company.warehouses === null && cost
+  const canEdit = can('setting.edit') && whole && cost
   const [f, set, page] = useFilters({
     tab: 'summary',
     since: today.slice(0, 8) + '01',
@@ -80,10 +81,10 @@ export default function Commission() {
   const report = useGet(tab === 'plans' ? null : '/reports/commission', reportAsk, { keep: false })
   const plans = useGet(tab === 'plans' ? '/commission/plans' : null, planAsk, { keep: false })
   const homes = useGet('/warehouses')
-  const people = useGet(!own || canEdit ? '/members' : null)
+  const people = useStaff(!own, tab === 'plans' || creating || reportBase.by === 'salesman')
   const [exportReport, exporting] = useSubmit(() => download('/export/commission', reportBase))
 
-  const memberRows: Row[] = people.data?.rows ?? []
+  const memberRows = tab === 'plans' || reportBase.by === 'salesman' ? people : people.filter(m => m.account > 0)
   const warehouseRows: Row[] = homes.data?.rows ?? []
   const d = report.data
   const activeErr = tab === 'plans' ? plans.error : report.error
@@ -183,7 +184,7 @@ export default function Commission() {
         <>
           <div className="filters card report-period" style={{ marginBottom: 16 }}>
             <Range since={f.since} until={f.until} today={today} onChange={(s, u) => set({ since: s, until: u })} />
-            <Pick aria-label="统计口径" value={f.by} onChange={(by) => set({ by })} options={BY_OPTIONS} />
+            <Pick aria-label="统计口径" value={f.by} onChange={(by) => set({ by, account: by === 'maker' && Number(f.account) < 0 ? '' : f.account })} options={BY_OPTIONS} />
             {warehouseRows.length > 1 && (
               <Pick aria-label="仓库" value={f.warehouse} empty="全部仓库" onChange={(warehouse) => set({ warehouse })} options={warehouseRows.map((w) => [w.id, w.name])} />
             )}
@@ -309,12 +310,12 @@ export default function Commission() {
             />
           </div>
           <p className="mute" style={{ marginTop: 12 }}>
-            员工方案优先于公司默认方案。新版本的生效日须晚于上一版本。
+            职员或业务员的个人方案优先于公司默认方案。新版本的生效日须晚于上一版本。
           </p>
         </>
       )}
 
-      {creating && <PlanForm today={today} members={memberRows.filter((m) => m.active)} onClose={() => setCreating(false)} />}
+      {creating && <PlanForm today={today} members={people.filter((m) => m.active)} onClose={() => setCreating(false)} />}
       {disabling && <DisablePlanForm plan={disabling} today={today} onClose={() => setDisabling(null)} />}
     </Page>
   )
@@ -350,7 +351,7 @@ function PlanForm({ today, members, onClose }: { today: string; members: Row[]; 
 
   return (
     <FormSheet title="新增提成方案" onClose={onClose} onSave={save}>
-      <Field label="适用对象" hint="不选员工即为全公司默认方案">
+      <Field label="适用对象" hint="不选职员或业务员即为全公司默认方案">
         <Pick value={account} onChange={setAccount} empty="全公司默认" options={members.map((m) => [m.account, m.name])} />
       </Field>
       <Field label="计提口径" must>

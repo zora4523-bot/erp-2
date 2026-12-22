@@ -9,6 +9,7 @@ from . import money
 from .auth import route
 from .catalog import Page, Size, words
 from .db import Args, Work
+from .report_scope import MEMBERS, person_filter
 from .rules import ZERO, Stop
 
 router = APIRouter(prefix="/api")
@@ -19,12 +20,12 @@ STATUS_NAMES = {"done": "有效", "void": "已作废"}
 DIRECTION_NAMES = {"out": "仅调出", "in": "仅调入"}
 EXPORT_HEAD = ["单号", "日期", "调出账户", "调入账户", "金额", "冲回后有效金额", "状态", "制单人", "备注"]
 
-BASE_FROM = """FROM cash c
+BASE_FROM = f"""FROM cash c
 JOIN cash_fund cf_out ON cf_out.cash = c.id AND cf_out.amount < 0
 JOIN fund f_out ON f_out.id = cf_out.fund
 JOIN cash_fund cf_in ON cf_in.cash = c.id AND cf_in.amount > 0
 JOIN fund f_in ON f_in.id = cf_in.fund
-LEFT JOIN member m ON m.account = c.maker"""
+LEFT JOIN {MEMBERS} m ON m.account = c.maker"""
 
 
 def _scoped_funds(w: Work) -> set[int] | None:
@@ -102,7 +103,7 @@ def _build_where(
         else:
             where.append(f"(cf_out.fund = {p} OR cf_in.fund = {p})")
     if maker is not None:
-        where.append(f"c.maker = {a(maker)}")
+        where.append(person_filter(a, "c.maker", maker))
     where += words(a, q, "c.no", "c.note", "f_out.name", "f_in.name", "coalesce(m.name, '')")
     return a, " AND ".join(where)
 
@@ -178,7 +179,7 @@ async def listing(
         *row_vals,
     )
 
-    can_edit = w.can("cash.edit")
+    can_edit = w.can("cash.edit") and w.can("cash.approve")
     out_rows = [
         {
             "id": r["id"],
@@ -251,7 +252,7 @@ async def detail(w: Work, ref: int):
     )
     void_at = max((m["at"] for m in moves if m["undo"]), default=None)
     safe_moves = [dict(m) for m in moves]
-    if w.own or _scoped_funds(w) is not None:
+    if w.own or w.warehouses is not None or w.scopes:
         for move in safe_moves:
             move.pop("after", None)
     return {
@@ -273,7 +274,7 @@ async def detail(w: Work, ref: int):
         "note": r["note"],
         "created_at": r["created_at"],
         "void_at": void_at,
-        "can_void": r["status"] == "done" and w.can("cash.edit") and (not w.own or r["maker"] == w.account),
+        "can_void": r["status"] == "done" and w.can("cash.edit") and w.can("cash.approve") and (not w.own or r["maker"] == w.account),
         "moves": safe_moves,
     }
 

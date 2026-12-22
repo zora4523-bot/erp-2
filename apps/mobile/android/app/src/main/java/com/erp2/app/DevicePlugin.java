@@ -62,7 +62,7 @@ public final class DevicePlugin extends Plugin {
         // CaptureActivity 在用户点扫码后才申请相机权限，解码完全在本机。
         Intent scan = new ScanOptions().setCaptureActivity(ScanActivity.class).setBeepEnabled(false).setOrientationLocked(false)
             .addExtra(Intents.Scan.SHOW_MISSING_CAMERA_PERMISSION_DIALOG, false)
-            .setPrompt("请将商品条码放在框内").setBarcodeImageEnabled(false).createScanIntent(getContext());
+            .setPrompt("请将条码或二维码放在框内").setBarcodeImageEnabled(false).createScanIntent(getContext());
         try {
             startActivityForResult(call, scan, "scanned");
         } catch (RuntimeException e) {
@@ -72,21 +72,27 @@ public final class DevicePlugin extends Plugin {
 
     @ActivityCallback private void scanned(PluginCall call, ActivityResult result) {
         if (call == null) return;
+        try {
+            call.resolve(scanAnswer(result, call.getInt("maxLength", 256)));
+        } catch (IllegalArgumentException error) {
+            call.reject(error.getMessage());
+        }
+    }
+
+    static JSObject scanAnswer(ActivityResult result, int maxLength) {
         Intent data = result.getData();
         if (data != null && data.getBooleanExtra(Intents.Scan.MISSING_CAMERA_PERMISSION, false)) {
-            call.reject("没有相机权限，请在系统设置中允许相机，或手动输入条码");
-            return;
+            throw new IllegalArgumentException("没有相机权限，请在系统设置中允许相机，或手动输入条码");
         }
         JSObject answer = new JSObject();
         if (result.getResultCode() == Activity.RESULT_OK && data != null) {
-            String code = data.getStringExtra(Intents.Scan.RESULT);
-            if (code == null || code.trim().isEmpty() || code.length() > 40 || code.chars().anyMatch(Character::isISOControl)) {
-                call.reject("不是有效的商品条码");
-                return;
+            String code = InputPlugin.clean(data.getStringExtra(Intents.Scan.RESULT));
+            if (code == null || code.length() > maxLength) {
+                throw new IllegalArgumentException("扫描结果无效或长度超出限制");
             }
             answer.put("code", code);
         }
-        call.resolve(answer);
+        return answer;
     }
 
     @PluginMethod public synchronized void createFile(PluginCall call) {
@@ -95,7 +101,7 @@ public final class DevicePlugin extends Plugin {
             return;
         }
         Intent pick = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-            .setType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            .setType(call.getBoolean("png", false) ? "image/png" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
             .putExtra(Intent.EXTRA_TITLE, call.getString("name", "导出.xlsx"));
         chooser = call;
         try {

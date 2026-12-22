@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from . import config
 from .db import ZONE, Reply, Work, books, platform, pools, work
-from .rules import PERMS, ROLES, Stop
+from .rules import PERMS, ROLES, Stop, initials
 
 router = APIRouter(prefix="/api")
 COOKIE = "erp_session"
@@ -26,6 +26,7 @@ class Who:
     account: int
     company: int | None
     token: bytes
+    generation: str | None
     at: Mapping | None = None      # 这家企业在平台库里的登记
 
 
@@ -50,7 +51,7 @@ _DUMMY = "scrypt$16384$" + "00" * 16 + "$" + "00" * 32
 
 # ---------- 当前是谁 ----------
 
-async def current(request: Request) -> Who:
+def credential(request: Request) -> bytes | None:
     head = request.headers.get("authorization", "")
     if head.startswith("Bearer "):
         token = head[7:]
@@ -59,19 +60,26 @@ async def current(request: Request) -> Who:
         # 网页靠 Cookie 登录，改数据时必须带自定义请求头，别的网站伪造不出来
         if token and request.method not in ("GET", "HEAD") and request.headers.get("x-erp") != "1":
             raise Stop(403, "请求来源不对")
-    if not token:
+    return hashlib.sha256(token.encode()).digest() if token else None
+
+
+async def current(request: Request) -> Who:
+    digest = credential(request)
+    if not digest:
         raise Stop(401, "请先登录")
-    digest = hashlib.sha256(token.encode()).digest()
     r = await platform().fetchrow("SELECT s.account, s.company, s.client, c.db, c.seats, c.expires, c.frozen FROM session s LEFT JOIN company c ON c.id = s.company WHERE s.token = $1 AND s.expires_at > now()", digest)
     if r is None:
         raise Stop(401, "登录已过期，请重新登录")
+    context = request.headers.get("x-erp-context")
+    if context and context != f"{r['account']}/{r['company']}":
+        raise Stop(409, "账号或企业已切换，请重新载入", code="context_changed")
     request.state.company = r["company"]        # 接口答完以后，按这家企业告诉页面该用哪一版
     if version := request.headers.get("x-erp-version"):
         # 记下这个登录在用哪个平台、哪一版页面、哪一级外壳，厂商后台数在用人数。变了才写
         client = " ".join(x.replace(" ", "")[:20] for x in (request.headers.get("x-erp-app") or "web", version, request.headers.get("x-erp-native") or "0"))
         if client != r["client"]:
             await platform().execute("UPDATE session SET client = $2 WHERE token = $1", digest, client)
-    return Who(r["account"], r["company"], digest, r if r["company"] else None)
+    return Who(r["account"], r["company"], digest, request.headers.get("x-erp-book"), r if r["company"] else None)
 
 
 def route(router: APIRouter, method: str, path: str, perm: str | None = None, **opts):
@@ -84,6 +92,13 @@ def route(router: APIRouter, method: str, path: str, perm: str | None = None, **
                 raise Stop(409, "请先选择企业", code="choose")
             export = method == "GET" and (path.startswith("/export/") or path.endswith("/export"))
             async with work(who.company, who.account, who.at, snapshot=export) as w:
+                # 旧客户端没有账套头。初始账套允许写入，切换后只能读。
+                # 新客户端连查询也绑定账套，避免旧表单拼上新库存、单据或导出内容。
+                expected = who.generation
+                if expected is None and method not in ("GET", "HEAD"):
+                    expected = "0"
+                if expected is not None and expected != str(w.me["generation"]):
+                    raise Stop(409, "账套已切换，请刷新并核对当前账套，旧草稿不能直接提交", code="book_changed")
                 if perm:
                     w.need(perm)
                 out = await fn(w, **kw)
@@ -102,9 +117,9 @@ def route(router: APIRouter, method: str, path: str, perm: str | None = None, **
 
 # ---------- 登录 ----------
 
-async def open_session(account: int, company: int | None, request: Request) -> Response:
+async def open_session(account: int, company: int | None, request: Request, *, connection=None) -> Response:
     token = secrets.token_urlsafe(32)
-    await platform().execute("INSERT INTO session(token, account, company, agent, expires_at) VALUES ($1, $2, $3, $4, now() + $5)",
+    await (connection if connection is not None else platform()).execute("INSERT INTO session(token, account, company, agent, expires_at) VALUES ($1, $2, $3, $4, now() + $5)",
                              hashlib.sha256(token.encode()).digest(), account, company, request.headers.get("user-agent", "")[:200], dt.timedelta(days=config.SESSION_DAYS))
     request.state.company = company         # 登录的答复就告诉页面这家该用哪一版
     r = Reply({"ok": True, "token": token if request.headers.get("x-erp-app") else None})      # App 带着自己的平台名，自己保管凭证；网页只用 Cookie
@@ -149,7 +164,10 @@ async def login(body: LoginIn, request: Request):
     for c in mine:
         if c["state"] == "opening":
             await open_books(c["id"])
-    return await open_session(a["id"], mine[0]["id"] if len(mine) == 1 and not invites else None, request)
+    async with plat.acquire() as c, c.transaction():
+        if not await c.fetchval("SELECT 1 FROM account WHERE id=$1 AND password=$2 FOR SHARE", a["id"], a["password"]):
+            raise Stop(401, "密码已变更，请重新登录")
+        return await open_session(a["id"], mine[0]["id"] if len(mine) == 1 and not invites else None, request, connection=c)
 
 
 class DeviceIn(BaseModel):
@@ -201,10 +219,13 @@ async def login_device(body: DeviceLoginIn, request: Request):
 
 
 @router.post("/logout")
-async def logout(who: Annotated[Who, Depends(current)]):
-    await platform().execute("DELETE FROM session WHERE token = $1", who.token)
+async def logout(request: Request):
+    # 浏览器多个标签页共用 Cookie。退出当前会话不依赖旧页缓存的企业或账套。
+    digest = credential(request)
+    if digest:
+        await platform().execute("DELETE FROM session WHERE token = $1", digest)
     r = Reply({"ok": True})
-    r.delete_cookie(COOKIE, path="/")
+    r.delete_cookie(COOKIE, path="/", httponly=True, samesite="lax", secure=config.HTTPS)
     return r
 
 
@@ -225,8 +246,29 @@ async def me(who: Annotated[Who, Depends(current)]):
 
 
 def describe(w: Work) -> dict:
-    return {"id": w.company, "name": w.me["tenant_name"], "expires": w.me["expires"], "seats": w.me["seats"], "settings": w.settings, "today": w.today, "now": dt.datetime.now(ZONE),
-            "member": {"name": w.me["name"], "role": w.me["role"], "role_name": ROLES[w.me["role"]][0], "perms": sorted(w.perms), "see_cost": w.cost, "own_only": w.own}}
+    return {
+        "id": w.company,
+        "edition": w.me.get("edition", 0),
+        "generation": w.me.get("generation", 0),
+        "name": w.me["tenant_name"],
+        "expires": w.me["expires"],
+        "seats": w.me["seats"],
+        "settings": w.settings,
+        "today": w.today,
+        "now": dt.datetime.now(ZONE),
+        "member": {
+            "store": w.me.get("store"),
+            "scopes": w.scopes,
+            "warehouses": w.warehouses,
+            "warehouse_limit": not w.full and w.me["warehouses"] is not None,
+            "name": w.me["name"],
+            "role": w.me["role"],
+            "role_name": ROLES[w.me["role"]][0],
+            "perms": sorted(w.perms),
+            "see_cost": w.cost,
+            "own_only": w.own,
+        },
+    }
 
 
 class Choose(BaseModel):
@@ -264,13 +306,23 @@ async def join(body: JoinIn, request: Request, who: Annotated[Who, Depends(curre
         raise Stop(422, "你现在的密码是别人设的，请换一个只有你自己知道的", code="password")
     hashed = await make_password(body.password) if a["temp"] else None
     async with plat.acquire() as c, c.transaction():
+        await lock_account(c, who, a["password"])
+        if not await c.fetchval("UPDATE membership SET code=NULL WHERE account=$1 AND company=$2 AND code=$3 RETURNING true",
+                                who.account, body.company, code):
+            raise Stop(409, "邀请已处理，请重新载入")
         if hashed:
             await set_password(c, who.account, hashed, temp=False, keep=who.token)
-        await c.execute("UPDATE membership SET code = NULL WHERE account = $1 AND company = $2", who.account, body.company)
         await c.execute("UPDATE session SET company = $2 WHERE token = $1", who.token, body.company)
         await c.execute("DELETE FROM login_guard WHERE who = $1", mark[0])
     request.state.company = body.company
     return Reply({"ok": True})
+
+
+async def lock_account(c, who: Who, password: str):
+    """同一账号先锁账号再写会话/加入关系。耗时的密码计算在事务外完成，锁内复核。"""
+    saved = await c.fetchval("SELECT password FROM account WHERE id=$1 FOR UPDATE", who.account)
+    if saved != password or not await c.fetchval("SELECT 1 FROM session WHERE token=$1 AND expires_at>now()", who.token):
+        raise Stop(401, "登录状态已改变，请重新登录")
 
 
 async def set_password(c, account: int, hashed: str, *, temp: bool, keep: bytes = b""):
@@ -288,11 +340,19 @@ class PasswordIn(BaseModel):
 @router.post("/password")
 async def change_password(body: PasswordIn, who: Annotated[Who, Depends(current)]):
     plat = platform()
-    if not await check_password(body.old, await plat.fetchval("SELECT password FROM account WHERE id = $1", who.account)):
+    mark = [f"change:{who.account}"]
+    await guard(mark, "原密码")
+    a = await plat.fetchrow("SELECT password, temp FROM account WHERE id=$1", who.account)
+    if not await check_password(body.old, a["password"]):
+        await missed(mark)
         raise Stop(403, "原密码不对")
+    if a["temp"] and body.old == body.new:
+        raise Stop(422, "新密码不能与临时密码相同")
     hashed = await make_password(body.new)
     async with plat.acquire() as c, c.transaction():
+        await lock_account(c, who, a["password"])
         await set_password(c, who.account, hashed, temp=False, keep=who.token)
+        await c.execute("DELETE FROM login_guard WHERE who=$1", mark[0])
     return Reply({"ok": True})
 
 
@@ -317,25 +377,28 @@ async def signup(body: SignupIn, request: Request):
     if await platform().fetchval("SELECT 1 FROM account WHERE phone = $1", body.phone):
         raise Stop(409, "这个手机号已经注册过，请直接登录")
     expires = await platform().fetchval("SELECT current_date") + dt.timedelta(days=config.TRIAL_DAYS)
-    account, company = await create_company(body.phone, body.password, body.name, body.company, config.TRIAL_SEATS, expires, fresh=True)
+    account, company = await create_company(body.phone, body.password, body.name, body.company, config.TRIAL_SEATS, expires, fresh=True,trial=True,plan="自助试用")
     return await open_session(account, company, request)
 
 
-async def create_company(phone: str, password: str, person: str, name: str, seats: int, expires: dt.date, note: str = "", fresh: bool = False) -> tuple[int, int]:
+async def create_company(phone: str, password: str, person: str, name: str, seats: int, expires: dt.date, note: str = "", fresh: bool = False, trial:bool=False,plan:str="标准版") -> tuple[int, int]:
     """平台库先登记，再到业务库开账。第二步要是断了，老板下次登录时会自动补上。
     fresh 是自己注册：手机号必须是第一次用，不然别人能借注册登进已有的账号。厂商代开时，用过的手机号也换成新密码，免得被人抢先注册过。"""
+    person, name, plan = person.strip(), name.strip(), plan.strip()
+    if not person or not name or not plan:
+        raise Stop(422, "请填写老板姓名、企业名称和套餐")
     hashed = await make_password(password)
     biz = min(n for n in pools if n != "platform")
     async with platform().acquire() as c, c.transaction():
         account = await c.fetchval("INSERT INTO account(phone, name, password, temp) VALUES ($1, $2, $3, $4) ON CONFLICT (phone) DO NOTHING RETURNING id", phone, person, hashed, not fresh)
-        if account is None and fresh:
+        if account is None and (fresh or trial):
             raise Stop(409, "这个手机号已经注册过，请直接登录")
         if account is None:
             old = await c.fetchrow("SELECT id, vendor FROM account WHERE phone = $1", phone)
             account = old["id"]
             if not old["vendor"]:
                 await set_password(c, account, hashed, temp=True)
-        company = await c.fetchval("INSERT INTO company(name, db, owner, seats, expires, note) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id", name.strip(), biz, account, seats, expires, note)
+        company = await c.fetchval("INSERT INTO company(name, db, owner, seats, expires, note, trial,plan) VALUES ($1, $2, $3, $4, $5, $6,$7,$8) RETURNING id", name.strip(), biz, account, seats, expires, note,trial,plan)
         await c.execute("INSERT INTO membership VALUES ($1, $2)", account, company)
     await open_books(company)
     return account, company
@@ -350,7 +413,7 @@ async def open_books(company: int):
             await conn.execute("INSERT INTO member(company, account, name, phone, role, see_cost) VALUES ($1, $2, $3, $4, 'owner', true)", company, c["owner"], c["person"], c["phone"])
             await conn.execute("INSERT INTO warehouse(company, name, is_default) VALUES ($1, '主仓库', true)", company)
             await conn.executemany("INSERT INTO fund(company, name, is_default) VALUES ($1, $2, $3)", [(company, "现金", True), (company, "微信", False), (company, "支付宝", False), (company, "银行卡", False)])
-            await conn.execute("INSERT INTO party(company, kind, name, level, is_default, pinyin) VALUES ($1, 'customer', '散客', 'retail', true, 'SK')", company)
+            await conn.execute("INSERT INTO party(company, kind, name, level, is_default, pinyin, walkin) VALUES ($1, 'customer', '散客', 'retail', true, 'SK',true)", company)
             await conn.executemany("INSERT INTO cash_item(company, kind, name) VALUES ($1, $2, $3)", [(company, k, n) for k, n in
                                    (("expense", "房租"), ("expense", "工资"), ("expense", "水电"), ("expense", "运费"), ("expense", "其他费用"), ("income", "其他收入"))])
     await platform().execute("UPDATE company SET state = 'active' WHERE id = $1", company)
@@ -358,7 +421,55 @@ async def open_books(company: int):
 
 # ---------- 员工 ----------
 
-class MemberIn(BaseModel):
+class DataRange(BaseModel):
+    note: str | None = Field(None, max_length=300)
+    store: int | None = None
+    scopes: dict[str, list[int]] | None = None
+
+
+async def ranges(w, body, warehouses, old=None):
+    if not body.name.strip():
+        raise Stop(422, "请填写员工姓名")
+    store = body.store if not old or "store" in body.model_fields_set else old["store"]
+    scopes = dict(body.scopes if body.scopes is not None else (old["scopes"] if old else {}))
+    if "stores" in w.scopes and store not in w.scopes["stores"]:
+        raise Stop(422, "请选择授权范围内的门店")
+    if store is not None and (not old or old["store"] != store) and not await w.db.fetchval("SELECT active FROM store WHERE id=$1", store):
+        raise Stop(422, "请选择有效门店")
+    sources = {
+        "customers": ("party", "id", " AND kind='customer'"),
+        "suppliers": ("party", "id", " AND kind='supplier'"),
+        "employees": ("member", "account", ""),
+        "funds": ("fund", "id", ""),
+        "stores": ("store", "id", ""),
+        "stock": ("warehouse", "id", ""),
+        "transfer": ("warehouse", "id", ""),
+    }
+    for key, mine in w.scopes.items():
+        if key not in scopes:
+            scopes[key] = mine
+        if not set(scopes[key]) <= set(mine):
+            raise Stop(403, "不能授予超出自己范围的资料")
+    if w.scopes and body.role == "admin":
+        raise Stop(403, "不能授予管理员岗位")
+    if not scopes.keys() <= sources.keys():
+        raise Stop(422, "数据范围无效或超出限制")
+    previous = (old["scopes"] | {"wh": old["warehouses"] or []}) if old else {}
+    for key, refs in (scopes | ({"wh": warehouses} if warehouses is not None else {})).items():
+        if len(refs) > 5000:
+            raise Stop(422, "数据范围无效或超出限制")
+        table, col, extra = sources.get(key, ("warehouse", "id", ""))
+        # 其他账套或已恢复的资料可能暂时看不到。保留原有范围，只核验新增值，空范围仍不放行。
+        added = set(refs) - set(previous.get(key, []))
+        if not added:
+            continue
+        valid = await w.db.fetchval(f"SELECT count(*) FROM {table} WHERE {col}=ANY($1){extra}", list(added))
+        if valid != len(added):
+            raise Stop(422, "数据范围包含无效选项")
+    return store, scopes
+
+
+class MemberIn(DataRange):
     phone: str = Field(pattern=PHONE)
     name: str = Field(min_length=1, max_length=40)
     password: str | None = Field(default=None, min_length=8, max_length=100)
@@ -369,7 +480,7 @@ class MemberIn(BaseModel):
     warehouses: list[int] | None = None
 
 
-class MemberEdit(BaseModel):
+class MemberEdit(DataRange):
     name: str = Field(min_length=1, max_length=40)
     role: str
     perms: list[str] | None = None
@@ -390,7 +501,8 @@ def rights(w: Work, role: str, perms, see_cost, own_only, warehouses):
     cost = cost if see_cost is None else see_cost
     if not w.full and (set(got) - w.perms or (cost and not w.cost)):
         raise Stop(403, "不能给别人你自己没有的权限")
-    if w.warehouses is not None:
+    # 仅限门店时，全部本店仓库由门店范围动态约束，不固化当前的仓库清单。
+    if w.warehouses is not None and (warehouses is not None or w.me["warehouses"] is not None):
         warehouses = [i for i in (w.warehouses if warehouses is None else warehouses) if i in w.warehouses]
         if not warehouses:
             raise Stop(422, "请选择他能用的仓库")
@@ -399,18 +511,55 @@ def rights(w: Work, role: str, perms, see_cost, own_only, warehouses):
 
 def covers(w: Work, m) -> bool:
     """他能做的我是不是都能做。不是的话，改他的账号就等于借他的手多看多做。"""
-    return w.full or (set(m["perms"]) <= w.perms and (w.cost or not m["see_cost"]) and (w.warehouses is None or (m["warehouses"] is not None and set(m["warehouses"]) <= set(w.warehouses))))
+    return w.full or (
+        (not w.own or m["own_only"])
+        and all(k in m["scopes"] and set(m["scopes"][k]) <= set(v) for k, v in w.scopes.items())
+        and set(m["perms"]) <= w.perms
+        and (w.cost or not m["see_cost"])
+        and (w.me["warehouses"] is None or (m["warehouses"] is not None and set(m["warehouses"]) <= set(w.warehouses)))
+    )
+
+
+def visible_employee(w: Work, account, store):
+    return account == w.account or (account in w.scopes.get("employees", [account]) and store in w.scopes.get("stores", [store]))
 
 
 @route(router, "GET", "/members")
 async def members(w: Work):
     """开单时要选业务员，所以人人能看名单；权限明细只给管员工的人看。"""
-    rows = await w.db.fetch("SELECT account, name, phone, role, perms, see_cost, own_only, warehouses, active FROM member ORDER BY active DESC, created_at")
+    rows = await w.db.fetch(
+        "SELECT account, name, phone, role, perms, see_cost, own_only, warehouses, active, store, scopes, note FROM member ORDER BY active DESC, created_at"
+    )
+    used = sum(r["active"] for r in rows)
+    rows = [r for r in rows if visible_employee(w, r["account"], r["store"])]
     if not w.can("member.edit"):
         return {"rows": [{"account": r["account"], "name": r["name"], "active": r["active"]} for r in rows]}
-    codes = {r["account"]: r["code"] for r in await platform().fetch("SELECT account, code FROM membership WHERE company = $1 AND code IS NOT NULL", w.company)}
-    return {"rows": [dict(r) | {"role_name": ROLES[r["role"]][0], "code": codes.get(r["account"])} for r in rows], "seats": w.me["seats"], "used": sum(r["active"] for r in rows),
-            "roles": [{"id": k, "name": v[0], "perms": v[1], "see_cost": v[2], "own_only": v[3]} for k, v in ROLES.items() if k != "owner"], "perms": PERMS}
+    codes = {
+        r["account"]: r["code"]
+        for r in await platform().fetch("SELECT account, code FROM membership WHERE company = $1 AND code IS NOT NULL", w.company)
+    }
+    people = []
+    for r in rows:
+        editable = (
+            r["account"] != w.account and r["role"] != "owner" and (r["role"] != "admin" or w.me["role"] == "owner") and covers(w, r)
+        )
+        info = dict(r) if editable or w.full or r["account"] == w.account else {k: r[k] for k in ("account", "name", "role", "active")}
+        people.append(
+            info
+            | {
+                "role_name": ROLES[r["role"]][0],
+                "editable": editable,
+                "pinyin": initials(r["name"]),
+                "code": codes.get(r["account"]) if editable else None,
+            }
+        )
+    return {
+        "rows": people,
+        "seats": w.me["seats"],
+        "used": used,
+        "roles": [{"id": k, "name": v[0], "perms": v[1], "see_cost": v[2], "own_only": v[3]} for k, v in ROLES.items() if k != "owner"],
+        "perms": PERMS,
+    }
 
 
 async def seat(w: Work):
@@ -425,14 +574,17 @@ async def seat(w: Work):
 async def add_member(w: Work, body: MemberIn):
     """新手机号直接建账号。已经有账号的人要本人填加入码才进得来：不知道那个账号在谁手里，不能一加就让他看到这家的账。"""
     perms, cost, own, warehouses = rights(w, body.role, body.perms, body.see_cost, body.own_only, body.warehouses)
+    if "employees" in w.scopes:
+        raise Stop(403, "职员范围受限，请由能查看全部职员的管理员新增")
+    store, scopes = await ranges(w, body, warehouses)
     await seat(w)
     plat = platform()
     known = await plat.fetchval("SELECT id FROM account WHERE phone = $1", body.phone)
     if known is None and not body.password:
         raise Stop(422, "新手机号要设一个初始密码")
     account = known or await plat.fetchval("SELECT nextval('id_seq')")
-    if not await w.db.fetchval("INSERT INTO member(company, account, name, phone, role, perms, see_cost, own_only, warehouses) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT DO NOTHING RETURNING account",
-                               w.company, account, body.name, body.phone, body.role, perms, cost, own, warehouses):
+    if not await w.db.fetchval("INSERT INTO member(company, account, name, phone, role, perms, see_cost, own_only, warehouses, store, scopes, note) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) ON CONFLICT DO NOTHING RETURNING account",
+                               w.company, account, body.name.strip(), body.phone, body.role, perms, cost, own, warehouses, store, scopes, body.note or ""):
         raise Stop(409, "这个手机号已经是你们的员工")
     await w.log("添加员工", body.name, ROLES[body.role][0])
     code = "".join(secrets.choice("23456789ABCDEFGHJKMNPQRSTUVWXYZ") for _ in range(6)) if known else None
@@ -446,20 +598,26 @@ async def add_member(w: Work, body: MemberIn):
 
 @route(router, "PUT", "/members/{account}", "member.edit")
 async def edit_member(w: Work, account: int, body: MemberEdit):
-    old = await w.db.fetchrow("SELECT role, active, name, perms, see_cost, own_only, warehouses FROM member WHERE account = $1 FOR NO KEY UPDATE", account)
+    old = await w.db.fetchrow("SELECT role, active, name, perms, see_cost, own_only, warehouses, store, scopes FROM member WHERE account = $1 FOR NO KEY UPDATE", account)
     if old is None:
         raise Stop(404, "找不到这位员工")
     if old["role"] == "owner" or (old["role"] == "admin" and w.me["role"] != "owner"):
         raise Stop(403, "不能修改这个账号")
     if account == w.account:
         raise Stop(403, "不能改自己的权限，请让老板来改")
-    if not covers(w, old):
+    if not visible_employee(w,account,old["store"]) or not covers(w, old):
         raise Stop(403, "他的权限比你多，请让老板来改")
+    # 仅改姓名或停用时，省略的授权沿用旧值。切换到另一岗位才采用该岗位的默认功能。
+    keep = {"active", "warehouses"}
+    if old["role"] == body.role:
+        keep.update(("perms", "see_cost", "own_only"))
+    body = body.model_copy(update={k: old[k] for k in keep - body.model_fields_set})
     perms, cost, own, warehouses = rights(w, body.role, body.perms, body.see_cost, body.own_only, body.warehouses)
+    store, scopes = await ranges(w, body, warehouses, old)
     if body.active and not old["active"]:
         await seat(w)
-    await w.db.execute("UPDATE member SET name = $2, role = $3, perms = $4, see_cost = $5, own_only = $6, warehouses = $7, active = $8 WHERE account = $1",
-                       account, body.name, body.role, perms, cost, own, warehouses, body.active)
+    await w.db.execute("UPDATE member SET name = $2, role = $3, perms = $4, see_cost = $5, own_only = $6, warehouses = $7, active = $8, store = $9, scopes = $10, note=coalesce($11,note) WHERE account = $1",
+                       account, body.name.strip(), body.role, perms, cost, own, warehouses, body.active, store, scopes,body.note)
     await w.log("停用员工" if old["active"] and not body.active else "修改员工", body.name, ROLES[body.role][0])
     return {"ok": True}
 
@@ -470,17 +628,19 @@ class ResetIn(BaseModel):
 
 @route(router, "POST", "/members/{account}/password", "member.edit")
 async def reset_password(w: Work, account: int, body: ResetIn):
-    m = await w.db.fetchrow("SELECT name, role, perms, see_cost, own_only, warehouses FROM member WHERE account = $1", account)
+    m = await w.db.fetchrow("SELECT name, role, perms, see_cost, own_only, warehouses, store, scopes FROM member WHERE account = $1 FOR NO KEY UPDATE", account)
     if m is None or m["role"] == "owner" or (m["role"] == "admin" and w.me["role"] != "owner"):
         raise Stop(403, "不能重设这个账号的密码")
-    if w.own or not covers(w, m):          # 重设以后就能登进他的账号
+    if account==w.account or w.own or not visible_employee(w,account,m["store"]) or not covers(w, m):          # 重设以后就能登进他的账号
         raise Stop(403, "他能看到的比你多，请让老板来重设")
     plat = platform()
-    # 同一个手机号可能还在别家上班，不能让这家改掉他在别家的密码
-    if await plat.fetchval("SELECT count(*) FROM membership WHERE account = $1 AND (code IS NULL) = (company <> $2)", account, w.company) or await plat.fetchval("SELECT vendor FROM account WHERE id = $1", account):
-        raise Stop(409, "这个手机号别的企业也在用，只能由本人修改密码")
     hashed = await make_password(body.password)
     async with plat.acquire() as c, c.transaction():
+        # 和加入企业、本人改密使用同一把账号锁，在锁内检查本企业已加入，其他企业尚未加入。
+        vendor = await c.fetchval("SELECT vendor FROM account WHERE id=$1 FOR UPDATE", account)
+        joined = await c.fetch("SELECT company FROM membership WHERE account=$1 AND code IS NULL", account)
+        if vendor or [r["company"] for r in joined] != [w.company]:
+            raise Stop(409, "这个手机号别的企业也在用，只能由本人修改密码")
         await set_password(c, account, hashed, temp=True)
     await w.log("重设员工密码", m["name"])
     return {"ok": True}

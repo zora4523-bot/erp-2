@@ -232,57 +232,18 @@ class InventoryMatrixAndExport(unittest.TestCase):
         s.act(tr_rev, "unapprove")
         s.act(buy_rev, "unapprove")
 
-        # 写入合成组装与拆卸真实 stock_move（含一笔被反审核冲回的组装单），并同步更新 stock/product_cost
-        import asyncpg
-
-        async def seed_assemble_disassemble():
-            conn = await asyncpg.connect(DB.url("postgres", "biz0"))
-            try:
-                async with conn.transaction():
-                    d_asm = await conn.fetchval(
-                        "INSERT INTO doc(company, type, no, key, date, status, warehouse, maker) VALUES ($1, 'assemble', 'ZZ001', $2, $3, 'done', $4, $5) RETURNING id",
-                        s.id, uuid.uuid4().hex, dt.date.fromisoformat(day2), s.wh, s.account,
-                    )
-                    d_asm_undo = await conn.fetchval(
-                        "INSERT INTO doc(company, type, no, key, date, status, warehouse, maker) VALUES ($1, 'assemble', 'ZZ002', $2, $3, 'draft', $4, $5) RETURNING id",
-                        s.id, uuid.uuid4().hex, dt.date.fromisoformat(day2), s.wh, s.account,
-                    )
-                    d_dis = await conn.fetchval(
-                        "INSERT INTO doc(company, type, no, key, date, status, warehouse, maker) VALUES ($1, 'disassemble', 'CX001', $2, $3, 'done', $4, $5) RETURNING id",
-                        s.id, uuid.uuid4().hex, dt.date.fromisoformat(day2), s.wh, s.account,
-                    )
-                    # 组装 ZZ001：消耗 part 4 (-40)，产出 kit 2 (+40)
-                    # 组装 ZZ002（审核后反审核）：消耗 part 2 (-20) 再 undo (+20)，产出 kit 1 (+20) 再 undo (-20)
-                    # 拆卸 CX001：消耗 kit 1 (-20)，产出 part 2 (+20)
-                    moves = [
-                        (s.id, dt.date.fromisoformat(day2), "assemble", part, s.wh, D("-4"), D("-40"), D("6"), d_asm, False),
-                        (s.id, dt.date.fromisoformat(day2), "assemble", kit, s.wh, D("2"), D("40"), D("2"), d_asm, False),
-                        (s.id, dt.date.fromisoformat(day2), "assemble", part, s.wh, D("-2"), D("-20"), D("4"), d_asm_undo, False),
-                        (s.id, dt.date.fromisoformat(day2), "assemble", kit, s.wh, D("1"), D("20"), D("3"), d_asm_undo, False),
-                        (s.id, dt.date.fromisoformat(day2), "assemble", part, s.wh, D("2"), D("20"), D("6"), d_asm_undo, True),
-                        (s.id, dt.date.fromisoformat(day2), "assemble", kit, s.wh, D("-1"), D("-20"), D("2"), d_asm_undo, True),
-                        (s.id, dt.date.fromisoformat(day2), "disassemble", kit, s.wh, D("-1"), D("-20"), D("1"), d_dis, False),
-                        (s.id, dt.date.fromisoformat(day2), "disassemble", part, s.wh, D("2"), D("20"), D("8"), d_dis, False),
-                    ]
-                    await conn.executemany(
-                        "INSERT INTO stock_move(company, date, kind, product, warehouse, qty, cost, after, doc, undo) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
-                        moves,
-                    )
-                    await conn.execute("INSERT INTO stock(company, warehouse, product, qty) VALUES ($1,$2,$3,$4) ON CONFLICT (company, warehouse, product) DO UPDATE SET qty=$4", s.id, s.wh, kit, D("1"))
-                    await conn.execute("UPDATE stock SET qty=$4 WHERE company=$1 AND warehouse=$2 AND product=$3", s.id, s.wh, part, D("8"))
-                    await conn.execute("UPDATE product_cost SET qty=$3, value=$4 WHERE company=$1 AND product=$2", s.id, kit, D("1"), D("20"))
-                    await conn.execute("UPDATE product_cost SET qty=$3, value=$4 WHERE company=$1 AND product=$2", s.id, part, D("8"), D("80"))
-            finally:
-                await conn.close()
-
-        asyncio.run(seed_assemble_disassemble())
+        # 从货单审核入口产生流水，包含一笔实际反审核的组装。
+        s.doc("assemble", [(part, 4), dict(product=kit, qty=2, output=True)], date=day2)
+        extra = s.doc("assemble", [(part, 2), dict(product=kit, qty=1, output=True)], date=day2)
+        s.act(extra, "unapprove")
+        s.doc("disassemble", [(kit, 1), dict(product=part, qty=2, output=True, weight=20)], date=day2)
 
         rep_m = s.get("/reports/inventory", since=day2, until=day2, group="matrix")
         self.assert_matrix_conserves(rep_m, has_cost=True)
         self.assertEqual([x["kind"] for x in rep_m["sources"]], ["assemble", "disassemble"])
 
         by_p = {r["id"]: r for r in rep_m["rows"]}
-        # kit：组装入 2/40，拆卸出 1/20，期末 1/20（被反审核的组装 ZZ002 冲回原方向，不计成出库！）
+        # kit：组装入 2/40，拆卸出 1/20，期末 1/20（被反审核的组装 冲回原方向，不计成出库！）
         kit_s = {x["kind"]: x for x in by_p[kit]["sources"]}
         self.assertEqual((D(kit_s["assemble"]["in_qty"]), D(kit_s["assemble"]["out_qty"]), D(kit_s["assemble"]["in_amount"])), (2, 0, 40))
         self.assertEqual((D(kit_s["disassemble"]["in_qty"]), D(kit_s["disassemble"]["out_qty"]), D(kit_s["disassemble"]["out_amount"])), (0, 1, 20))

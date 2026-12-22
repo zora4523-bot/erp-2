@@ -565,6 +565,11 @@ class ProductBatchTest(unittest.TestCase):
         self.assertFalse(s.post("/products/batch/apply", second)["repeated"])
         self.assertEqual(D(s.get(f"/products/{pid}")["trade_price"]), D("24.2"))
         self.assertGreater(asyncio.run(restore(s.id, DB.url("erp_owner", "biz1"), lambda _: True)), 0)
+        # 原位恢复提升了账套代次，旧请求必须被拦，重新确认后才允许查询回执。
+        with self.assertRaises(Fail) as stale:
+            s.post("/products/batch/apply", body)
+        self.assertEqual(stale.exception.status, 409)
+        s.http.headers["X-ERP-Book"] = str(s.get("/me")["company"]["generation"])
         self.assertTrue(s.post("/products/batch/apply", body)["repeated"])
         self.assertEqual(D(s.get(f"/products/{pid}")["trade_price"]), D("22"))
         self.assertEqual(rows("SELECT count(*) AS n FROM product_batch_receipt WHERE company=$1", s.id)[0]["n"], 1)

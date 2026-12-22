@@ -36,7 +36,7 @@ export const businessPages: BusinessPage[] = [
   },
   {
     section: '商品和库存', name: '商品套餐', to: '/product-kits', icon: PackageOpen,
-    allowed: m => (m.can('product.edit') && m.can('price.edit') && !m.own && !m.company.warehouses) || (m.can('sale.view') && m.can('sale.edit')),
+    allowed: m => (m.can('product.edit') && m.can('price.edit') && m.whole) || (m.hasWarehouse && m.can('sale.view') && m.can('sale.edit')),
     Screen: lazy(() => import('../pages/product-kits')),
   },
   {
@@ -66,7 +66,7 @@ export const businessPages: BusinessPage[] = [
   },
   {
     section: '管理', name: '客户等级价', to: '/customer-prices', icon: Tags,
-    allowed: m => m.can('customer.edit') && m.can('price.edit') && !m.own && !m.company.warehouses,
+    allowed: m => m.hasWarehouse && (m.can('sale.view') || m.can('sale.edit') || m.can('customer.edit')),
     Screen: lazy(() => import('../pages/customer-prices')),
   },
 ]

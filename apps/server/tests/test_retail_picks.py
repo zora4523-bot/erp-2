@@ -79,16 +79,12 @@ class RetailPicks(unittest.TestCase):
         s = self.s
 
         # 干扰单：普通批发销售、草稿销售、作废零售小票、积分兑换小票，绝不能计入统计
+        s.put("/settings", {"points_rate": "0.5"})
         s.doc("sale", [(self.p5, 20, "2.20")], party=self.c1)
         s.doc("sale", [(self.p4, 15, "4.00")], party=self.c1, approve=False)
         void_t = self.checkout(party=self.c1, lines=[dict(product=self.p4, qty="10", price="5.00")], paid="50.00")
         s.act(void_t["id"], "void")
-        ex_doc = s.doc("stock_out", [(self.p5, 5)], reason="gift")
-        rows(
-            "INSERT INTO retail_ticket(company, doc, party, kind, points, line_points, native, hash) "
-            "VALUES ($1, $2, $3, 'exchange', -5, '{}', false, 'ex-pick')",
-            s.id, ex_doc, self.c1,
-        )
+        s.exchange(self.c1, self.p5, qty=5)
 
         # 45 天前的历史大单（超近 30 天窗口）：p4 卖 20 个（2 张小票）
         old_day = self.day_offset(-45)
@@ -381,9 +377,15 @@ class RetailPicks(unittest.TestCase):
 
         # 不同账套（edition=99）的 retail_ticket 不得进入当前账套（edition=0）统计
         other_book_doc = s1.doc("sale", [(self.p5, 9, "3.00")], party=self.c2)
+        # 账套复合外键要求小票、客户和货单属于同一账套。故意复用当前账套的两个编号。
+        rows("INSERT INTO party(company,edition,id,kind,name) VALUES($1,99,$2,'customer','历史客户')",
+             s1.id, self.c2)
+        rows("""INSERT INTO doc(company,edition,id,type,no,key,date,party,maker)
+                VALUES($1,99,$2,'sale','XS99','book-99-doc',current_date,$3,$4)""",
+             s1.id, other_book_doc, self.c2, s1.account)
         rows(
             "INSERT INTO retail_ticket(company, edition, doc, party, kind, points, line_points, native, hash) "
-            "VALUES ($1, 99, $2, $3, 'sale', 0, '{}', false, 'book-99')",
+            "VALUES ($1, 99, $2, $3, 'sale', 0, '{}', true, 'book-99')",
             s1.id, other_book_doc, self.c2,
         )
         self.assertNotIn(self.p5, [r["id"] for r in s1.get("/retail/picks", mode="hot")["rows"]])

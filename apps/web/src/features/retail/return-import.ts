@@ -77,7 +77,7 @@ export type ApplyImportResult<TPreview = unknown> =
       message: string
     }
 
-const POSITIVE_DEC_RE = /^\d+(?:\.\d{1,6})?$/
+const POSITIVE_DEC_RE = /^\d+(?:\.\d{1,8})?$/
 
 export function returnDocSignature(
   doc: {
@@ -159,11 +159,13 @@ export function validateImportRowsAgainstLines(lines: ReturnDocLine[], rows: Ret
       return { ok: false, reason: 'invalid_qty', srcLine: r.src_line, message: `原单第 ${r.src_line} 行退货数量无效` }
     }
     const qtyVal = big(rawQty)
-    const max = maxReturnQty(line.base, line.done, line.factor)
+    const max = maxReturnQty(line.base, line.done, line.factor, line.qtyDigits, line.qty)
     if (max.lte(0) || qtyVal.gt(max)) {
       return { ok: false, reason: 'over_limit', srcLine: r.src_line, message: `原单第 ${r.src_line} 行“${line.name}”剩余可退数量已变化，请重新核对` }
     }
-    if (half(qtyVal.times(line.factor), 6).lte(0)) {
+    const rawBase = qtyVal.times(line.factor)
+    const full = qtyVal.eq(big(line.qty)) || rawBase.eq(big(line.base).minus(line.done))
+    if (!full && (!qtyVal.eq(half(qtyVal, line.qtyDigits ?? 6)) || half(rawBase, Math.max(6, line.qtyDigits ?? 6)).lte(0))) {
       return { ok: false, reason: 'invalid_qty', srcLine: r.src_line, message: `原单第 ${r.src_line} 行退货数量过小` }
     }
   }

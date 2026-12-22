@@ -7,6 +7,8 @@ type: docs
 
 ERP 2 是给中小企业用的在线进销存。一家企业买下后可以给员工开多个账号，电脑和手机用浏览器打开就能用。很多家企业共用一个程序，各家数据互相看不到。服务器程序在 `apps/server`，页面在 `apps/web`，iOS 和安卓 App 的壳在 `apps/mobile`（见 [iOS App](/docs/ios/)、[安卓 App](/docs/android/)）。整体结构见[技术架构](/docs/architecture/)。
 
+安卓采用原生导航和设备操作，开单、库存、统计与后台使用同一套接口。先看[按功能验收的规划](/docs/android-business/)，再按[设备操作说明](/docs/printing/)配置扫码、分享和打印。只在临时企业测试新开账套和恢复。
+
 ## 先看一张单
 
 从[一笔销售](/business/sale/)开始：两个仓库进货，卖出 3 件，涨价后再进货，客户退回 1 件。顺着这张单可以看到库存、成本、欠款各在哪一步变化。这组数字由测试 `test_average_cost_sample` 每次核对。

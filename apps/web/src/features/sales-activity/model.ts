@@ -56,7 +56,7 @@ export type ActivityResponse = {
   overview: ActivityOverview | null
 }
 
-const FILTER_KEYS = ['q', 'party', 'salesman', 'warehouse', 'category', 'product'] as const
+const FILTER_KEYS = ['q', 'party', 'salesman', 'warehouse', 'category', 'product', 'employee', 'store', 'brand', 'attribute', 'business', 'gift'] as const
 
 const present = (v: unknown) => v !== undefined && v !== null && v !== false && String(v).trim() !== ''
 

@@ -293,7 +293,8 @@ class Bundles(unittest.TestCase):
                     z.writestr(name, body.replace(b'"minNative":1', b'"minNative":0') if name == "bundle.json" else body)
             self.refused(422, "签名对不上", self.upload, changed.getvalue())
             self.upload(signed)
-            self.upload(self.build(low, key=keys / "backup.key")[1])                    # 备用的那把也认
+            _, backup = self.build(low, key=keys / "backup.key")
+            self.upload(backup)                                                        # 备用的那把也认
             self.assertTrue(self.listing()[low]["signed"])
             self.ship(low, "live")
             self.ship(high, "live")
@@ -302,8 +303,9 @@ class Bundles(unittest.TestCase):
             self.assertEqual(httpx.get(f"{URL}/b/{high}/index.html").status_code, 404)
             sig = httpx.get(f"{URL}/b/{low}/bundle.sig")
             self.assertEqual(sig.status_code, 200)
-            with zipfile.ZipFile(io.BytesIO(self.build(low, key=keys / "backup.key")[1])) as z:
-                self.assertEqual(len(sig.content), len(z.read("bundle.sig")))
+            # 复核实际上传的文件。另签一次，即使清单相同，签名长度也可能不同。
+            with zipfile.ZipFile(io.BytesIO(backup)) as z:
+                self.assertEqual(sig.content, z.read("bundle.sig"))
         finally:
             config.BUNDLE_KEYS = ""
         try:

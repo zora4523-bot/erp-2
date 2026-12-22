@@ -18,7 +18,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
-from . import engine
+from . import engine, product_kits
 from .auth import route
 from .catalog import words
 from .db import Args, Work, plain
@@ -64,7 +64,7 @@ def need_batch_manage(w: Work, *, price: bool = False):
     w.need("product.edit")
     if w.warehouses is not None:
         raise Stop(403, "受限于指定仓库的员工不能执行商品批量操作")
-    if getattr(w, "scopes", {}):
+    if w.scopes:
         raise Stop(403, "商品批量操作需要完整数据范围")
     if w.own:
         raise Stop(403, "仅看本人单据的员工不能执行商品批量操作")
@@ -216,42 +216,46 @@ async def _fetch_open_docs(w: Work, pids: list[int]) -> dict[int, list[dict]]:
     return out
 
 
-def _disable_blockers(
-    *,
-    nonzero: list[dict],
-    cost_nonzero: bool,
-    kits: list[dict],
-    open_docs: list[dict],
-) -> tuple[list[str], list[str]]:
-    reasons: list[str] = []
-    codes: list[str] = []
-    if nonzero:
+def _disable_blockers(w: Work, nonzero: list[dict], cost_nonzero: bool, kits: list[dict], open_docs: list[dict]):
+    """所有关联业务都阻止停用。只把本岗可查看的资料带到列表、预览和失败提示。"""
+    stock = w.can_query_stock()
+    allowed_kits = kits if product_kits.can_manage(w) or product_kits.can_sale_read(w) else []
+    docs = [r for r in open_docs if r["type"] in DOCS and w.can(DOCS[r["type"]].module + ".view")]
+    details = {
+        "nonzero_warehouses": nonzero if stock else [],
+        "active_kits": allowed_kits,
+        "open_docs": docs[:5],
+        "open_doc_count": len(docs),
+    }
+    reasons, codes = [], []
+    if nonzero and stock:
         detail = "、".join(f"{x['name']} {engine.show(x['qty'])}" for x in nonzero[:4])
         if len(nonzero) > 4:
             detail += f" 等 {len(nonzero)} 仓"
         reasons.append(f"存在非零仓库库存（{detail}），须逐仓清零后再停用")
         codes.append("stock")
-    elif cost_nonzero:
+    elif nonzero or cost_nonzero:
         reasons.append("商品库存账尚未清零，不能停用")
         codes.append("stock")
     if kits:
-        detail = "、".join(f"{x['name']}（{x['code']}）" for x in kits[:3])
-        if len(kits) > 3:
-            detail += f" 等 {len(kits)} 个"
-        reasons.append(f"正在被启用套餐使用（{detail}），请先停用或调整套餐")
+        detail = "、".join(f"{x['name']}（{x['code']}）" for x in allowed_kits[:3])
+        if len(allowed_kits) > 3:
+            detail += f" 等 {len(allowed_kits)} 个"
+        reasons.append("正在被启用套餐使用" + (f"（{detail}）" if detail else "") + "，请先停用或调整套餐")
         codes.append("kit")
     if open_docs:
-        detail = "、".join(x["label"] for x in open_docs[:3])
-        if len(open_docs) > 3:
-            detail += f" 等 {len(open_docs)} 张"
-        reasons.append(f"存在未完成单据（{detail}），请先处理完毕")
+        detail = "、".join(x["label"] for x in docs[:3])
+        if len(docs) > 3:
+            detail += f" 等 {len(docs)} 张"
+        reasons.append("存在未完成单据" + (f"（{detail}）" if detail else "") + "，请先处理完毕")
         codes.append("doc")
-    return reasons, codes
+    return details, reasons, codes
 
 
 # ---------- 预览与执行共用评估 ----------
 
 def _evaluate_items(
+    w: Work,
     body: BatchPreviewIn,
     *,
     prods: dict[int, dict],
@@ -298,7 +302,7 @@ def _evaluate_items(
         old_label = ""
         new_label = ""
         changed = False
-        extra: dict = {"stock": stock_totals.get(pid, ZERO)}
+        extra: dict = {"stock": stock_totals.get(pid, ZERO)} if w.can_query_stock() else {}
 
         if body.action == "category":
             old_val = p["category"]
@@ -319,22 +323,11 @@ def _evaluate_items(
             new_val = False
             old_label = "在用" if p["active"] else "已停用"
             new_label = "已停用"
-            nonzero = nonzero_map.get(pid, [])
-            kits = kits_map.get(pid, [])
-            open_docs = docs_map.get(pid, [])
-            extra |= {
-                "nonzero_warehouses": nonzero,
-                "active_kits": kits,
-                "open_docs": open_docs[:5],
-                "open_doc_count": len(open_docs),
-            }
+            details, b_reasons, b_codes = _disable_blockers(
+                w, nonzero_map.get(pid, []), cost_nonzero_map.get(pid, False), kits_map.get(pid, []), docs_map.get(pid, []),
+            )
+            extra.update(details)
             if p["active"]:
-                b_reasons, b_codes = _disable_blockers(
-                    nonzero=nonzero,
-                    cost_nonzero=cost_nonzero_map.get(pid, False),
-                    kits=kits,
-                    open_docs=open_docs,
-                )
                 reasons.extend(b_reasons)
                 codes.extend(b_codes)
                 changed = True
@@ -414,6 +407,8 @@ async def list_items(
 ):
     """商品批量操作独立选品列表：返回版本号与逐仓停用条件，绝不返回进价或库存成本。"""
     need_batch_manage(w)
+    if stock or eligible_disable:
+        w.need("stock.view")
     a = Args()
     where = ["true", *words(a, q, "p.name", "p.code", "p.spec", "p.barcode", "p.pinyin", "p.brand")]
     if uncategorized:
@@ -474,18 +469,14 @@ async def list_items(
         cost_nonzero = bool(item.pop("cost_nonzero"))
         pid = item["id"]
         nonzero = nonzero_map.get(pid, [])
-        kits = kits_map.get(pid, [])
-        open_docs = docs_map.get(pid, [])
-        all_zero = not nonzero and not cost_nonzero
-        reasons, _ = _disable_blockers(nonzero=nonzero, cost_nonzero=cost_nonzero, kits=kits, open_docs=open_docs) if item["active"] else ([], [])
-        out.append(item | {
-            "nonzero_warehouses": nonzero,
-            "all_warehouses_zero": all_zero,
-            "active_kits": kits,
-            "open_docs": open_docs[:5],
-            "open_doc_count": len(open_docs),
+        details, reasons, _ = _disable_blockers(w, nonzero, cost_nonzero, kits_map.get(pid, []), docs_map.get(pid, []))
+        if w.can_query_stock():
+            item["all_warehouses_zero"] = not nonzero and not cost_nonzero
+        else:
+            item.pop("stock", None)
+        out.append(item | details | {
             "can_disable": bool(item["active"] and not reasons),
-            "disable_reasons": reasons,
+            "disable_reasons": reasons if item["active"] else [],
         })
     return {
         "rows": out,
@@ -532,7 +523,7 @@ async def preview_batch(w: Work, body: BatchPreviewIn):
     docs_map = await _fetch_open_docs(w, present_ids) if body.action == "disable" else {}
 
     evaluated = _evaluate_items(
-        body,
+        w, body,
         prods=prods,
         target_cat=target_cat,
         stock_totals=stock_totals,
@@ -662,7 +653,7 @@ async def apply_batch(w: Work, body: BatchApplyIn):
 
     # 3. 服务端逐项复核：任一项不安全或冲突则整批拒绝并回滚
     evaluated = _evaluate_items(
-        body,
+        w, body,
         prods=prods,
         target_cat=target_cat,
         stock_totals=stock_totals,

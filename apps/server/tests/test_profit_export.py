@@ -348,10 +348,10 @@ class ProfitExport(unittest.TestCase):
         def disable(who: Client, role: str):
             s.put(f"/members/{who.account}", {"name": role, "role": role, "active": False})
 
-        # 允许导出：老板、管理员、全范围财务、仅授予 report.view + 看成本的员工
+        # 允许导出：老板、管理员、全范围财务、授予报表、资金及看成本的员工
         _, _, summary, _, _ = self.assert_matches_report(s, s.today, s.today)
         self.assertEqual(summary[("汇总", "利润")][0], D("12"))
-        for role, kw in (("admin", {}), ("finance", {}), ("sales", {"perms": ["report.view"], "see_cost": True, "own_only": False})):
+        for role, kw in (("admin", {}), ("finance", {}), ("sales", {"perms": ["report.view", "cash.view"], "see_cost": True, "own_only": False})):
             who = s.staff(role, **kw)
             _, _, summary, _, _ = self.assert_matches_report(who, s.today, s.today)
             self.assertEqual(summary[("汇总", "利润")][0], D("12"))
@@ -374,8 +374,13 @@ class ProfitExport(unittest.TestCase):
             self.refused(403, "成本和利润", self.export_raw, who, s.today, s.today)
             disable(who, role)
 
+        # 利润含费用和收付款优惠，只有报表权限不能从导出反查。
+        no_cash = s.staff("sales", perms=["report.view"], see_cost=True, own_only=False)
+        self.refused(403, "查看资金", self.export_raw, no_cash, s.today, s.today)
+        disable(no_cash, "sales")
+
         # 拒绝：仅看本人（即使有 report.view 且看成本）
-        own_only = s.staff("sales", perms=["report.view"], see_cost=True, own_only=True)
+        own_only = s.staff("sales", perms=["report.view", "cash.view"], see_cost=True, own_only=True)
         self.refused(403, "整个企业", self.export_raw, own_only, s.today, s.today)
         disable(own_only, "sales")
 

@@ -3,10 +3,13 @@ import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { client, post, useGet, type Row } from '../api'
 import { big, capital, money, price, qty } from '../format'
 import { KINDS, REASONS } from '../kinds'
-import { printer } from '../android'
+import { device, printer } from '../android'
 import { BACK, bars, canGoBack, goBack, inApp, platform, print, useBack } from '../native'
 import { useMe } from '../session'
-import { Empty, Loading, Pick, Range, toast, useSubmit } from '../ui'
+import { Empty, Loading, Pick, Range, Text, toast, useSubmit } from '../ui'
+
+import { SendSheet } from './devices'
+import { planFor, usePeripheralKey } from '../peripherals'
 
 const SIZES: Record<string, { name: string; page: string; width: string; margin: string }> = {
   a4: { name: 'A4 纸', page: 'A4 portrait', width: '210mm', margin: '12mm' },
@@ -15,8 +18,8 @@ const SIZES: Record<string, { name: string; page: string; width: string; margin:
   r58: { name: '小票 58 毫米', page: '58mm', width: '58mm', margin: '2mm 5mm' },
 }
 
-function usePaper() {
-  const [size, setSize] = useState(() => localStorage.getItem('paper') ?? 'a4'), [long, setLong] = useState(200)
+function usePaper(defaultPaper: string) {
+  const [size, setSize] = useState(defaultPaper), [long, setLong] = useState(200)
   const s = SIZES[size] ? size : 'a4', slip = s.startsWith('r')
   useLayoutEffect(() => {      // 小票是卷纸，没有固定长度：内容多长，纸就多长
     const box = slip && document.querySelector<HTMLElement>('.paper')
@@ -66,30 +69,61 @@ function Frame({ title, paper, children, bar, onPrint }: { title: string; paper:
     if (await print(bluetooth ? receipt(paper) : undefined)) await onPrint?.()
     else if (!printer && platform !== 'ios') toast('当前设备未提交打印任务', 'bad')
   })
-  useBack(BACK.guard, () => busy)
+  const [image, preparing] = useSubmit(async (share: boolean) => (await import('../paper-image')).paperImage(title, share))
+  useBack(BACK.guard, () => busy || preparing)
   const zoom = Math.min(1, (useWidth() - 24) / ((parseInt(SIZES[paper.split(' ').at(-1)!].width) * 96) / 25.4))
   useEffect(() => void (document.title = title), [title])
-  return <div className="print-page"><div className="print-bar">{bar}<span className="push" /><button className="btn" disabled={busy} onClick={close}>关闭</button>{printer && paper.startsWith('slip') && <button className="btn" disabled={busy} onClick={() => run(true)}>蓝牙小票</button>}<button className="btn main" disabled={busy} onClick={() => run(false)}>{printer ? '系统打印' : '打印'}</button></div><div className={`paper ${paper}`} style={{ zoom }}>{children}</div></div>
+  return <div className="print-page"><div className="print-bar">{bar}<span className="push" />
+    <button className="btn" disabled={busy || preparing} onClick={() => image(false)}>{preparing ? '生成中…' : '保存图片'}</button>
+    {(device || !!navigator.canShare) && <button className="btn" disabled={busy || preparing} onClick={() => image(true)}>分享图片</button>}
+    <button className="btn" disabled={busy || preparing} onClick={close}>关闭</button>{printer && paper.startsWith('slip') && <button className="btn" disabled={busy || preparing} onClick={() => run(true)}>临时选择已配对小票机</button>}<button className="btn main" disabled={busy || preparing} onClick={() => run(false)}>{printer ? '系统打印' : '打印'}</button></div><div className={`paper ${paper}`} style={{ zoom }}>{children}</div></div>
 }
 
 export function PrintDoc() {
   usePrintRoute()
-  const { id } = useParams(), { company, settings, can } = useMe(), { data: d, error } = useGet<Row>(`/docs/${id}`)
-  const [size, setSize, css] = usePaper()
-  const [showPrice, setShowPrice] = useState(true), [showDebt, setShowDebt] = useState(false)
+  const { id } = useParams(), { data: d, error } = useGet<Row>(`/docs/${id}`)
   if (error) return <Failed text={error.message} />
   if (!d) return <Loading full />
-  const k = KINDS[d.type], slip = size.startsWith('r'), prices = showPrice && !!k.priced && !d.masked, title = settings.print_title || company.name
+  return <Paper key={id} d={d} id={id!} />
+}
+
+function Paper({ d, id }: { d: Row; id: string }) {
+  const { company, settings, can } = useMe(), prefix = usePeripheralKey()
+  const [plan] = useState(() => planFor(prefix,d.type))
+  const [params]=useSearchParams()
+  const initialContract=params.get('template')==='contract' && ['sale','sale_order','purchase','purchase_order'].includes(d.type)
+  const [size, setSize, css] = usePaper(initialContract?'a4':plan.paper)
+  const [send, show] = useState(false), [custom, setTitle] = useState(plan.title)
+  const [template, setTemplate] = useState<string>(initialContract?'contract':plan.template)
+  const [terms, setTerms] = useState('')
+  const [showPrice, setShowPrice] = useState(true), [showDebt, setShowDebt] = useState(false)
+  const contract = template === 'contract', simple = template === 'simple'
+  const k = KINDS[d.type], slip = size.startsWith('r'), prices = showPrice && !!k.priced && !d.masked, title = custom || settings.print_title || company.name
   const sum = (f: (x: Row) => string) => d.lines.reduce((a: ReturnType<typeof big>, x: Row) => a.plus(f(x)), big(0)).toString()
-  const name = d.type === 'sale' ? '销售单' : k.name
+  const name = contract ? ({ sale:'销售合同', sale_order:'预售合同', purchase:'采购合同', purchase_order:'预购合同' } as Record<string,string>)[d.type] : k.name
+  const heading=settings.headings?.find(h=>h.title===custom)
+  const address=heading?.address ?? settings.print_address
+  const footer=(custom === plan.title && plan.footer) || (heading?.note ?? settings.print_foot)
+  const attrs=(x:Row)=>plan.attributes && !simple && Object.keys(x.attributes??{}).length>0 &&
+    <small className="sub">{Object.entries(x.attributes).map(([k,v])=>k+' '+v).join(' · ')}</small>
   const bar = <>
-    <Pick value={size} onChange={setSize} options={Object.entries(SIZES).map(([v, s]) => [v, s.name] as const)} aria-label="纸张" />
+    {!!settings.headings?.length && <Pick value={custom} aria-label="常用抬头" empty="企业抬头" onChange={setTitle} options={settings.headings.map(h=>[h.title,h.title])}/>}
+    <Pick value={template} aria-label="版式" onChange={(v) => { setTemplate(v); if (v === 'contract') setSize('a4') }}
+      options={[['standard','标准明细'],['simple','精简'],...(['sale','sale_order','purchase','purchase_order'].includes(d.type) ? [['contract','合同'] as const] : [])]} />
+    <Text aria-label="抬头" style={{ width:148 }} value={custom} placeholder={settings.print_title || company.name} onChange={setTitle} maxLength={80} />
+    {contract && <Text aria-label="约定条款" style={{ width:200 }} value={terms} placeholder="填写交货、结算等约定" onChange={setTerms} maxLength={1000} />}
+    {!contract && <Pick value={size} onChange={setSize} options={Object.entries(SIZES).map(([v, s]) => [v, s.name] as const)} aria-label="纸张" />}
     {k.priced && !d.masked && <label className="check"><input type="checkbox" checked={showPrice} onChange={(e) => setShowPrice(e.target.checked)} />打印价格</label>}
-    {k.owe && d.party_balance !== undefined && <label className="check"><input type="checkbox" checked={showDebt} onChange={(e) => setShowDebt(e.target.checked)} />打印当前累计欠款</label>}
+    {!contract && (printer || can('print.cloud')) && <button className="btn" onClick={() => show(true)}>设备小票与记录</button>}
+    {prices && k.owe && d.party_balance !== undefined && <label className="check"><input type="checkbox" checked={showDebt} onChange={(e) => setShowDebt(e.target.checked)} />打印当前累计欠款</label>}
   </>
-  const contact = [settings.print_phone && `电话 ${settings.print_phone}`, settings.print_address].filter(Boolean).join('　')
+  const contact = [settings.print_phone && `电话 ${settings.print_phone}`, address].filter(Boolean).join('　')
   const even = big(d.total).eq(d.goods)      // 有优惠或运费时，大写金额跟着应收走，不和货款合计写在一行
-  const money_ = prices && k.party && <>
+  const money_ = prices && !k.party && slip ? <span>合计 <b>{money(d.total)}</b></span> : prices && k.party && <>
+    {big(d.tax ?? 0).gt(0) && <span>其中税额 {money(d.tax)}</span>}
+    {big(d.deposit_applied ?? 0).gt(0) && <span>定金抵扣 {money(d.deposit_applied)}</span>}
+    {k.pay && <span>{k.pay} {money(d.paid)}</span>}
+    {big(d.redeem ?? 0).gt(0) && <span>储值抵扣 {money(d.redeem)}</span>}
     {big(d.discount).gt(0) && <span>优惠 {money(d.discount)}</span>}{big(d.fee).gt(0) && <span>其他费用 {money(d.fee)}</span>}
     <span>{k.due} <b>{money(d.total)}</b>{!slip && !even && `（${capital(d.total)}）`}</span>{k.owe && <span>已结 {money(d.status === 'done' ? d.settled : d.paid)}</span>}{k.owe && d.status === 'done' && big(d.open).gt(0) && <span>未结 {money(d.open)}</span>}
     {showDebt && <span>当前累计欠款 {money(d.party_balance)}</span>}
@@ -107,52 +141,79 @@ export function PrintDoc() {
     }
   }
   return (
-    <Frame title={`${name} ${d.no}`} paper={slip ? `slip ${size}` : size} bar={bar} onPrint={printed}>
+    <>
+    {send && <SendSheet type={d.type} options={{ doc:d.id,prices,title,address,footer,debt:showDebt && prices,template,paper:size }} onPrinted={printed} onClose={() => show(false)} />}
+    <Frame title={`${name} ${d.no}`} paper={`${slip ? 'slip ' : ''}${plan.font === 2 ? 'large ' : ''}${size}`} bar={bar} onPrint={printed}>
       {css}
       <h1>{title}</h1><h2>{name}{d.status === 'draft' && '（未审核）'}{d.status === 'void' && '（已作废）'}</h2>
+      {contract && <div className="wrap"><p>买方　{k.party === 'customer' ? d.party_name : title}</p><p>卖方　{k.party === 'customer' ? title : d.party_name}</p></div>}
+      {plan.sizes && <Sizes rows={d.lines} />}
       {slip ? <>
         <p>单号 {d.no}</p><p>日期 {d.date}</p>{d.party_name && <p>{k.party === 'customer' ? '客户' : '供应商'} {d.party_name}</p>}{d.salesman_name && <p>业务员 {d.salesman_name}</p>}
         <hr />
-        {d.lines.map((x: Row) => <div className="slip-line" key={x.n}><div>{x.name} {x.spec}{x.gift && '（赠）'}</div><div className="row-between"><span>{qty(x.qty)}{x.unit}{prices && !x.gift && ` × ${price(x.price)}`}</span>{prices && <span>{money(x.amount)}</span>}</div></div>)}
+        {d.lines.map((x: Row) => <div className="slip-line" key={x.n}><div>{x.bundle && '〔' + x.bundle + '〕'}{x.name} {x.spec}{x.gift && '（赠）'}{attrs(x)}</div><div className="row-between"><span>{qty(x.qty)}{x.unit}{prices && !x.gift && ` × ${price(big(x.price).times(x.rate ?? 100).div(100).toString())}`}</span>{prices && <span>{money(x.amount)}</span>}</div></div>)}
         <hr />
         <div className="row-between"><span>共 {d.lines.length} 种</span><span>{qty(sum((x) => x.qty))} 件</span></div>
         {money_ && <div className="slip-sum">{money_}</div>}
-        {d.note && <p>备注 {d.note}</p>}{contact && <p>{contact}</p>}{settings.print_foot && <p className="foot">{settings.print_foot}</p>}
+        {d.note && <p>备注 {d.note}</p>}{!simple && contact && <p>{contact}</p>}{footer && <p className="foot">{footer}</p>}
       </> : <>
         <div className="p-head">
           {k.party ? <span className="two">{k.party === 'customer' ? '客户' : '供应商'}：{d.party_name}{d.party_phone && `　${d.party_phone}`}</span> : <span className="two">{d.reason && `类型：${REASONS[d.type]?.[d.reason]}`}</span>}<span>单号：{d.no}</span><span>日期：{d.date}</span>
-          <span className="two">{d.type === 'sale' && (d.address || d.party_address) && `送货地址：${d.address || d.party_address}`}</span><span>仓库：{d.warehouse_name}{d.to_warehouse_name && ` → ${d.to_warehouse_name}`}</span>{d.salesman_name && <span>业务员：{d.salesman_name}</span>}
+          <span className="two">{k.party === 'customer' && (d.address || d.party_address) && `送货地址：${d.address || d.party_address}`}</span><span>仓库：{d.warehouse_name}{d.to_warehouse_name && ` → ${d.to_warehouse_name}`}</span>{d.salesman_name && <span>业务员：{d.salesman_name}</span>}
         </div>
         <table><thead><tr><th>序号</th><th>编号</th><th>商品名称</th><th>规格</th><th>单位</th><th>数量</th>{prices && <><th>单价</th><th>金额</th></>}<th>备注</th></tr></thead>
-          <tbody>{d.lines.map((x: Row) => <tr key={x.n}><td className="c">{x.n}</td><td>{x.code}</td><td>{x.name}</td><td>{x.spec}</td><td className="c">{x.unit}</td><td className="r">{qty(x.qty)}</td>{prices && <><td className="r">{x.gift ? '' : price(big(x.price).times(x.rate ?? 100).div(100).toString())}</td><td className="r">{money(x.amount)}</td></>}<td>{x.gift ? '赠品 ' : ''}{x.note}</td></tr>)}
+          <tbody>{d.lines.map((x: Row) => <tr key={x.n}><td className="c">{x.n}</td><td>{x.code}</td><td>{x.name}{attrs(x)}{x.bundle && <small className="sub">套餐 · {x.bundle}</small>}</td><td>{x.spec}</td><td className="c">{x.unit}</td><td className="r">{qty(x.qty)}</td>{prices && <><td className="r">{x.gift ? '' : price(big(x.price).times(x.rate ?? 100).div(100).toString())}</td><td className="r">{money(x.amount)}</td></>}<td>{x.gift ? '赠品 ' : ''}{x.note} {!simple && <>{x.batches?.map((r:Row) => r.batch).join(' ')} {x.serials?.join(' ')}</>}</td></tr>)}
             <tr className="sum"><td colSpan={5}>合计{prices && k.party && even && `　${capital(d.total)}`}</td><td className="r">{qty(sum((x) => x.qty))}</td>{prices && <><td /><td className="r">{money(d.goods)}</td></>}<td /></tr></tbody></table>
         {money_ && <div className="p-money">{money_}</div>}
         {d.note && <p>备注：{d.note}</p>}
-        {settings.print_foot && <p>{settings.print_foot}</p>}
+        {footer && <p>{footer}</p>}
         <div className="p-sign"><span>制单：{d.maker_name}</span><span>审核：{d.approver_name}</span><span>送货：</span><span>{k.party === 'customer' ? '客户' : '收货'}签字：</span></div>
-        {contact && <p className="p-contact">{contact}</p>}
+        {contract && <div className="stack"><p className="wrap">双方约定　{terms || '________________________________'}</p>
+          <div className="p-sign"><span>买方签章　____________</span><span>卖方签章　____________</span></div></div>}
+        {!simple && contact && <p className="p-contact">{contact}</p>}
       </>}
-    </Frame>
+    </Frame></>
   )
+}
+
+function Sizes({ rows }: { rows: Row[] }) {
+  const grouped = new Map<string, { title: string; amounts: Map<string, ReturnType<typeof big>> }>()
+  for (const x of rows) {
+    const { 尺码, 尺寸, ...rest } = x.attributes ?? {}
+    const size = 尺码 || 尺寸
+    if (!size) continue
+    const attrs = Object.entries(rest).sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0)
+    const key = JSON.stringify([x.family, x.name, attrs, x.unit])
+    const title = [x.name, ...attrs.map(([,value]) => value), x.unit].join(' ')
+    if (!grouped.has(key)) grouped.set(key, { title, amounts: new Map() })
+    const { amounts } = grouped.get(key)!
+    amounts.set(size, (amounts.get(size) ?? big(0)).plus(x.qty))
+  }
+  return Array.from(grouped.entries()).map(([key,{title,amounts}]) => <div key={key}><b>{title}</b>
+    <div className="row">{Array.from(amounts.entries()).map(([k,v]) => <span key={k}>{k} × {qty(v.toString())}</span>)}</div></div>)
 }
 
 export function PrintStatement() {
   usePrintRoute()
   const { id } = useParams(), { today, company } = useMe(), [q, setQ] = useSearchParams()
   const since = q.get('since') ?? today.slice(0, 8) + '01', until = q.get('until') ?? today
-  const { data: s, error } = useGet<Row>(`/parties/${id}/statement`, { since, until })
+  const returns = q.get('returns') ?? 'true'
+  const { data: s, error } = useGet<Row>(`/parties/${id}/statement`, { since, until, returns }, { keep:false })
   if (error) return <Failed text={error.message} />
   if (!s) return <Loading full />
   const customer = s.party.kind === 'customer'
   return (
-    <Frame title={`${s.party.name} 对账单`} paper="a4" bar={<Range all={false} since={since} until={until} today={today} onChange={(a, b) => setQ({ since: a, until: b }, { replace: true })} />}>
+    <Frame title={`${s.party.name} 对账单`} paper="a4" bar={<><Range all={false} since={since} until={until} today={today} onChange={(a, b) => setQ({ since: a, until: b, returns }, { replace: true })} /><label className="check"><input type="checkbox" checked={returns !== 'false'} onChange={(e) => setQ({ since, until, returns:String(e.target.checked) }, { replace:true })} />列出退货</label></>}>
       <style>{'@page { size: A4 portrait; margin: 12mm; } .paper { width: 210mm; }'}</style>
       <h1>{s.title || company.name}</h1><h2>对账单</h2>
+      {s.scoped && <p>仅列授权范围内的记录</p>}
       <div className="p-head"><span className="two">{customer ? '客户' : '供应商'}：{s.party.name}{s.party.phone && `　${s.party.phone}`}</span><span className="two">期间：{since} 至 {until}</span></div>
       <table><thead><tr><th>日期</th><th>业务</th><th>单号</th><th>内容</th><th>增加</th><th>减少</th><th>余额</th></tr></thead>
         <tbody><tr><td /><td>期初</td><td /><td /><td /><td /><td className="r">{money(s.start)}</td></tr>
           {s.rows.map((r: Row, i: number) => <tr key={i}><td className="nw">{r.date}</td><td className="nw">{r.name}</td><td className="nw">{r.no}</td><td>{r.brief || r.note}</td><td className="r">{big(r.amount).gt(0) && money(r.amount)}</td><td className="r">{big(r.amount).lt(0) && money(big(r.amount).abs().toString())}</td><td className="r">{money(r.after)}</td></tr>)}
+          {!big(s.hidden_returns ?? 0).eq(0) && <tr><td colSpan={7}>退货合计 {money(s.hidden_returns)} · 明细已隐藏，余额包含退货</td></tr>}
           <tr className="sum"><td colSpan={4}>期末{customer ? '应收' : '应付'}　{capital(s.end)}</td><td colSpan={3} className="r">{money(s.end)}</td></tr></tbody></table>
+      <p className="p-contact">本期{customer?'实收':'实付'}净额 {money(s.paid)}　优惠 {money(s.discount)}</p>
       <div className="p-sign"><span>对账人：</span><span>{customer ? '客户' : '供应商'}确认：</span><span>日期：</span></div>
       {(s.settings.print_phone || s.settings.print_address) && <p className="p-contact">{[s.settings.print_phone, s.settings.print_address].filter(Boolean).join('　')}</p>}
     </Frame>

@@ -1,3 +1,4 @@
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <external-files-path name="pictures" path="Pictures/" />
+    <cache-path name="outgoing" path="outgoing/" />
 </paths>

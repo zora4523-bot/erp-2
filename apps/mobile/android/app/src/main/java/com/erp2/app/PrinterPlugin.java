@@ -36,13 +36,19 @@ public final class PrinterPlugin extends Plugin {
     private static final UUID SERIAL = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ScheduledExecutorService io = Executors.newScheduledThreadPool(2);
-    private volatile BluetoothSocket connection;
-    private PluginCall active;
+    private volatile int page;
+    private BluetoothSocket connection;
+    private volatile PluginCall active;
     private PrintJob job;
     private AlertDialog dialog;
 
     @PluginMethod public void print(PluginCall call) {
+        int source = page;
         main.post(() -> {
+            if (page != source) {
+                call.release(bridge);
+                return;
+            }
             if (active != null) {
                 call.reject("正在打印，请稍等");
                 return;
@@ -90,9 +96,11 @@ public final class PrinterPlugin extends Plugin {
     }
 
     @PermissionCallback private void permitted(PluginCall call) {
-        if (active == null || call == null) return;
-        if (getPermissionState("paired") == PermissionState.GRANTED) choosePrinter();
-        else finish(false, "未获附近设备权限，也可以改用系统打印");
+        main.post(() -> {
+            if (call == null || call != active) return;
+            if (getPermissionState("paired") == PermissionState.GRANTED) choosePrinter();
+            else finish(false, "未获附近设备权限，也可以改用系统打印");
+        });
     }
 
     @android.annotation.SuppressLint("MissingPermission")
@@ -114,10 +122,11 @@ public final class PrinterPlugin extends Plugin {
                 BluetoothDevice device = devices.get(i);
                 names[i] = (device.getName() == null ? "蓝牙设备" : device.getName()) + " · " + device.getAddress().substring(12);
             }
+            PluginCall request = active;
             dialog = new AlertDialog.Builder(getActivity()).setTitle("选择配对的小票机并打印")
-                .setItems(names, (d, i) -> send(devices.get(i)))
-                .setNegativeButton("取消", (d, i) -> finish(false, null))
-                .setOnCancelListener(d -> finish(false, null)).show();
+                .setItems(names, (d, i) -> { if (request == active) send(devices.get(i)); })
+                .setNegativeButton("取消", (d, i) -> cancelDialog(request))
+                .setOnCancelListener(d -> cancelDialog(request)).show();
         } catch (RuntimeException e) {
             finish(false, "无法读取已配对的小票机，请检查蓝牙权限");
         }
@@ -125,31 +134,37 @@ public final class PrinterPlugin extends Plugin {
 
     @android.annotation.SuppressLint("MissingPermission")
     private void send(BluetoothDevice printer) {
-        JSArray lines = active.getArray("lines");
-        int width = active.getInt("width", 32);
+        PluginCall request = active;
+        JSArray lines = request.getArray("lines");
+        int width = request.getInt("width", 32);
         io.execute(() -> {
             boolean confirmed;
             try (BluetoothSocket socket = printer.createRfcommSocketToServiceRecord(SERIAL)) {
-                connection = socket;
+                synchronized (this) {
+                    if (active != request) return;
+                    connection = socket;
+                }
                 var timeout = io.schedule(() -> close(socket), 15, TimeUnit.SECONDS);
                 try {
                     socket.connect();
                     ArrayList<String> text = new ArrayList<>();
                     for (int i = 0; i < lines.length(); i++) text.add(lines.optString(i));
                     var output = socket.getOutputStream();
+                    if (active != request) return;
                     output.write(Receipt.encode(text, width));
                     output.flush();
                     // flush 只到本机蓝牙栈，立即断开可能丢掉最后一段。等打印机回报或超时。
                     confirmed = waitForPrinter(socket);
                 } finally {
                     timeout.cancel(false);
-                    connection = null;
+                    synchronized (this) { if (connection == socket) connection = null; }
                 }
             } catch (IOException | RuntimeException e) {
-                main.post(() -> finish(false, "未能确认发送，请检查小票机，确认未出纸后再试"));
+                main.post(() -> { if (active == request) finish(false, "未能确认发送，请先核对出纸，避免重复打印"); });
                 return;
             }
             main.post(() -> {
+                if (active != request) return;
                 if (confirmed) finish(true, null);
                 else confirmSlip();
             });
@@ -170,11 +185,16 @@ public final class PrinterPlugin extends Plugin {
     // 兼容只收数据、不返回纸张状态的小票机，不凭本机写入就自动记次。
     private void confirmSlip() {
         if (active == null || getActivity().isFinishing() || getActivity().isDestroyed()) return;
+        PluginCall request = active;
         dialog = new AlertDialog.Builder(getActivity()).setTitle("本次小票已完整出纸吗？")
             .setMessage("小票机未确认纸张状态。请核对出纸情况，避免重复打印。")
-            .setPositiveButton("已出纸，记一次", (d, i) -> finish(true, null))
-            .setNegativeButton("暂不记次", (d, i) -> finish(false, null))
-            .setOnCancelListener(d -> finish(false, null)).show();
+            .setPositiveButton("已出纸，记一次", (d, i) -> { if (request == active) finish(true, null); })
+            .setNegativeButton("暂不记次", (d, i) -> cancelDialog(request))
+            .setOnCancelListener(d -> cancelDialog(request)).show();
+    }
+
+    private void cancelDialog(PluginCall request) {
+        if (request == active) finish(false, null);
     }
 
     private static void close(BluetoothSocket socket) {
@@ -194,12 +214,25 @@ public final class PrinterPlugin extends Plugin {
         dialog = null;
     }
 
-    @Override protected void handleOnDestroy() {
+    // 旧页的授权、连接或出纸确认都不能作用到新页。已经交给系统的作业由系统管理。
+    void resetPage() {
+        page++;
         main.removeCallbacksAndMessages(null);
+        if (active != null) active.release(bridge);
+        active = null;
         if (dialog != null) dialog.dismiss();
-        BluetoothSocket socket = connection;
+        dialog = null;
+        job = null;
+        BluetoothSocket socket;
+        synchronized (this) {
+            socket = connection;
+            connection = null;
+        }
         if (socket != null) close(socket);
+    }
+
+    @Override protected void handleOnDestroy() {
+        resetPage();
         io.shutdownNow();
-        finish(false, null);
     }
 }

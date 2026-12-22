@@ -204,13 +204,13 @@ async function confirmRemoveKit(r: Row) {
 }
 
 export function ProductKits() {
-  const { can, own, company } = useMe()
+  const { can, whole, hasWarehouse, company } = useMe()
   const small = useNarrow()
   const [params, setParams] = useSearchParams()
   const [f, set, page] = useFilters({ q: '', category: '', active: '1' })
 
-  const manage = can('product.edit') && can('price.edit') && !own && company.warehouses === null
-  const saleRead = can('sale.view') && can('sale.edit') && (company.warehouses === null || company.warehouses.length > 0)
+  const manage = can('product.edit') && can('price.edit') && whole
+  const saleRead = can('sale.view') && can('sale.edit') && hasWarehouse
   const allowed = manage || saleRead
 
   const activeParam = manage ? (f.active === '1' ? 'true' : 'false') : 'true'
@@ -625,7 +625,7 @@ function KitCard({
                     <div className="line soft">
                       <small>{[x.spec, x.code].filter(Boolean).join(' · ') || '—'}</small>
                       <small className="n">
-                        批 {price(x.trade_price)} / 零 {price(x.retail_price)} · 库存 {qty(x.stock)}
+                        批 {price(x.trade_price)} / 零 {price(x.retail_price)}{x.stock != null && <> · 库存 {qty(x.stock)}</>}
                       </small>
                     </div>
                   </div>
@@ -655,7 +655,7 @@ function KitCard({
                         <td className="r strong">{qty(x.qty)}</td>
                         <td className="r">{price(x.trade_price)}</td>
                         <td className="r">{price(x.retail_price)}</td>
-                        <td className="r">{qty(x.stock)}</td>
+                        <td className="r">{x.stock == null ? '—' : qty(x.stock)}</td>
                       </tr>
                     ))}
                   </tbody>

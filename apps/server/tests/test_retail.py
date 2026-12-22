@@ -3,7 +3,7 @@ import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from .support import D, Fail, Shop, check, rows
+from .support import D, Fail, Shop, check
 
 SECRET = {"cost", "buy_price", "profit", "gross", "stock_value", "all_value", "last"}
 
@@ -58,15 +58,10 @@ class RetailTickets(unittest.TestCase):
         # 普通批发销售与普通批发退货（绝不能混入零售小票）
         ws = s.doc("sale", [(self.p1, 2, "1.80")], party=self.c1)
         s.doc("sale_return", [dict(product=self.p1, qty="1", price="1.80", src_line=1)], party=self.c1, src=ws)
+        # 积分兑换单（stock_out + retail_ticket kind='exchange'，绝不能混入 sale 或 sale_return）
+        s.exchange(self.c1, self.p1, points="0.50")
         # 已有会员钱包的账套会为普通销售累计积分。完整退零售小票后要恢复到该余额。
         before_retail = D(s.get(f"/retail/points/{self.c1}")["points"])
-        # 积分兑换单（stock_out + retail_ticket kind='exchange'，绝不能混入 sale 或 sale_return）
-        ex_doc = s.doc("stock_out", [(self.p1, 1)], reason="gift")
-        rows(
-            "INSERT INTO retail_ticket(company, doc, party, kind, points, line_points, native, hash) "
-            "VALUES ($1, $2, $3, 'exchange', -1, '{}', false, 'ex-hash')",
-            s.id, ex_doc, self.c2,
-        )
 
         # 零售小票 1：多行 + 整单优惠（2*2.50 + 3*3.33 = 14.99，优惠 0.99 -> 实收 14.00，积分 7.00）
         t1 = self.checkout(

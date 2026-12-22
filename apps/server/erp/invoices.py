@@ -17,7 +17,7 @@ from .auth import route
 from .catalog import Page, Size, initials, party_mine, words
 from .db import Args, Work
 from .docs import DOC_HANDLERS, Key, Money, mine as mine_doc
-from .report_scope import DOC_MAKER, LINE_WAREHOUSE, SALES_STAFF
+from .report_scope import DOC_MAKER, LINE_WAREHOUSE, MEMBERS, SALES_STAFF, person_filter
 from .rules import ZERO, Stop
 
 router = APIRouter(prefix="/api")
@@ -39,12 +39,7 @@ def _check_dates(since: dt.date | None, until: dt.date | None) -> None:
 
 
 def _visible_funds(w: Work) -> list[int] | None:
-    funds = getattr(w, "funds", None)
-    if funds is None:
-        scopes = getattr(w, "scopes", None)
-        if isinstance(scopes, dict) and "fund" in scopes:
-            funds = scopes["fund"]
-    return list(funds) if funds is not None else None
+    return w.scopes.get("funds", w.scopes.get("fund"))
 
 
 def _company_title(w: Work) -> str:
@@ -62,8 +57,6 @@ def gate(w: Work, side: str, *, write: bool = False):
         raise Stop(422, "发票方向不对")
     info = SIDES[side]
     w.need("cash.view", info[3])
-    if getattr(w, "partial_ledger", False):
-        raise Stop(403, "核对发票需要完整的单据和往来范围")
     if side == "purchases":
         w.need_cost()
     if write:
@@ -240,7 +233,7 @@ def _doc_filter_conds(
         conds.append(f"{alias}.date <= {a(until)}")
     if maker is not None:
         doc_maker = DOC_MAKER.replace("d.", f"{alias}.")
-        conds.append(f"{doc_maker} = {a(maker)}")
+        conds.append(person_filter(a, doc_maker, maker))
     if doc_no.strip():
         conds += words(a, doc_no, f"{alias}.no")
     if note.strip():
@@ -305,7 +298,7 @@ def _doc_cte(
             FROM doc d
             JOIN party p ON p.id = d.party
             LEFT JOIN warehouse wh ON wh.id = d.warehouse
-            LEFT JOIN member m ON m.account = {DOC_MAKER}
+            LEFT JOIN {MEMBERS} m ON m.account = {DOC_MAKER}
             LEFT JOIN {SALES_STAFF} s ON s.account = d.salesman
             WHERE {' AND '.join(where)}
         ),
@@ -550,7 +543,7 @@ async def listing(
     if warehouse is not None:
         where.append(f"EXISTS (SELECT 1 FROM invoice_doc x JOIN doc d ON d.id = x.doc WHERE x.invoice = inv.id AND d.warehouse = {a(warehouse)})")
     if maker is not None:
-        where.append(f"inv.maker = {a(maker)}")
+        where.append(person_filter(a, "inv.maker", maker))
     if since:
         where.append(f"inv.date >= {a(since)}")
     if until:
@@ -583,7 +576,7 @@ async def listing(
                 f" OR p.name ILIKE {like} OR p.pinyin ILIKE {like} OR coalesce(m.name, '') ILIKE {like}"
                 f" OR EXISTS (SELECT 1 FROM invoice_doc x JOIN doc d ON d.id = x.doc WHERE x.invoice = inv.id AND d.no ILIKE {like}))"
             )
-    base = f"FROM invoice inv JOIN party p ON p.id = inv.party LEFT JOIN member m ON m.account = inv.maker WHERE {' AND '.join(where)}"
+    base = f"FROM invoice inv JOIN party p ON p.id = inv.party LEFT JOIN {MEMBERS} m ON m.account = inv.maker WHERE {' AND '.join(where)}"
     sums = await w.db.fetchrow(
         f"""SELECT count(*) AS count,
                    count(*) FILTER (WHERE inv.status = 'done') AS active_count,
@@ -613,8 +606,8 @@ async def listing(
             FROM (SELECT inv.id {base} ORDER BY inv.date DESC, inv.id DESC LIMIT {a(size)} OFFSET {a((page - 1) * size)}) pick
             JOIN invoice inv ON inv.id = pick.id
             JOIN party p ON p.id = inv.party
-            LEFT JOIN member m ON m.account = inv.maker
-            LEFT JOIN member vm ON vm.account = inv.void_by
+            LEFT JOIN {MEMBERS} m ON m.account = inv.maker
+            LEFT JOIN {MEMBERS} vm ON vm.account = inv.void_by
             ORDER BY inv.date DESC, inv.id DESC""",
         *a.values,
     )
@@ -710,6 +703,8 @@ async def register(w: Work, body: InvoiceIn):
     )
     by_id = {r["id"]: r for r in locked_docs}
     if len(by_id) != len(doc_ids):
+        if w.warehouses is not None:
+            raise Stop(403, "单据不存在或仓库不在你的范围内")
         raise Stop(404, "选择的单据不存在")
 
     for doc_id in sorted(doc_ids):
@@ -732,6 +727,21 @@ async def register(w: Work, body: InvoiceIn):
             raise Stop(409, f"{d['no']} 已作废，不能登记发票")
         if d["party"] != body.party:
             raise Stop(409, f"{d['no']} 不属于当前往来单位，不能合并登记")
+
+    # 退往其他仓或由其他岗位开出的退货可能被 RLS 隐藏。原单行的已退数
+    # 必须与能核实的全部退货行一致，不能按局部金额增开发票。
+    if w.partial_ledger and await w.db.fetchval("""
+        SELECT EXISTS (
+            SELECT 1 FROM doc_line l
+            LEFT JOIN (
+                SELECT r.src, x.src_line, sum(x.base) AS used
+                FROM doc r JOIN doc_line x ON x.doc=r.id
+                WHERE r.src=ANY($1) AND r.type=$2 AND r.status='done'
+                GROUP BY r.src, x.src_line
+            ) h ON h.src=l.doc AND h.src_line=l.n
+            WHERE l.doc=ANY($1) AND l.done<>coalesce(h.used,0)
+        )""", sorted(doc_ids), ret_type):
+        raise Stop(403, "部分退货不在你的范围内，请由有完整权限的人员登记")
 
     # 持锁期间计算已退货与已开票，杜绝并发超额
     returned = {
@@ -853,12 +863,12 @@ async def void_batch(w: Work, body: InvoiceVoidIn):
 @route(router, "GET", "/invoices/{ref}")
 async def detail(w: Work, ref: int):
     inv = await w.db.fetchrow(
-        """SELECT inv.*, p.name AS party_name, p.kind AS party_kind, p.salesman AS party_salesman,
+        f"""SELECT inv.*, p.name AS party_name, p.kind AS party_kind, p.salesman AS party_salesman,
                   m.name AS maker_name, vm.name AS void_by_name
            FROM invoice inv
            JOIN party p ON p.id = inv.party
-           LEFT JOIN member m ON m.account = inv.maker
-           LEFT JOIN member vm ON vm.account = inv.void_by
+           LEFT JOIN {MEMBERS} m ON m.account = inv.maker
+           LEFT JOIN {MEMBERS} vm ON vm.account = inv.void_by
            WHERE inv.id = $1""",
         ref,
     )
@@ -884,7 +894,7 @@ async def detail(w: Work, ref: int):
            FROM invoice_doc x
            JOIN doc d ON d.id = x.doc
            LEFT JOIN warehouse wh ON wh.id = d.warehouse
-           LEFT JOIN member mk ON mk.account = {DOC_MAKER}
+           LEFT JOIN {MEMBERS} mk ON mk.account = {DOC_MAKER}
            WHERE x.invoice = $1
            ORDER BY d.date, d.id""",
         *ia.values,

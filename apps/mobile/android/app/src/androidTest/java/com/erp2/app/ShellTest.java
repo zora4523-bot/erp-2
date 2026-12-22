@@ -81,7 +81,7 @@ public final class ShellTest {
                         """ : """
                         {"account":{"id":1},"companies":[],"invites":[],"company":{"id":2,"name":"测试企业",
                          "today":"2026-01-01","now":"2026-01-01T12:30:00","expires":"2027-01-01","settings":{},
-                         "member":{"name":"测试","perms":["product.view","stock.view"],"see_cost":false,"own_only":false}}}
+                         "member":{"name":"测试","perms":["product.view","product.edit","stock.view"],"see_cost":false,"own_only":false}}}
                         """;
                     case "/api/docs/6", "/api/docs/6/act" -> {
                         if ("POST".equals(request.getMethod())) prints.incrementAndGet();
@@ -119,6 +119,32 @@ public final class ShellTest {
             Date.now = () => now() + 70000
             window.dispatchEvent(new Event('visibilitychange'))
             """.replace("STATUS", Integer.toString(status)));
+    }
+
+    @Test public void productErrorIsVisibleAboveSheet() throws Exception {
+        var context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        try (var scenario = ActivityScenario.launch(MainActivity.class)) {
+            assumeTrue(ready(scenario));
+            openTestPage(scenario, "/products?open=new");
+            waitFor(scenario, "!!document.querySelector('dialog[open] footer .main')");
+            evaluate(scenario, "document.querySelector('dialog[open] footer .main').click()");
+            waitFor(scenario, "document.querySelector('.toast.bad span')?.textContent === '请填商品名称'");
+            // 旧 WebView 即使能读出文字，提示也可能位于弹窗背后。实际检查文字上下边缘。
+            assertEquals("true", evaluate(scenario, """
+                (() => {
+                    const msg = document.querySelector('.toast.bad span')
+                    const r = msg.getBoundingClientRect()
+                    msg.style.pointerEvents = 'auto'
+                    const visible = [r.top + 1, r.bottom - 2].every(y =>
+                        document.elementFromPoint(r.left + r.width / 2, y) === msg)
+                    msg.style.pointerEvents = ''
+                    return visible
+                })()
+                """));
+            evaluate(scenario, "localStorage.removeItem('erp.server')");
+        } finally {
+            SessionStore.clear(context);
+        }
     }
 
     @Test public void expiredSessionReleasesBusinessImages() throws Exception {
@@ -209,6 +235,78 @@ public final class ShellTest {
             evaluate(scenario, "localStorage.removeItem('erp.server');sessionStorage.removeItem('revoking')");
         } finally {
             SessionStore.clear(context);
+        }
+    }
+
+    @Test public void scannerOnlyDeliversForegroundEventsUntilDisabled() throws Exception {
+        var context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        String action = "com.example.scanner.BARCODE";
+        String input = "window.Capacitor.Plugins.ErpInput";
+        Intent event = new Intent(action).setPackage(context.getPackageName());
+        try (var scenario = ActivityScenario.launch(MainActivity.class)) {
+            assumeTrue(ready(scenario));
+            evaluate(scenario, "window.codes = []; " + input + ".addListener('barcode', x => codes.push(x.code))"
+                + ".then(()=>" + input + ".listen({enabled:true,action:'" + action + "',extra:'scan'}))"
+                + ".then(()=>window.listening = true)");
+            waitFor(scenario, "window.listening === true");
+            evaluate(scenario, input + ".listen({enabled:true,action:'android.wrong',extra:'n'})"
+                + ".catch(e=>window.invalidAction=e.message)");
+            waitFor(scenario, "window.invalidAction && window.invalidAction.indexOf('广播')>=0");
+            context.sendBroadcast(new Intent(action + ".other").setPackage(context.getPackageName()).putExtra("scan", "wrong"));
+            context.sendBroadcast(new Intent(event).putExtra("bad", "wrong"));
+            context.sendBroadcast(new Intent(event).putExtra("scan", "A01"));
+            waitFor(scenario, "codes.join(',') === 'A01'");
+            scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED);
+            context.sendBroadcast(new Intent(event).putExtra("scan", "in-background"));
+            scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED);
+            context.sendBroadcast(new Intent(event).putExtra("scan", "A02"));
+            waitFor(scenario, "codes.join(',') === 'A01,A02'");
+            evaluate(scenario, input + ".listen({enabled:false}).then(()=>window.listening=false)");
+            waitFor(scenario, "window.listening === false");
+            context.sendBroadcast(new Intent(event).putExtra("scan", "disabled"));
+            SystemClock.sleep(200);
+            assertEquals("2", evaluate(scenario, "codes.length"));
+        }
+    }
+
+    @Test public void radioRejectsSendWhenNoPrinterIsConnected() throws Exception {
+        try (var scenario = ActivityScenario.launch(MainActivity.class)) {
+            assumeTrue(ready(scenario));
+            String radio = "window.Capacitor.Plugins.ErpRadio";
+            evaluate(scenario, radio + ".disconnect().then(()=>" + radio + ".status()).then(s=>window.printerState=s)");
+            waitFor(scenario, "window.printerState && printerState.connected === false && printerState.busy === false");
+            evaluate(scenario, radio + ".send({address:'',data:'QUJD'}).catch(e=>window.radioError=e.message)");
+            waitFor(scenario, "window.radioError && window.radioError.indexOf('请先连接')>=0");
+        }
+    }
+
+    @Test public void imageShareWritesOnlyPngAndReloadCancelsPartialFile() throws Exception {
+        var test = InstrumentationRegistry.getInstrumentation();
+        var context = test.getTargetContext();
+        var dir = new File(context.getCacheDir(), "outgoing");
+        var before = dir.listFiles();
+        int size = before == null ? 0 : before.length;
+        var chooser = test.addMonitor(new IntentFilter(Intent.ACTION_CHOOSER), null, true);
+        try (var scenario = ActivityScenario.launch(MainActivity.class)) {
+            assumeTrue(ready(scenario));
+            String share = "window.Capacitor.Plugins.ErpShare";
+            String write = share + ".begin().then(()=>" + share + ".write(";
+            evaluate(scenario, write + "{data:'QUJD',last:true})).catch(e=>window.imageFailed=true)");
+            waitFor(scenario, "window.imageFailed === true");
+            assertEquals(0, chooser.getHits());
+            assertEquals(size, dir.listFiles().length);
+            evaluate(scenario, write + "{data:'iVBORw0KGgo=',last:false})).then(()=>window.uploaded=true)");
+            waitFor(scenario, "window.uploaded === true");
+            assertEquals(size+1, dir.listFiles().length);
+            evaluate(scenario, "location.reload()");
+            waitFor(scenario, "window.uploaded === undefined");
+            assertTrue(ready(scenario));
+            evaluate(scenario, share + ".cancel().then(()=>window.cancelled=true)");
+            waitFor(scenario, "window.cancelled === true");
+            assertEquals(size, dir.listFiles().length);
+            assertEquals(0, chooser.getHits());
+        } finally {
+            test.removeMonitor(chooser);
         }
     }
 

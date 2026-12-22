@@ -16,6 +16,11 @@ export default defineConfig(({ mode }) => {
     plugins: [react(), {
       name: 'app-server',
       generateBundle() {
+        // Vite 的清单没有读到 JsBarcode 的 MIT-LICENSE.txt。二维码内嵌的生成器也适用同一份 MIT 正文。
+        const mit = readFileSync(new URL('./node_modules/jsbarcode/MIT-LICENSE.txt', import.meta.url), 'utf8')
+        const source = ['JsBarcode', mit.trim(), '', 'QR Code generator (qrcode.react)', 'Copyright (c) Project Nayuki.', '',
+          mit.slice(mit.indexOf('Permission is hereby granted')).trim(), ''].join('\n')
+        this.emitFile({ type: 'asset', fileName: 'barcode-licenses.txt', source })
         // 服务器靠它知道网页现在是哪一版，远程下发的页面比它新才给
         this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ version: pkg.version }) })
         // 随同一批静态资源写入，安卓 release 构建用它检查是否误用了上次同步的测试页面；App 下载新页面时也只认这里写的服务器和公钥

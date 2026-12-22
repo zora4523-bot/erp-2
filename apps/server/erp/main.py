@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.exceptions import HTTPException
 
+from . import printing, books, portal, recognize, vouchers, wallet, directory, tracking
 from . import return_import, sales_activity, line_import, money_export, product_batch, transfer_log, auth, bundles, catalog, commission, config, customer_prices, db, docs, exchange, inventory_flow, invoices, money, order_report, product_kits, profit_export, reports, retail, retail_core, retail_picks, sheets, trade_compare, vendor
 from .rules import Stop
 
@@ -27,12 +28,12 @@ async def life(app):
 
 app = FastAPI(title="ERP 2", lifespan=life, docs_url="/api/docs-ui" if config.API_DOCS else None, openapi_url="/api/openapi.json" if config.API_DOCS else None, redoc_url=None)
 # sheets 里有 /products/import 这样的固定路径，要排在 /products/{编号} 前面
-for part in (auth, sheets, return_import, sales_activity, line_import, money_export, product_batch, transfer_log, profit_export, docs, catalog, money, reports, retail_core, retail, retail_picks, exchange, product_kits, invoices, order_report, trade_compare, commission, inventory_flow, customer_prices, vendor, bundles):
+for part in (printing, books, portal, recognize, vouchers, wallet, directory, tracking, auth, sheets, return_import, sales_activity, line_import, money_export, product_batch, transfer_log, profit_export, docs, catalog, money, reports, retail_core, retail, retail_picks, exchange, product_kits, invoices, order_report, trade_compare, commission, inventory_flow, customer_prices, vendor, bundles):
     app.include_router(part.router)
 
 HEADERS = {
     "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin", "Permissions-Policy": "camera=(self), microphone=(), geolocation=()",
-    "Content-Security-Policy": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+    "Content-Security-Policy": "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: https:; frame-src https:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
 }
 
 
@@ -89,7 +90,7 @@ async def secure(request: Request, call_next):
 
 # 最后加的最先执行：App 的预检请求在这里就答复，答复里带着跨域许可，App 才读得到错误提示。不许带 Cookie，App 只用凭证
 app.add_middleware(CORSMiddleware, allow_origins=config.APP_ORIGINS, allow_credentials=False, allow_methods=["GET", "POST", "PUT", "DELETE"],
-                   allow_headers=["Authorization", "Content-Type", "X-ERP", "X-ERP-App", "X-ERP-Version", "X-ERP-Native"],
+                   allow_headers=["Authorization", "Content-Type", "X-ERP", "X-ERP-App", "X-ERP-Version", "X-ERP-Native", "X-ERP-Book", "X-ERP-Context"],
                    expose_headers=["Content-Disposition", "Retry-After", "X-ERP-Bundle"], max_age=600)
 
 
@@ -123,8 +124,14 @@ async def invalid(_, e: RequestValidationError):
     return JSONResponse({"error": f"{row}{field}{why}", "field": str(path[-1]) if path else ""}, 422)
 
 
-UNIQUE = {"product_company_code_key": "商品编号已经有了", "product_company_barcode_idx": "条码已经用在别的商品上", "product_unit_company_barcode_idx": "条码已经用在别的商品上", "party_company_kind_name_key": "已经有同名的往来单位",
+UNIQUE = {"default_fund": "默认账户刚被其他人修改，请刷新后重试",
+          "product_company_code_key": "商品编号已经有了", "product_company_barcode_idx": "条码已经用在别的商品上", "product_unit_company_barcode_idx": "条码已经用在别的商品上", "party_company_kind_name_key": "已经有同名的往来单位",
           "warehouse_company_name_key": "已经有同名的仓库", "category_company_name_key": "已经有同名的分类", "fund_company_name_key": "已经有同名的账户", "cash_item_company_kind_name_key": "已经有同名的收支项目"}
+
+
+@app.exception_handler(asyncpg.InsufficientPrivilegeError)
+async def outside_scope(request, exc):
+    return JSONResponse({"error": "此操作超出授权范围"}, 403)
 
 
 @app.exception_handler(asyncpg.IntegrityConstraintViolationError)

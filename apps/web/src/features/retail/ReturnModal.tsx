@@ -1,7 +1,7 @@
 import { Link } from 'react-router'
 import { inApp } from '../../native'
 import { Check, Minus, Plus, Printer, RotateCcw } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, newKey, post, refresh, useGet, type Row } from '../../api'
 import { big, money, plain, price, qty } from '../../format'
 import { useMe } from '../../session'
@@ -43,6 +43,7 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
   const d = doc.data
   const ptsQ = useGet<Row>(d?.party && !d.party_default ? `/retail/points/${d.party}` : null, undefined, { keep: false })
 
+  const [trace, setTrace] = useState<Record<number, { serials?: string; batch?: string; secondary?: string }>>({})
   const [qtys, setQtys] = useState<ReturnQtyMap>({})
   const [fund, setFund] = useState<number | null>(null)
   const [note, setNote] = useState('')
@@ -100,6 +101,7 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
       }
     }
     setInited(sig)
+    setTrace({})
     commitForm({ qtys: {}, preview: null, key: newKey() })
     const origOk = activeFunds.some((f) => f.id === d.paid_fund)
     const nextFund = origOk ? d.paid_fund : (activeFunds.find((f) => f.is_default)?.id ?? activeFunds[0]?.id ?? null)
@@ -110,7 +112,8 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
     setHighlightedLine(null)
   }, [d, fundsQ.data]) // eslint-disable-line
 
-  const lines: ReturnDocLine[] = (d?.lines ?? []) as ReturnDocLine[]
+  const qtyDigits = me.settings.qty_decimals ?? 6
+  const lines: ReturnDocLine[] = useMemo(() => (d?.lines ?? []).map((l: ReturnDocLine) => ({ ...l, qtyDigits })), [d?.lines, qtyDigits])
   const selected = selectedReturnLines(lines, qtys)
   const linesRef = useRef<ReturnDocLine[]>(lines)
   linesRef.current = lines
@@ -124,7 +127,11 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
     return {
       key: formRef.current.key,
       src,
-      lines: liveSelected.map((x) => ({ src_line: x.line.n, qty: plain(x.qty) })),
+      lines: liveSelected.map(({ line, qty }) => {
+        const t = trace[line.n]
+        return { src_line: line.n, qty: plain(qty), batch: t?.batch?.trim() || undefined,
+          serials: t?.serials?.split(/[，,;；\s]+/).filter(Boolean), secondary: t?.secondary || undefined }
+      }),
       paid_fund: fundRef.current,
       note: noteRef.current.trim(),
     }
@@ -189,6 +196,23 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
   })
   const busy = !guard.canScan
   const actionBusy = busy || importBusy
+  const returnTrace = (l: ReturnDocLine) => {
+    if (!big(qtys[l.n]).gt(0) || !(l.batches?.length || l.serials?.length || l.secondary_unit)) return null
+    const value = trace[l.n] ?? {}
+    const set = (field: keyof typeof value) => (v: string) =>
+      mutateMeta(() => setTrace(old => ({ ...old, [l.n]: { ...old[l.n], [field]: v } })))
+    return <div className="stack">
+      {!!l.batches?.length && <Field label="原批号" hint={l.batches.map(x => x.batch).join('、')}>
+        <Text disabled={actionBusy} maxLength={80} value={value.batch ?? ''} placeholder="留空按原批次退回" onChange={set('batch')} />
+      </Field>}
+      {!!l.serials?.length && <Field label="实退串码" hint="部分退货按实物填写，多个用逗号隔开。全部退回可留空">
+        <Text disabled={actionBusy} value={value.serials ?? ''} onChange={set('serials')} />
+      </Field>}
+      {l.secondary_unit && <Field label={'实退副数量 · ' + l.secondary_unit}>
+        <Num disabled={actionBusy} value={value.secondary ?? ''} places={8} placeholder="全部退回可留空" onChange={set('secondary')} />
+      </Field>}
+    </div>
+  }
   const docSig = returnDocSignature(d)
 
   const canScanRef = useRef(guard.canScan)
@@ -450,7 +474,7 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
           {small ? (
             <div className="cards">
               {lines.map((l) => {
-                const m = maxReturnQty(l.base, l.done, l.factor)
+                const m = maxReturnQty(l.base, l.done, l.factor, l.qtyDigits, l.qty)
                 const v = qtys[l.n] ?? ''
                 const selIdx = selected.findIndex((x) => x.line.n === l.n)
                 const nonBase = !isBaseUnitLine(l)
@@ -481,11 +505,12 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
                       {selIdx >= 0 && preview && <span className="strong bad-text">退 ¥{money(preview.amounts[selIdx])}</span>}
                     </div>
                     {codes && <div className="line mute"><small>{codes}</small></div>}
+                    {returnTrace(l)}
                     {m.gt(0) && (
                       <div className="row" style={{ marginTop: 8 }}>
                         <span className="stepper">
                           <button type="button" disabled={actionBusy} aria-label="减少" onClick={() => stepQty(l.n, -1)}><Minus size={15} /></button>
-                          <Num places={6} disabled={actionBusy} data-return-line={String(l.n)} aria-label={`${l.name} 退货数量`} value={v} placeholder="0" onChange={(nv) => setManualQty(l.n, nv)} />
+                          <Num places={qtyDigits} disabled={actionBusy} data-return-line={String(l.n)} aria-label={`${l.name} 退货数量`} value={v} placeholder="0" onChange={(nv) => setManualQty(l.n, nv)} />
                           <button type="button" disabled={actionBusy} aria-label="增加" onClick={() => stepQty(l.n, 1)}><Plus size={15} /></button>
                         </span>
                         <span>{l.unit}</span>
@@ -510,7 +535,7 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
                 </thead>
                 <tbody>
                   {lines.map((l) => {
-                    const m = maxReturnQty(l.base, l.done, l.factor)
+                    const m = maxReturnQty(l.base, l.done, l.factor, l.qtyDigits, l.qty)
                     const v = qtys[l.n] ?? ''
                     const selIdx = selected.findIndex((x) => x.line.n === l.n)
                     const nonBase = !isBaseUnitLine(l)
@@ -531,6 +556,7 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
                               l.barcode ? `条码 ${l.barcode}` : '',
                             ].filter(Boolean).join(' · ')}
                           </span>
+                          {returnTrace(l)}
                         </td>
                         <td className="r">{qty(l.qty)} {l.unit}</td>
                         <td className="r">{m.lte(0) ? <Badge tone="mute">已退完</Badge> : `${qty(m.toString())} ${l.unit}`}</td>
@@ -538,7 +564,7 @@ export function ReturnModal({ src, onClose, onDone }: Props) {
                           {m.gt(0) && (
                             <span className="stepper">
                               <button type="button" disabled={actionBusy} aria-label="减少" onClick={() => stepQty(l.n, -1)}><Minus size={14} /></button>
-                              <Num places={6} disabled={actionBusy} data-return-line={String(l.n)} aria-label={`${l.name} 退货数量`} value={v} placeholder="0" onChange={(nv) => setManualQty(l.n, nv)} />
+                              <Num places={qtyDigits} disabled={actionBusy} data-return-line={String(l.n)} aria-label={`${l.name} 退货数量`} value={v} placeholder="0" onChange={(nv) => setManualQty(l.n, nv)} />
                               <button type="button" disabled={actionBusy} aria-label="增加" onClick={() => stepQty(l.n, 1)}><Plus size={14} /></button>
                             </span>
                           )}

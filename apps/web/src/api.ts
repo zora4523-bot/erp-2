@@ -26,9 +26,11 @@ export function query(params?: Params) {
  * 都带上页面的版本号：服务器据此给新页面、要求升级。网页靠 Cookie 登录；
  * App 再带上平台和外壳级别（服务器只给外壳跑得动的页面）、自己保管的凭证，不带 Cookie
  */
-function headers(json: boolean): Record<string, string> {
+function headers(json: boolean, scoped: boolean): Record<string, string> {
   const token = credential.get()
+  const me = client.getQueryData<Row>(ME)
   return {
+    ...(scoped && me?.company ? { 'X-ERP-Book': String(me.company.generation ?? 0), 'X-ERP-Context': me.account.id + '/' + me.company.id } : {}),
     'X-ERP': '1',
     ...update.clientHeaders(),
     ...(token ? { Authorization: 'Bearer ' + token } : {}),
@@ -55,7 +57,7 @@ async function send(method: string, path: string, body?: BodyInit, json = false,
   if (serverError()) throw new ApiError(400, serverError())
   const address = server(), session = credential.get()
   const r = await fetch(address + '/api' + path, {
-    method, credentials, headers: headers(json), body, signal, redirect: inApp ? 'error' : 'follow',
+    method, credentials, headers: headers(json, path !== '/logout'), body, signal, redirect: inApp ? 'error' : 'follow',
     keepalive: !!(device || iosVault) && path === '/logout',
   })
   if (inApp && (address !== server() || session !== credential.get())) throw new ApiError(401, '登录状态已改变')
@@ -70,8 +72,20 @@ async function send(method: string, path: string, body?: BodyInit, json = false,
 
 /** 手机先发出注销请求，随即清除设备凭证。服务器无响应也能退回登录页。 */
 export async function logout() {
-  const revoking = send('POST', '/logout').catch(() => {})
-  if (!device && !iosVault) await revoking
+  const revoking = send('POST', '/logout')
+  if (device || iosVault) {
+    // 本机先退出，给跨域请求留一次往返。不让离线或弱网拖住返回登录页。
+    const revoked = revoking.catch(() => {})
+    await credential.set(null)
+    await Promise.race([revoked, wait(800)])
+    return
+  }
+  if (inApp) {
+    await revoking.catch(() => {})
+  } else {
+    const response = await revoking
+    if (!response.ok && response.status !== 401) throw new Error('未能退出登录')
+  }
   await credential.set(null)
 }
 
@@ -89,11 +103,6 @@ async function signedOut() {
  * 查询，以及带着编号的开单和收付款（服务器看到同一个编号只会记一次）。
  */
 export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
-  // 先撤销原企业的任务，不能让设备操作失败打断切换成功后的页面重载。
-  if (device && (path === '/choose' || path === '/join')) {
-    await device.reminders({ scope: '', enabled: false })
-    client.setQueriesData({ queryKey: REMINDERS }, false)
-  }
   const raw = body instanceof Blob
   const safe = method === 'GET' || (typeof body === 'object' && body !== null && ('key' in body || ('do' in body && body.do !== 'printed')))
   const address = server(), session = credential.get()
@@ -116,9 +125,28 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
     }
     const data = r.headers.get('content-type')?.includes('json') ? await r.json() : {}
     if (r.ok) {
+      // 加入码错误或切换失败时保留原企业的定时任务，成功后由新页面再次校验企业范围。
+      if (device && (path === '/choose' || path === '/join')) {
+        await device.reminders({ scope: '', enabled: false }).catch(() => {})
+        client.setQueriesData<boolean>({ queryKey: REMINDERS }, () => false)
+      }
+      // 账套或企业已经切换。不能在旧表单下换掉代次，否则旧内容会写进新账。
+      if (path === '/me') {
+        const prev = client.getQueryData<Row>(ME)
+        if (prev?.company && (prev.account.id !== data?.account?.id || prev.company.id !== data?.company?.id ||
+            (prev.company.generation ?? 0) !== (data?.company?.generation ?? 0))) {
+          location.replace('/')
+          throw new ApiError(409, '企业或账套已切换，正在重新载入')
+        }
+        // 会话按服务器时区换日。首页和“更多”共享汇总，避免把昨天的数当成今天。
+        if (prev?.company && prev.company.today !== data.company.today) {
+          void client.invalidateQueries({ queryKey: ['/home'] })
+        }
+      }
       if (typeof data.token === 'string' && (path === '/login' || path === '/login/device' || path === '/signup')) await credential.set(data.token)          // App 登录或注册成功，收好凭证
       return data as T
     }
+    if (data.code === 'book_changed' || data.code === 'context_changed') location.replace('/')
     throw new ApiError(r.status, data.error ?? '出错了，请稍后再试', data)
   }
 }
@@ -132,7 +160,11 @@ async function file(path: string, what: string, signal?: AbortSignal): Promise<R
     if (e instanceof ApiError) throw e
     throw new ApiError(0, '网络不通，请检查网络后再试')
   }
-  if (!r.ok) throw new ApiError(r.status, (await r.json().catch(() => ({}))).error ?? what)
+  if (!r.ok) {
+    const error = await r.json().catch(() => ({}))
+    if (error.code === 'book_changed' || error.code === 'context_changed') location.replace('/')
+    throw new ApiError(r.status, error.error ?? what, error)
+  }
   return r
 }
 

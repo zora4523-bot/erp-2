@@ -45,9 +45,9 @@ type BatchListItem = {
   low_stock: string
   active: boolean
   version: number
-  stock: string
+  stock?: string
   nonzero_warehouses: NonZeroWarehouse[]
-  all_warehouses_zero: boolean
+  all_warehouses_zero?: boolean
   active_kits: KitRef[]
   open_docs: OpenDocRef[]
   open_doc_count: number
@@ -121,6 +121,7 @@ const MAX_BATCH_FALLBACK = 200
 const PERCENT_PRESETS = ['90', '95', '105', '110']
 
 function stockHint(r: BatchListItem): { text: string; tone: string } {
+  if (r.stock == null) return { text: '库存未授权', tone: '' }
   if (r.all_warehouses_zero) return { text: '逐仓为 0', tone: 'ok' }
   const parts = r.nonzero_warehouses.slice(0, 3).map((w) => `${w.name} ${fmtQty(w.qty)}`)
   if (r.nonzero_warehouses.length > 3) parts.push(`等 ${r.nonzero_warehouses.length} 仓`)
@@ -131,10 +132,10 @@ function stockHint(r: BatchListItem): { text: string; tone: string } {
 }
 
 export function ProductBatch({ onClose }: ProductBatchProps) {
-  const { can, own, company } = useMe()
+  const { can, whole } = useMe()
   const small = useNarrow()
-  const canManage = can('product.edit') && !own && company.warehouses === null
-  const canPrice = canManage && can('price.edit')
+  const canManage = can('product.edit') && whole
+  const canPrice = canManage && can('price.edit'), canStock = can('stock.view')
 
   // 独立筛选条件（不修改商品管理主页 URL）
   const [q, setQ] = useState('')
@@ -527,7 +528,7 @@ export function ProductBatch({ onClose }: ProductBatchProps) {
               {action === 'disable' && (
                 <div className="pb-config-note">
                   仅停用<b>逐仓库存均为 0</b>、未在启用套餐中且无草稿/未履约订单的商品；不删除商品或历史记录。
-                  {stockFilter !== 'eligible' && (
+                  {canStock && stockFilter !== 'eligible' && (
                     <>
                       {' '}
                       <button
@@ -635,7 +636,7 @@ export function ProductBatch({ onClose }: ProductBatchProps) {
                     </button>
                   ))}
                 </div>
-                <div className="chips" role="group" aria-label="库存与停用条件筛选">
+                {canStock && <div className="chips" role="group" aria-label="库存与停用条件筛选">
                   {(
                     [
                       ['', '不限库存'],
@@ -649,7 +650,7 @@ export function ProductBatch({ onClose }: ProductBatchProps) {
                       {label}
                     </button>
                   ))}
-                </div>
+                </div>}
               </div>
 
               <div className="pb-sel-bar">

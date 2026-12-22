@@ -1,5 +1,6 @@
 """收银、原单退款和积分兑换。小票只标识来源，库存、成本和钱仍由货单审核处理。"""
 from decimal import Decimal, ROUND_HALF_UP
+from typing import NamedTuple
 
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
@@ -7,7 +8,7 @@ from pydantic import BaseModel, Field
 from . import docs, engine
 from .auth import route
 from .db import Work
-from .rules import ZERO, Stop, cents, spread
+from .rules import ZERO, Stop, cents
 
 router = APIRouter(prefix="/api/retail")
 
@@ -21,20 +22,16 @@ async def customer(w: Work, party: int, *, member=False):
         raise Stop(403, "这个客户不在你的范围内")
     if not p["active"]:
         raise Stop(409, "客户已停用")
-    walkin = p.get("walkin", p["is_default"])
+    walkin = p["walkin"]
     if member and walkin:
         raise Stop(422, "散客不能兑换积分，请选择已建档的客户")
     return walkin
 
 
 async def balance(w: Work, party: int) -> Decimal:
-    """有会员流水时只补上未记入该流水的历史小票，避免累计两次。"""
     if await customer(w, party):
         return ZERO
-    score = (await engine.wallet_of(w, party))[1] if hasattr(engine, "wallet_of") else ZERO
-    return score + await w.db.fetchval(
-        """SELECT coalesce(sum(t.points),0) FROM retail_ticket t JOIN doc d ON d.id=t.doc
-           WHERE t.party=$1 AND NOT t.native AND d.status='done'""", party)
+    return (await engine.wallet_of(w, party))[1]
 
 
 @route(router, "GET", "/points/{party}")
@@ -42,62 +39,60 @@ async def available_points(w: Work, party: int):
     return {"party": party, "points": await balance(w, party)}
 
 
-async def prior(w, key, kind, mark):
+async def prior(w, key, kind, mark, body=None):
     """先核对归属和请求内容。重试返回第一次结果，不按现有价格或剩余数量再算。"""
     r = await w.db.fetchrow("""SELECT d.id,d.no,d.status,d.warehouse,d.maker,d.salesman,d.paid,t.kind,t.points,t.hash
         FROM doc d LEFT JOIN retail_ticket t ON t.doc=d.id WHERE d.key=$1""", key)
     if not r:
         return None
     w.in_warehouse(r["warehouse"])
-    if r["maker"] != w.account or r["kind"] != kind or r["hash"] != mark:
+    if r["maker"] != w.account or r["kind"] != kind or not docs.same_doc(r["hash"], mark, body):
         raise Stop(409, "这个提交编号已经用过，请先核对原单")
     return {k: r[k] for k in ("id", "no", "status", "paid", "points")} | {"repeated": True}
 
 
-async def record(w, result, party, kind, mark, points, line_points, native):
+async def record(w, result, party, kind, mark, points, line_points):
     if result.get("repeated"):
         raise Stop(409, "这个提交编号已经用过，请核对原单并重试")
     await w.db.execute("""INSERT INTO retail_ticket(company,doc,party,kind,hash,points,line_points,native)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8)""", w.company, result["id"], party, kind, mark, points, line_points, native)
+        VALUES($1,$2,$3,$4,$5,$6,$7,true)""", w.company, result["id"], party, kind, mark, points, line_points)
     return result | {"points": points}
 
 
 @route(router, "POST", "/checkout")
 async def checkout(w: Work, body: docs.DocIn):
     w.need("sale.view", "sale.edit")
-    if body.type != "sale" or not body.party or body.src or body.fee or body.to_warehouse or body.salesman or getattr(body, "prepared_by", None):
+    if body.type != "sale" or not body.party or body.src or body.fee or body.to_warehouse or body.salesman or body.prepared_by:
         raise Stop(422, "零售收银请选择客户和仓库，不支持转单、额外费用或代开")
     if any(g.price_type != "retail" for g in body.kits):
         raise Stop(422, "零售收银请使用套餐零售价")
-    if any(getattr(x, "warehouse", None) not in (None, body.warehouse) for x in body.lines):
+    if any(x.warehouse not in (None, body.warehouse) for x in body.lines):
         raise Stop(422, "同一张零售小票请使用同一仓库")
-    if any(x.src_line for x in body.lines) or getattr(body, "redeem", 0) or getattr(body, "expenses", None):
+    if any(x.src_line for x in body.lines) or body.redeem or body.expenses:
         raise Stop(422, "零售收银不支持引用明细、储值抵扣或额外费用")
     await engine.lock_party(w, body.party)
-    walkin = await customer(w, body.party)
+    await customer(w, body.party)
     mark = docs.digest(body)
-    if seen := await prior(w, body.key, "sale", mark):
+    if seen := await prior(w, body.key, "sale", mark, body):
         return seen
-    changes = {"approve": True}
-    if "price_level" in docs.DocIn.model_fields:
-        changes["price_level"] = "retail"
-    result = await docs.create(w, body.model_copy(update=changes))
+    result = await docs.create(w, body.model_copy(update={"approve": True, "price_level": "retail"}))
     d = await w.db.fetchrow("SELECT * FROM doc WHERE id=$1", result["id"])
     if d["total"] != d["paid"] or d["status"] != "done":
         raise Stop(422, "请核对实收金额，零售小票须当场结清")
     lines = await w.db.fetch("SELECT * FROM doc_line WHERE doc=$1 ORDER BY n", result["id"])
     if any(x["base"] <= 0 for x in lines):
         raise Stop(422, "商品数量过小")
-    native = "points" in d and hasattr(engine, "wallet_of")
-    if native:
-        points, shares = d["points"], [x["points"] for x in lines]
-    else:
-        points = ZERO if walkin else cents(d["paid"] * Decimal(str(w.settings.get("points_rate", 0))))
-        shares = spread(points, [x["net"] for x in lines])
-    return await record(w, result | {"paid": d["paid"]}, body.party, "sale", mark, points, shares, native)
+    return await record(w, result | {"paid": d["paid"]}, body.party, "sale", mark, d["points"], [x["points"] for x in lines])
 
 
-class ReturnLine(BaseModel):
+class TraceLine(BaseModel):
+    """跟踪字段未填写时仍使用旧版的请求摘要。"""
+    batch: str = Field("", max_length=80, exclude_if=lambda v: not v)
+    serials: docs.Serials = Field(default_factory=list, max_length=1000, exclude_if=lambda v: not v)
+    secondary: docs.Qty | None = Field(None, exclude_if=lambda v: v is None)
+
+
+class ReturnLine(TraceLine):
     src_line: int = Field(ge=1, le=500)
     qty: docs.Qty
 
@@ -113,73 +108,99 @@ class ReturnIn(BaseModel):
 
 async def return_info(w, b):
     w.need("sale.view", "sale.edit")
+    if w.warehouses == []:
+        raise Stop(403, "这个仓库不在你的范围内")
     d = await engine.lock_doc(w, b.src)
     if not docs.mine(w, d):
         raise Stop(403, "这张单不是你经手的")
-    ticket = await w.db.fetchrow("SELECT * FROM retail_ticket WHERE doc=$1 AND kind='sale'", b.src)
+    ticket = await w.db.fetchval("SELECT 1 FROM retail_ticket WHERE doc=$1 AND kind='sale'", b.src)
     if not ticket or d["type"] != "sale" or d["status"] != "done":
         raise Stop(409, "请选择有效的零售小票")
-    return d, ticket
+    return d
 
 
-async def quote(w, b, d, ticket):
+class Refund(NamedTuple):
+    net: Decimal
+    tax: Decimal
+    points: Decimal
+
+
+async def quote(w, b, d):
     """按原单每一行的剩余净额和积分分摊。最后一份退清尾差，作废的退货不占份额。"""
-    rows = await w.db.fetch("""SELECT l.*,coalesce(r.paid,0) AS refunded,coalesce(r.points,0) AS deducted
-        FROM doc_line l LEFT JOIN (
-          SELECT c.src_line,sum(c.net) AS paid,-sum(t.line_points[c.n]) AS points FROM doc x
-          JOIN doc_line c ON c.doc=x.id JOIN retail_ticket t ON t.doc=x.id
-          WHERE x.src=$1 AND x.status='done' AND t.kind='sale_return' GROUP BY c.src_line
-        ) r ON r.src_line=l.n WHERE l.doc=$1""", b.src)
-    by_number = {x["n"]: x for x in rows}
-    lines, values, shares = [], [], []
+    rows = await w.db.fetch(
+        """SELECT n,product,name,unit,qty,base,base AS original_base,done,factor,net,tax,tax_rate,tax_included,
+                  points,price,rate,gift,secondary,batches,tracking
+           FROM doc_line WHERE doc=$1 AND n=ANY($2)""", b.src, [i.src_line for i in b.lines])
+    by_number = {x["n"]: dict(x, serials=x["tracking"].get("serials", [])) for x in rows}
+    await engine.remaining_source(w, b.src, by_number)
+    lines, refunds = [], []
+    unit = Decimal(1).scaleb(-max(6, w.qty_digits))
     for i in b.lines:
         x = by_number.pop(i.src_line, None)
         if not x or i.qty <= 0:
             raise Stop(422, "退货明细不存在、重复或数量不正确")
-        unit = Decimal(1).scaleb(-max(6, getattr(w, "qty_digits", 6)))
-        base = (i.qty * x["factor"]).quantize(unit, ROUND_HALF_UP)
-        left = x["base"] - x["done"]
+        left = x["base"]
+        raw = i.qty * x["factor"]
+        if i.qty == x["qty"]:
+            base = x["original_base"]
+        elif raw == left:
+            base = left
+        else:
+            if i.qty != round(i.qty, w.qty_digits):
+                raise Stop(422, f"退货数量最多 {w.qty_digits} 位小数")
+            base = raw.quantize(unit, ROUND_HALF_UP)
         if not 0 < base <= left:
             raise Stop(409, f"{x['name']} 超过可退数量或数量过小")
-        values.append(cents((x["net"] - x["refunded"]) * base / left))
-        original = ticket["line_points"][x["n"] - 1]
-        if ticket["native"]:
-            # 会员流水以原行已退数量累计舍入，与审核时的扣回规则一致。
-            shares.append(cents(original * x["done"] / x["base"]) - cents(original * (x["done"] + base) / x["base"]))
-        else:
-            shares.append(-cents((original - x["deducted"]) * base / left))
+        whole = base == left
+        secondary = i.secondary
+        if secondary is None:
+            if x["secondary"] and not whole:
+                raise Stop(422, f"{x['name']} 请填写本次实退副数量")
+            secondary = x["secondary"] if whole else ZERO
+        if secondary > x["secondary"] or (whole and secondary != x["secondary"]):
+            raise Stop(409, f"{x['name']} 请核对剩余副数量，全部退货须一同退完")
+        serials = [v.strip() for v in i.serials] or (x["serials"] if whole else [])
+        if x["tracking"].get("serialized") and len(serials) != base:
+            raise Stop(422, f"{x['name']} 请按实退数量填写原单串码")
+        if len(set(serials)) != len(serials) or not set(serials).issubset(x["serials"]):
+            raise Stop(409, f"{x['name']} 串码重复、已退或不属于这张小票")
+        batch = i.batch.strip() or x["tracking"].get("batch", "")
+        if batch and not any(p["batch"] == batch and Decimal(p["qty"]) >= base for p in x["batches"]):
+            raise Stop(409, f"{x['name']} 请核对原批号和可退数量")
+        refunds.append(Refund(cents(x["net"] * base / left), cents(x["tax"] * base / left),
+                              -cents(x["points"] * base / left)))
         lines.append(docs.LineIn(product=x["product"], qty=i.qty, price=x["price"], rate=x["rate"],
+                                 tax_rate=x["tax_rate"], tax_included=x["tax_included"],
+                                 serials=serials, secondary=secondary, batch=batch,
                                  unit=x["unit"], gift=x["gift"], src_line=x["n"]))
-    paid = sum(values, ZERO)
-    goods = sum(cents(x.qty * x.price * x.rate / 100) for x in lines)
+    paid = sum((r.net for r in refunds), ZERO)
+    goods = sum(docs.line_amount(x.qty, x.price, x.rate, x.tax_rate, x.tax_included) for x in lines)
     body = docs.DocIn(key=b.key, type="sale_return", party=d["party"], src=b.src, lines=lines, warehouse=d["warehouse"],
                       paid=paid, paid_fund=b.paid_fund or d["paid_fund"], discount=max(goods-paid, ZERO),
                       fee=max(paid-goods, ZERO), note=b.note, approve=True)
-    if "price_level" in docs.DocIn.model_fields:
-        body.price_level = "retail"
-    return body, values, shares
+    body.price_level = "retail"
+    return body, refunds
 
 
 @route(router, "POST", "/return/preview")
 async def preview_return(w: Work, body: ReturnIn):
-    d, ticket = await return_info(w, body)
-    b, values, shares = await quote(w, body, d, ticket)
-    return {"paid": b.paid, "paid_fund": b.paid_fund, "points": sum(shares), "amounts": values}
+    d = await return_info(w, body)
+    b, refunds = await quote(w, body, d)
+    return {"paid": b.paid, "paid_fund": b.paid_fund, "points": sum(r.points for r in refunds), "amounts": [r.net for r in refunds]}
 
 
 @route(router, "POST", "/return")
 async def return_sale(w: Work, body: ReturnIn):
-    d, ticket = await return_info(w, body)
+    d = await return_info(w, body)
     mark = docs.digest(body)
     if seen := await prior(w, body.key, "sale_return", mark):
         return seen
-    b, values, shares = await quote(w, body, d, ticket)
+    b, refunds = await quote(w, body, d)
     if body.paid is not None and b.paid != body.paid:
         raise Stop(409, "应退金额已变化，请重新核对")
-    result = await docs.save_new(w, b, retail_refunds=values)
-    if ticket["native"]:
-        shares = [x["points"] for x in await w.db.fetch("SELECT * FROM doc_line WHERE doc=$1 ORDER BY n", result["id"])]
-    return await record(w, result | {"paid": b.paid}, b.party, "sale_return", mark, sum(shares), shares, ticket["native"])
+    result = await docs.save_new(w, b, retail_refunds=refunds)
+    shares = [r.points for r in refunds]
+    return await record(w, result | {"paid": b.paid}, b.party, "sale_return", mark, sum(shares), shares)
 
 
 def exchange_access(w):
@@ -196,7 +217,7 @@ async def redeem(w: Work, body: docs.DocIn, party: int, points: Decimal, mark: s
     if seen := await prior(w, body.key, "exchange", mark):
         return seen
     result = await docs.create(w, body.model_copy(update={"approve": False}))
-    await record(w, result, party, "exchange", mark, -points, [], hasattr(engine, "change_wallet"))
+    await record(w, result, party, "exchange", mark, -points, [])
     if body.approve:
         return await change_exchange(w, result["id"], "approve")
     return result | {"points": -points}
@@ -233,7 +254,7 @@ async def change_exchange(w: Work, ref: int, do: str):
         await engine.unapprove(w, ref)
     else:
         await engine.void_doc(w, ref)
-    if t["native"] and (do == "approve" or d["status"] == "done"):
+    if do == "approve" or d["status"] == "done":
         delta = t["points"] if do == "approve" else -t["points"]
         await engine.change_wallet(w, t["party"], d["date"], ZERO, delta, doc=ref, undo=do != "approve", note="积分兑换")
     await w.log({"approve": "审核", "unapprove": "反审核", "void": "作废"}[do] + "积分兑换", d["no"])

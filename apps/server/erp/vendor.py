@@ -32,12 +32,14 @@ async def companies(who: Staff, q: str = "", page: Annotated[int, Query(ge=1)] =
         like = a(f"%{q}%")
         where = f"(c.name ILIKE {like} OR a.phone LIKE {like} OR a.name ILIKE {like} OR c.note ILIKE {like})"
     count = await platform().fetchval(f"SELECT count(*) FROM company c JOIN account a ON a.id = c.owner WHERE {where}", *a.values)
-    rows = await platform().fetch(f"""SELECT c.id, c.name, c.seats, c.expires, c.frozen, c.note, c.state, c.created_at, a.name AS owner_name, a.phone FROM company c JOIN account a ON a.id = c.owner
+    rows = await platform().fetch(f"""SELECT c.id, c.name, c.seats, c.expires,c.trial,c.plan, c.frozen, c.note, c.state, c.created_at, a.name AS owner_name, a.phone FROM company c JOIN account a ON a.id = c.owner
         WHERE {where} ORDER BY c.id DESC LIMIT {a(size)} OFFSET {a((page - 1) * size)}""", *a.values)
     return Reply({"rows": [dict(r) for r in rows], "count": count, "page": page, "size": size, "today": dt.datetime.now(ZONE).date()})
 
 
 class NewCompany(BaseModel):
+    trial: bool=False
+    plan:str=Field("标准版",min_length=1,max_length=50)
     phone: str = Field(pattern=PHONE)
     password: str = Field(min_length=8, max_length=100)
     owner: str = Field(min_length=1, max_length=40)
@@ -49,7 +51,7 @@ class NewCompany(BaseModel):
 
 @router.post("/companies")
 async def add(who: Staff, body: NewCompany):
-    _, company = await create_company(body.phone, body.password, body.owner, body.name, body.seats, body.expires, body.note)
+    _, company = await create_company(body.phone, body.password, body.owner, body.name, body.seats, body.expires, body.note,trial=body.trial,plan=body.plan)
     return Reply({"id": company})
 
 
@@ -71,6 +73,8 @@ async def reset(who: Staff, body: ResetIn):
 
 
 class CompanyEdit(BaseModel):
+    trial: bool | None = None
+    plan: str|None = Field(None,min_length=1,max_length=50)
     seats: int = Field(ge=1, le=10000)
     expires: dt.date
     frozen: bool = False
@@ -80,7 +84,11 @@ class CompanyEdit(BaseModel):
 @router.put("/companies/{ref}")
 async def edit(who: Staff, ref: int, body: CompanyEdit):
     """只记在平台库，下一次点击就生效。"""
-    if not await platform().fetchval("UPDATE company SET seats = $2, expires = $3, frozen = $4, note = $5 WHERE id = $1 RETURNING id", ref, body.seats, body.expires, body.frozen, body.note):
+    if body.plan is not None:
+        body.plan = body.plan.strip()
+        if not body.plan:
+            raise Stop(422, "请填写套餐")
+    if not await platform().fetchval("UPDATE company SET seats = $2, expires = $3, frozen = $4, note = $5,trial=coalesce($6,trial),plan=coalesce($7,plan) WHERE id = $1 RETURNING id", ref, body.seats, body.expires, body.frozen, body.note,body.trial,body.plan):
         raise Stop(404, "找不到这家企业")
     return Reply({"ok": True})
 
@@ -90,6 +98,7 @@ async def usage(who: Staff, ref: int):
     """只给数量，不看客户的业务内容。"""
     async with books((await home(ref))["db"]).acquire() as db, db.transaction():
         await db.execute("SELECT set_config('app.company', $1, true)", str(ref))
+        await db.execute("SELECT set_config('app.edition',edition::text,true) FROM tenant WHERE id=$1",ref)
         r = await db.fetchrow("""SELECT (SELECT count(*) FROM member WHERE active) AS members, (SELECT count(*) FROM warehouse WHERE active) AS warehouses, (SELECT count(*) FROM product) AS products,
             (SELECT count(*) FROM doc) AS docs, (SELECT max(at) FROM log) AS last_used""")
     return Reply(dict(r))
