@@ -446,7 +446,8 @@ async def _validate_kit(w: Work, b: KitIn, ref: int | None, old_products: set[in
         raise Stop(422, "选择的套餐图片不存在")
 
     ids = sorted(seen_products)
-    goods = {r["id"]: r for r in await w.db.fetch("SELECT id, name, active FROM product WHERE id = ANY($1)", ids)}
+    # 先锁商品再写套餐：写套餐时要核对条码，改商品也是先锁商品再核对，先后反过来会互相等死
+    goods = {r["id"]: r for r in await w.db.fetch("SELECT id, name, active FROM product WHERE id = ANY($1) ORDER BY id FOR KEY SHARE", ids)}
     if len(goods) != len(ids):
         raise Stop(422, "套餐组成里有不存在的商品")
     for item in b.items:

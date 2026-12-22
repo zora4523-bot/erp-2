@@ -1,4 +1,4 @@
-"""No device needed. Only reset a synthetic interrupted owner title on the isolated lab."""
+"""No device needed. Each operator only resets a synthetic title of their own on the isolated lab."""
 import unittest
 from device_terminal import edit_title, reset
 
@@ -47,13 +47,14 @@ class Prompt:
 class PreviouslyStored(unittest.TestCase):
     def test_new(self):
         screen=Prompt('')
-        self.assertEqual(edit_title(screen),BOX)
+        self.assertEqual(edit_title(screen,'DESK'),BOX)
         self.assertEqual(screen.pressed,[OPEN])
 
     def test_reenter_before_save(self):
-        screen=Prompt('SHOP320F')
-        self.assertEqual(edit_title(screen,owner=True),BOX)
-        self.assertEqual(screen.pressed,[OPEN,RESET])
+        for mine,previous in (('SHOP','SHOP320F'),('DESK','DESK5C64')):
+            screen=Prompt(previous)
+            self.assertEqual(edit_title(screen,mine),BOX)
+            self.assertEqual(screen.pressed,[OPEN,RESET])
 
     def test_scrolls_clear_of_the_foot(self):
         # The UI tree lists the button although the foot, with 取消 on its left, covers it.
@@ -70,22 +71,23 @@ class PreviouslyStored(unittest.TestCase):
         for previous in ['普通门店','SHOP320FSHOPD260','SHOPZZZZ','DESK1234']:
             screen=Prompt(previous)
             with self.assertRaisesRegex(RuntimeError,'Unexpected stored'):
-                edit_title(screen,owner=True)
+                edit_title(screen,'SHOP')
             self.assertEqual(screen.pressed,[OPEN])
 
-    def test_staff_never_reset_a_prior_title(self):
+    def test_staff_never_reset_an_owner_title(self):
+        # Seeing it here would mean preferences leak between operators.
         screen=Prompt('SHOP320F')
         with self.assertRaisesRegex(RuntimeError,'Unexpected stored'):
-            edit_title(screen)
+            edit_title(screen,'DESK')
         self.assertEqual(screen.pressed,[OPEN])
 
     def test_reject_failed_reset(self):
         with self.assertRaisesRegex(RuntimeError,'Do not append'):
-            edit_title(Prompt('SHOP320F',stuck=True),owner=True)
+            edit_title(Prompt('SHOP320F',stuck=True),'SHOP')
 
     def test_ambiguous_control(self):
         with self.assertRaisesRegex(RuntimeError,'Unconfirmed title'):
-            edit_title(Prompt('',duplicate=True),owner=True)
+            edit_title(Prompt('',duplicate=True),'SHOP')
 
 
 if __name__=='__main__':

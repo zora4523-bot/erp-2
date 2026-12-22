@@ -28,6 +28,7 @@ SUITES += order_product
 SUITES += exchange_import
 SUITES += inventory_finder
 SUITES += move_notes
+SUITES += isolation
 SUITES += compare_stock
 SUITES += demo
 SUITES += archive purge

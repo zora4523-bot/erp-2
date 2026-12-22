@@ -161,7 +161,7 @@ async function start(width=390,height=844, bootUpgrade=false, recovery=null) {
   })
   const late = recovery?.info instanceof Promise      // the reply is still on its way when the page opens
   if (typeof recovery?.info === 'function') {
-    expected.add(500)
+    expected.add(500).add(502)      // the shell reports a page, a redirect or a body cut short as 502
     faults.set('GET /public/info', recovery.info)
   } else if (recovery?.info) faults.set('GET /public/info', async () => response(200,await recovery.info))
   if (bootUpgrade) {

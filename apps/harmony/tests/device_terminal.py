@@ -105,8 +105,8 @@ def reset(d):
     save(d)
 
 
-def edit_title(d, *, owner=False):
-    # uitest inputText appends. A prior interrupted run can leave the lab owner's setting.
+def edit_title(d, mine):
+    # uitest inputText appends. An interrupted run leaves titles behind, and a new lab database hands out the same accounts again.
     box=edit(d)
     def title():
         labels=[label for label,kind,position in d.nodes if kind=='textField' and position==box]
@@ -115,14 +115,14 @@ def edit_title(d, *, owner=False):
         return labels[0]
     old=title()
     if old:
-        if not owner or not re.fullmatch(r'SHOP[0-9A-F]{4}',old):
+        if not re.fullmatch(mine+r'[0-9A-F]{4}',old):
             raise RuntimeError('Unexpected stored title. Leave preferences unchanged.')
         d.press(defaults(d))
         d.scroll(up=False)
         box=d.locate(['本机窗口标题'],field=True)
         if title():
             raise RuntimeError('Title is not empty. Do not append.')
-        print('PASS previous synthetic owner title cleared in form before input')
+        print('PASS previous synthetic title cleared in form before input')
     return box
 
 
@@ -130,7 +130,7 @@ def exercise(d, shop):
     first='SHOP'+secrets.token_hex(2).upper()
     second='DESK'+secrets.token_hex(2).upper()
     terminal(d,shop.owner)
-    d.fill(edit_title(d,owner=True),first)
+    d.fill(edit_title(d,'SHOP'),first)
     d.record('owner','老板设置自己企业的收银标题')
     save(d)
     d.wait(first)
@@ -139,7 +139,7 @@ def exercise(d, shop):
     terminal(d,shop.staff)
     assert not d.find(first)
     d.record('separate','同企业其他员工看不到老板的设置')
-    d.fill(edit_title(d),second)
+    d.fill(edit_title(d,'DESK'),second)
     save(d)
     d.wait(second)
     d.record('staff','员工设置本机偏好')

@@ -54,4 +54,4 @@ python -m erp move 1234 biz1
 
 ## 验证
 
-`make test-app-people` 验证跨企业读、写和引用被拒。运行 `make test-app-move` 覆盖两库迁移、单企业恢复、确认取消、权限保留、故障回滚和图片读写。真实集群仍须完成[上线验收](/verify/gates/)。
+`make test-app-people` 验证跨企业读、写和引用被拒。`make test-app-isolation` 拿着另一家的编号走遍客户接口：90 种带编号的请求共 161 处编号，列表和报表的 189 个筛选条件，逐个换过去都读不到、改不到另一家；再核对 51 张业务表的行级隔离和 101 个外键。运行 `make test-app-move` 覆盖两库迁移、单企业恢复、确认取消、权限保留、故障回滚和图片读写。真实集群仍须完成[上线验收](/verify/gates/)。

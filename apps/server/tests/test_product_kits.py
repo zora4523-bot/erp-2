@@ -3,11 +3,13 @@ import asyncio
 import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import asyncpg
 
 from .support import DB, D, Client, Fail, Shop, check, rows
 
+import erp  # noqa: E402
 from erp.docs import LineIn  # noqa: E402
 from erp.move import copy, move, restore  # noqa: E402
 from erp.product_kits import allocate_kit_lines  # noqa: E402
@@ -591,6 +593,78 @@ class ProductKits(unittest.TestCase):
                 with self.assertRaisesRegex(asyncpg.UniqueViolationError, "已经用在套餐上"):
                     await asyncio.wait_for(late, 5)
             finally:
+                await a.close()
+                await b.close()
+        asyncio.run(go())
+
+    def test_saving_a_kit_and_editing_its_goods_never_block_each_other(self):
+        """改商品是先锁商品、再核对条码。存套餐也按这个先后，反过来就会互相等死，两边都存不上。"""
+        s = self.setup_goods()
+        kit = s.post("/product-kits", self.kit_body([(s.a, 1), (s.b, 1)], barcode="690900000001"))["id"]
+
+        async def go():
+            conn = await asyncpg.connect(DB.url("postgres", "biz0"))
+            try:
+                for save in (lambda: s.post("/product-kits", self.kit_body([(s.a, 1)], name="新套餐", barcode="690900000002")),
+                             lambda: s.put(f"/product-kits/{kit}", self.kit_body([(s.b, 1), (s.a, 2)], barcode="690900000003"))):
+                    async with conn.transaction():
+                        await conn.execute("SELECT set_config('app.company', $1, true)", str(s.id))
+                        await conn.execute("UPDATE product SET code = code WHERE company = $1 AND id = $2", s.id, s.a)
+                        saving = asyncio.create_task(asyncio.to_thread(save))
+                        self.assertFalse((await asyncio.wait({saving}, timeout=0.3))[0], "套餐要等手上的商品存完")
+                        await asyncio.wait_for(conn.execute("UPDATE product_unit SET barcode = barcode WHERE company = $1 AND product = $2", s.id, s.a), 5)
+                    await asyncio.wait_for(saving, 5)
+            finally:
+                await conn.close()
+        asyncio.run(go())
+
+    def test_editing_goods_never_waits_for_documents_that_use_them(self):
+        """单据和套餐存的时候会轻轻锁住里面的商品。改名称、价格不用等它们，只有改编号才要。"""
+        s = self.setup_goods()
+        goods = {"name": "可乐", "unit": "瓶", "barcode": "690100000001", "retail_price": "13", "trade_price": "10", "min_price": "8"}
+
+        async def go():
+            conn = await asyncpg.connect(DB.url("postgres", "biz0"))
+            try:
+                async with conn.transaction():
+                    await conn.execute("SELECT 1 FROM product WHERE company = $1 AND id = $2 FOR KEY SHARE", s.id, s.a)
+                    await asyncio.wait_for(asyncio.to_thread(s.put, f"/products/{s.a}", goods), 5)
+                    renamed = asyncio.create_task(asyncio.to_thread(s.put, f"/products/{s.a}", goods | {"code": "COLA"}))
+                    self.assertFalse((await asyncio.wait({renamed}, timeout=0.3))[0])
+                await asyncio.wait_for(renamed, 5)
+            finally:
+                await conn.close()
+        asyncio.run(go())
+        p = s.get(f"/products/{s.a}")
+        self.assertEqual((p["code"], D(p["retail_price"])), ("COLA", 13))
+
+    def test_barcode_lock_upgrade_waits_for_open_writes(self):
+        """升级换触发器时先等手上的商品存完：新旧两版的锁互相看不见，交替那一刻会放进重复的条码。"""
+        s = self.setup_goods()
+        folder = Path(erp.__file__).parent / "migrations/biz"
+        old = (folder / "0038_kit_image.sql").read_text()
+        old = old[old.index("CREATE OR REPLACE FUNCTION check_product_kit_barcode"):]
+        old, new = old[:old.index("END $$;") + 7], (folder / "0046_kit_barcode_lock.sql").read_text()
+
+        async def upgrade(conn):
+            async with conn.transaction():
+                await conn.execute(new)
+
+        async def go():
+            a, b = [await asyncpg.connect(DB.url("postgres", "biz0")) for _ in range(2)]
+            try:
+                for c in (a, b):
+                    await c.execute("SELECT set_config('app.company', $1, false)", str(s.id))
+                await b.execute(old)
+                async with a.transaction():
+                    await a.execute("INSERT INTO product(company, code, name, unit, barcode) VALUES ($1, '升级', '升级', '个', '692300000000')", s.id)
+                    task = asyncio.create_task(upgrade(b))
+                    self.assertFalse((await asyncio.wait({task}, timeout=0.3))[0], "要等商品存完再换")
+                await asyncio.wait_for(task, 5)
+                with self.assertRaisesRegex(asyncpg.UniqueViolationError, "已经用在商品上"):
+                    await b.execute("INSERT INTO product_kit(company, code, name, barcode, trade_price, retail_price) VALUES ($1, '升级', '升级', '692300000000', 1, 1)", s.id)
+            finally:
+                await upgrade(b)
                 await a.close()
                 await b.close()
         asyncio.run(go())

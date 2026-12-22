@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { agreement, dialable, readInfo, safeLink } from '../src/info.ts'
+import { agreement, dialable, isInfo, readInfo, safeLink } from '../src/info.ts'
 
 test('公开信息读不到或没填时用默认名称，其余为空', () => {
   const empty = { name: '进销存', phone: '', note: '', notice: '', help: '', terms: '', privacy: '' }
@@ -19,6 +19,11 @@ test('协议没填就不用同意，换了网址算新的一版', () => {
   const first = agreement({ terms: 'https://a.com/t', privacy: 'https://a.com/p' })
   assert.notEqual(first, '')
   assert.notEqual(agreement({ terms: 'https://a.com/t', privacy: 'https://a.com/p?v=2' }), first)
+})
+
+test('不是服务器的答复，不能当成没填协议；旧服务器只少协议两项，可以', () => {
+  for (const ok of [{ app_name: '', terms_url: '', privacy_url: '' }, { app_name: '星云', help_url: '' }]) assert.equal(isInfo(ok), true, JSON.stringify(ok))
+  for (const bad of [undefined, null, '', '<html></html>', [], {}, { app_name: null }, { error: '出错了' }]) assert.equal(isInfo(bad), false, JSON.stringify(bad))
 })
 
 test('能直接拨的号码才给出号码', () => {

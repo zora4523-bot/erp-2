@@ -18,6 +18,9 @@ export function readInfo(data: unknown): Info {
   }
 }
 
+/** 服务器总会答回软件名称，没填的是空文字。没有这一项就不是它的答复，例如被酒店网络换成了登录页。只少协议两项的是旧服务器，当作没填 */
+export const isInfo = (data: unknown) => typeof ((data ?? {}) as Record<string, unknown>).app_name === 'string'
+
 /** 登录前要同意的是哪一版。没填协议就不用同意；内容有重要改动时运营后台换一个网址，这里跟着变，会再请他勾一次 */
 export const agreement = (info: Pick<Info, 'terms' | 'privacy'>) => [info.terms, info.privacy].filter(Boolean).join(' ')
 

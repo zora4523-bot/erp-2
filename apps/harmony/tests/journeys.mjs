@@ -615,9 +615,21 @@ export function journeys(ui) {
     await loc('.wrong').waitFor()
     await settled()
     assert.ok(!ui.lab.state.urls.includes('POST /login'),await loc('.wrong').innerText())
-    // The server answers but cannot read the details: nobody is locked out.
-    await start(390,844,false,{info:()=>response(500,{error:'出错了'})})
-    await login()
+    // An answer that is not the public details (a hotel network's own page, a body cut short) proves nothing either.
+    for(const reply of [response(200,'<html>Sign in to the network</html>','text/html'),response(302,{}),response(200,new TextEncoder().encode('{"terms_url":')),response(200,{})]) {
+      await start(390,844,false,{info:()=>reply})
+      await loc('input[autocomplete="username"]').fill('13800000000')
+      await loc('input[type=password]').fill('not-sent')
+      await btn('登录').click()
+      await loc('.wrong').filter({hasText:'请检查网络后再试'}).waitFor()
+      await settled()
+      assert.ok(!ui.lab.state.urls.includes('POST /login'),'sign-in needs the real public details')
+    }
+    // The server answers but cannot read the details, or an older one knows of no agreement: nobody is locked out.
+    for(const reply of [response(500,{error:'出错了'}),response(200,{app_name:'',support_phone:'',support_note:'',notice:'',help_url:''})]) {
+      await start(390,844,false,{info:()=>reply})
+      await login()
+    }
     await start(390,844,false,{voice:true,noBio:false,info})
     await visible(info.app_name)
     await visible(info.notice)

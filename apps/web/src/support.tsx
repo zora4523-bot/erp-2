@@ -1,7 +1,7 @@
 import { CircleHelp, Megaphone, Phone, X } from 'lucide-react'
 import { useId, useState } from 'react'
 import { client, useGet } from './api'
-import { agreement, dialable, readInfo } from './info'
+import { agreement, dialable, isInfo, readInfo } from './info'
 import { server, serverEditable } from './native'
 import { Dial, keep, kept, WebLink } from './outside'
 
@@ -43,22 +43,23 @@ const AGREED = 'legal:agreed'
 
 /**
  * 登录和注册前请他同意协议。默认不勾，没勾时 agree() 返回提示文字、不让继续；同意过的这台设备记住，协议换了网址再问。
- * 协议没填就不拦。读不到时先再读一次：网络不通就提示，服务器答复读取出错才放行，不能因为这个谁都登录不了
+ * 协议没填就不拦。读不到时先再读一次：还是连不上就提示，服务器明确答复出错才放行，不能因为这个谁都登录不了
  */
 export function useAgreement() {
-  const { data, refetch } = usePublic(), want = agreement(readInfo(data)), off = nowhere()
+  const { data, refetch } = usePublic(), read = isInfo(data), want = agreement(readInfo(data)), off = nowhere()
   const [done, setDone] = useState(() => kept(AGREED) ?? ''), [ticked, tick] = useState(''), id = useId()
   const waiting = !!want && done !== want
   return {
     /** 已经读到了，而且不用再同意：可以直接弹刷脸或指纹 */
-    clear: !!data && !waiting,
+    clear: read && !waiting,
     async agree(): Promise<string> {
       let now = want
-      if (!data && !off) {
+      if (!read && !off) {
         // 网慢又自动填好了密码，或者刚才没读成：等到有答复再说，不能没问就把手机号发出去
         const r = await refetch()
-        if (r.error?.status === 0) return r.error.message
-        now = agreement(readInfo(r.data))
+        if (isInfo(r.data)) now = agreement(readInfo(r.data))
+        // 502 往上不是服务器自己说的：网关没连上它，或者鸿蒙外壳收到的是网页、残缺的答复
+        else if (!r.error?.status || r.error.status > 500) return '暂时连不上服务器，请检查网络后再试'
       }
       if (!now || now === done) return ''
       if (now !== ticked) return '请先阅读并勾选同意协议'

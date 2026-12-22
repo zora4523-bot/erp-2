@@ -236,7 +236,9 @@ async def save_product(w: Work, b: ProductIn, ref: int | None = None) -> int:
         tracking_changed = any(row.get(f, old[f]) != old[f] for f in ("batched", "serialized", "secondary_unit"))
         if tracking_changed and await w.db.fetchval("SELECT 1 FROM doc_line WHERE product=$1 LIMIT 1", ref):
             raise Stop(409, "已开过单，不能改追溯方式或副数量单位，请另建商品")
-        row["code"] = row["code"] or old["code"]
+        # 编号没改就不写。它在唯一索引里，写了要占更重的锁，会和正在用这个商品的单据、套餐互相等
+        if row["code"] in ("", old["code"]):
+            del row["code"]
         await w.db.execute(
             f"UPDATE product SET {', '.join(f'{c} = ${i + 2}' for i, c in enumerate(row))}, version = version + 1 WHERE id = $1",
             ref,
