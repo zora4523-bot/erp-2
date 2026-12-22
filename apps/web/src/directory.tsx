@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useId } from 'react'
 import { useGet, type Row } from './api'
+import { fieldsOf } from './fields'
 import { useMe } from './session'
 import { Field, Pick, Text } from './ui'
 
@@ -107,16 +108,8 @@ export function Billing({ value, update }: { value: Row; update: (v: Row) => voi
 
 export const FieldPage = createContext('')
 
-export function requiredField(page: string, key: string) {
-  return ['product', 'qty', 'warehouse', 'party', 'date', 'secondary'].includes(key) || (page === 'goods' && key === 'unit')
-}
-
 export function useFields(page?: string) {
   const { settings } = useMe()
   const inherited = useContext(FieldPage)
-  const field = (key: string) => settings.fields?.[(page ?? inherited) + '.' + key] ?? settings.fields?.[key]
-  return {
-    label: (key: string, fallback: string) => field(key)?.label || fallback,
-    visible: (key: string) => requiredField(page ?? inherited, key) || !field(key)?.hidden,
-  }
+  return fieldsOf(settings.fields, page ?? inherited)
 }

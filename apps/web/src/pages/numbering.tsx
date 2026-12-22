@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { post, put, refresh } from '../api'
-import { requiredField } from '../directory'
+import { requiredField } from '../fields'
 import { CASH, KINDS } from '../kinds'
 import { useMe, type Settings } from '../session'
 import { Empty, Field, Page, Pick, Text, Toggle, toast, useSubmit } from '../ui'
@@ -216,7 +216,7 @@ export default function Numbering() {
             onChange={changePage}
           />
         </Field>
-        <p className="soft">页面未单独设置时沿用通用设置。留空使用原名。业务必需的字段始终显示，商品资料的基本单位不受通用隐藏设置影响。还原后请保存。</p>
+        <p className="soft">开单、单据详情、打印和小票都按这里显示。页面未单独设置时沿用通用设置。留空使用原名。业务必需的字段始终显示，商品资料的基本单位不受通用隐藏设置影响。还原后请保存。</p>
         <div className="grid">
           {Object.entries({ ...core, ...optional })
             .filter(([k]) => applies(k))

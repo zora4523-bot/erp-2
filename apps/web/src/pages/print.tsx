@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { client, post, useGet, type Row } from '../api'
+import { useFields } from '../directory'
 import { big, capital, money, price, qty } from '../format'
 import { KINDS, REASONS } from '../kinds'
 import { device, printer } from '../android'
@@ -12,9 +13,12 @@ import { SendSheet } from './devices'
 import { planFor, usePeripheralKey } from '../peripherals'
 import { headingOf } from '../receipt'
 
-const SIZES: Record<string, { name: string; page: string; width: string; margin: string }> = {
+// form 是针式打印机用的连续纸，矮，排得紧一些；小票以外的编号不要用 r 开头
+const SIZES: Record<string, { name: string; page: string; width: string; margin: string; form?: boolean }> = {
   a4: { name: 'A4 纸', page: 'A4 portrait', width: '210mm', margin: '12mm' },
-  triple: { name: '三联单 241×140', page: '241mm 140mm', width: '241mm', margin: '6mm 10mm' },
+  triple: { name: '三联单 241×140', page: '241mm 140mm', width: '241mm', margin: '6mm 10mm', form: true },
+  third: { name: '三等分 241×93', page: '241mm 93mm', width: '241mm', margin: '4mm 10mm', form: true },
+  narrow: { name: '针打纸 190×130', page: '190mm 130mm', width: '190mm', margin: '6mm 8mm', form: true },
   r80: { name: '小票 80 毫米', page: '80mm', width: '80mm', margin: '2mm 4mm' },      // 80 的机器能印 72 毫米宽，58 的能印 48 毫米
   r58: { name: '小票 58 毫米', page: '58mm', width: '58mm', margin: '2mm 5mm' },
 }
@@ -89,7 +93,7 @@ export function PrintDoc() {
 }
 
 function Paper({ d, id }: { d: Row; id: string }) {
-  const { company, settings, can } = useMe(), prefix = usePeripheralKey()
+  const { company, settings, can } = useMe(), prefix = usePeripheralKey(), { label, visible } = useFields(d.type)
   const [plan] = useState(() => planFor(prefix,d.type))
   const [params]=useSearchParams()
   const initialContract=params.get('template')==='contract' && ['sale','sale_order','purchase','purchase_order'].includes(d.type)
@@ -100,6 +104,9 @@ function Paper({ d, id }: { d: Row; id: string }) {
   const [showPrice, setShowPrice] = useState(true), [showDebt, setShowDebt] = useState(false)
   const contract = template === 'contract', simple = template === 'simple'
   const k = KINDS[d.type], slip = size.startsWith('r'), prices = showPrice && !!k.priced && !d.masked
+  // 关掉的字段不印；备注列里真有内容时照常印，免得漏掉写在单上的话
+  const spec = visible('spec'), each = prices && visible('price'), gift = label('gift', '赠品'), who = label('party', k.party === 'customer' ? '客户' : '供应商')
+  const remark = visible('note') || d.lines.some((x: Row) => x.gift || x.note || (!simple && (x.batches?.length || x.serials?.length)))
   const sum = (f: (x: Row) => string) => d.lines.reduce((a: ReturnType<typeof big>, x: Row) => a.plus(f(x)), big(0)).toString()
   const name = contract ? ({ sale:'销售合同', sale_order:'预售合同', purchase:'采购合同', purchase_order:'预购合同' } as Record<string,string>)[d.type] : k.name
   const { title, address, footer } = headingOf(plan, settings, company.name, custom)
@@ -142,31 +149,31 @@ function Paper({ d, id }: { d: Row; id: string }) {
   return (
     <>
     {send && <SendSheet type={d.type} options={{ doc:d.id,prices,title,address,footer,debt:showDebt && prices,template,paper:size }} onPrinted={printed} onClose={() => show(false)} />}
-    <Frame title={`${name} ${d.no}`} paper={`${slip ? 'slip ' : ''}${plan.font === 2 ? 'large ' : ''}${size}`} bar={bar} onPrint={printed}>
+    <Frame title={`${name} ${d.no}`} paper={`${slip ? 'slip ' : ''}${SIZES[size].form ? 'form ' : ''}${plan.font === 2 ? 'large ' : ''}${size}`} bar={bar} onPrint={printed}>
       {css}
       <h1>{title}</h1><h2>{name}{d.status === 'draft' && '（未审核）'}{d.status === 'void' && '（已作废）'}</h2>
       {contract && <div className="wrap"><p>买方　{k.party === 'customer' ? d.party_name : title}</p><p>卖方　{k.party === 'customer' ? title : d.party_name}</p></div>}
       {plan.sizes && <Sizes rows={d.lines} />}
       {slip ? <>
-        <p>单号 {d.no}</p><p>日期 {d.date}</p>{d.party_name && <p>{k.party === 'customer' ? '客户' : '供应商'} {d.party_name}</p>}{d.salesman_name && <p>业务员 {d.salesman_name}</p>}
+        <p>单号 {d.no}</p><p>{label('date', '日期')} {d.date}</p>{d.party_name && <p>{who} {d.party_name}</p>}{visible('salesman') && d.salesman_name && <p>{label('salesman', '业务员')} {d.salesman_name}</p>}
         <hr />
-        {d.lines.map((x: Row) => <div className="slip-line" key={x.n}><div>{x.bundle && '〔' + x.bundle + '〕'}{x.name} {x.spec}{x.gift && '（赠）'}{attrs(x)}</div><div className="row-between"><span>{qty(x.qty)}{x.unit}{prices && !x.gift && ` × ${price(big(x.price).times(x.rate ?? 100).div(100).toString())}`}</span>{prices && <span>{money(x.amount)}</span>}</div></div>)}
+        {d.lines.map((x: Row) => <div className="slip-line" key={x.n}><div>{x.bundle && '〔' + x.bundle + '〕'}{x.name} {spec && x.spec}{x.gift && `（${label('gift', '赠')}）`}{attrs(x)}</div><div className="row-between"><span>{qty(x.qty)}{x.unit}{each && !x.gift && ` × ${price(big(x.price).times(x.rate ?? 100).div(100).toString())}`}</span>{prices && <span>{money(x.amount)}</span>}</div></div>)}
         <hr />
         <div className="row-between"><span>共 {d.lines.length} 种</span><span>{qty(sum((x) => x.qty))} 件</span></div>
         {money_ && <div className="slip-sum">{money_}</div>}
-        {d.note && <p>备注 {d.note}</p>}{!simple && contact && <p>{contact}</p>}{footer && <p className="foot">{footer}</p>}
+        {d.note && <p>{label('note', '备注')} {d.note}</p>}{!simple && contact && <p>{contact}</p>}{footer && <p className="foot">{footer}</p>}
       </> : <>
         <div className="p-head">
-          {k.party ? <span className="two">{k.party === 'customer' ? '客户' : '供应商'}：{d.party_name}{d.party_phone && `　${d.party_phone}`}</span> : <span className="two">{d.reason && `类型：${REASONS[d.type]?.[d.reason]}`}</span>}<span>单号：{d.no}</span><span>日期：{d.date}</span>
-          <span className="two">{k.party === 'customer' && (d.address || d.party_address) && `送货地址：${d.address || d.party_address}`}</span><span>仓库：{d.warehouse_name}{d.to_warehouse_name && ` → ${d.to_warehouse_name}`}</span>{d.salesman_name && <span>业务员：{d.salesman_name}</span>}
+          {k.party ? <span className="two">{who}：{d.party_name}{d.party_phone && `　${d.party_phone}`}</span> : <span className="two">{d.reason && `类型：${REASONS[d.type]?.[d.reason]}`}</span>}<span>单号：{d.no}</span><span>{label('date', '日期')}：{d.date}</span>
+          <span className="two">{k.party === 'customer' && visible('address') && (d.address || d.party_address) && `${label('address', '送货地址')}：${d.address || d.party_address}`}</span><span>{label('warehouse', '仓库')}：{d.warehouse_name}{d.to_warehouse_name && ` → ${d.to_warehouse_name}`}</span>{visible('salesman') && d.salesman_name && <span>{label('salesman', '业务员')}：{d.salesman_name}</span>}
         </div>
-        <table><thead><tr><th>序号</th><th>编号</th><th>商品名称</th><th>规格</th><th>单位</th><th>数量</th>{prices && <><th>单价</th><th>金额</th></>}<th>备注</th></tr></thead>
-          <tbody>{d.lines.map((x: Row) => <tr key={x.n}><td className="c">{x.n}</td><td>{x.code}</td><td>{x.name}{attrs(x)}{x.bundle && <small className="sub">套餐 · {x.bundle}</small>}</td><td>{x.spec}</td><td className="c">{x.unit}</td><td className="r">{qty(x.qty)}</td>{prices && <><td className="r">{x.gift ? '' : price(big(x.price).times(x.rate ?? 100).div(100).toString())}</td><td className="r">{money(x.amount)}</td></>}<td>{x.gift ? '赠品 ' : ''}{x.note} {!simple && <>{x.batches?.map((r:Row) => r.batch).join(' ')} {x.serials?.join(' ')}</>}</td></tr>)}
-            <tr className="sum"><td colSpan={5}>合计{prices && k.party && even && `　${capital(d.total)}`}</td><td className="r">{qty(sum((x) => x.qty))}</td>{prices && <><td /><td className="r">{money(d.goods)}</td></>}<td /></tr></tbody></table>
+        <table><thead><tr><th>序号</th><th>编号</th><th>{label('product', '商品名称')}</th>{spec && <th>{label('spec', '规格')}</th>}<th>{label('unit', '单位')}</th><th>{label('qty', '数量')}</th>{each && <th>{label('price', '单价')}</th>}{prices && <th>金额</th>}{remark && <th>{label('note', '备注')}</th>}</tr></thead>
+          <tbody>{d.lines.map((x: Row) => <tr key={x.n}><td className="c">{x.n}</td><td>{x.code}</td><td>{x.name}{attrs(x)}{x.bundle && <small className="sub">套餐 · {x.bundle}</small>}</td>{spec && <td>{x.spec}</td>}<td className="c">{x.unit}</td><td className="r">{qty(x.qty)}</td>{each && <td className="r">{x.gift ? '' : price(big(x.price).times(x.rate ?? 100).div(100).toString())}</td>}{prices && <td className="r">{money(x.amount)}</td>}{remark && <td>{x.gift && gift + ' '}{x.note} {!simple && <>{x.batches?.map((r:Row) => r.batch).join(' ')} {x.serials?.join(' ')}</>}</td>}</tr>)}
+            <tr className="sum"><td colSpan={spec ? 5 : 4}>合计{prices && k.party && even && `　${capital(d.total)}`}</td><td className="r">{qty(sum((x) => x.qty))}</td>{each && <td />}{prices && <td className="r">{money(d.goods)}</td>}{remark && <td />}</tr></tbody></table>
         {money_ && <div className="p-money">{money_}</div>}
-        {d.note && <p>备注：{d.note}</p>}
+        {d.note && <p>{label('note', '备注')}：{d.note}</p>}
         {footer && <p>{footer}</p>}
-        <div className="p-sign"><span>制单：{d.maker_name}</span><span>审核：{d.approver_name}</span><span>送货：</span><span>{k.party === 'customer' ? '客户' : '收货'}签字：</span></div>
+        <div className="p-sign"><span>制单：{d.maker_name}</span><span>审核：{d.approver_name}</span><span>送货：</span><span>{k.party === 'customer' ? who : '收货'}签字：</span></div>
         {contract && <div className="stack"><p className="wrap">双方约定　{terms || '________________________________'}</p>
           <div className="p-sign"><span>买方签章　____________</span><span>卖方签章　____________</span></div></div>}
         {!simple && contact && <p className="p-contact">{contact}</p>}

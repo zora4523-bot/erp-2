@@ -97,6 +97,7 @@ Capacitor 9 的工程，只是个壳：把 `apps/web` 打包好的页面装进�
 | `kinds.ts` | 单据种类的名字和颜色 |
 | `pages/` | 各个页面：首页、单据列表和开单、单据详情、商品、往来、库存、收付款、报表、员工和设置、打印 |
 | `directory.tsx`、`pages/organization.tsx`、`pages/variants.tsx` | 基础选项、门店、业务员和商品组合 |
+| `fields.ts` | 字段改名和隐藏的规则，开单、详情和打印共用；服务器小票在 `erp/printing.py` 里按同样的规则取 |
 | `pages/entry.tsx`、`pages/line-options.tsx`、`pages/trade-options.tsx` | 文字与跨单带入、批次串码、单据费用和配送 |
 | `pages/tracking.tsx`、`pages/balances.tsx`、`pages/vouchers.tsx` | 追溯明细、往来汇总、收支与核销凭证 |
 | `peripherals.ts`、`pages/devices.tsx`、`pages/labels.tsx`、`paper-image.ts` | 本机设备设置、任务、标签和保存或分享单据图片 |

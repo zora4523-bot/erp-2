@@ -422,10 +422,19 @@ a.stat:hover { border-color: #aab3c0; }
 .p-money { display: flex; flex-wrap: wrap; gap: 4px 26px; justify-content: flex-end; margin: 6px 0; }
 .p-sign { display: grid; grid-template-columns: repeat(4, 1fr); margin: 14px 0 4px; }
 .p-contact { border-top: 1px solid #000; padding-top: 5px; margin-top: 8px; }
-.paper.triple { padding: 6mm 10mm; font-size: 12px; }
-.paper.triple h1 { font-size: 17px; }
-.paper.triple h2 { font-size: 14px; margin-bottom: 4px; }
-.paper.triple th, .paper.triple td { padding: 2px 5px; font-size: 12px; }
+.paper.form { padding: 6mm 10mm; font-size: 12px; }
+.paper.form h1 { font-size: 17px; }
+.paper.form h2 { font-size: 14px; margin-bottom: 4px; }
+.paper.form th, .paper.form td { padding: 2px 5px; font-size: 12px; }
+.paper.narrow { padding: 6mm 8mm; }
+/* 三等分只有 93 毫米高，行距和空白都压紧，五行货连同备注、页脚、电话能放在一页 */
+.paper.third { padding: 4mm 10mm; line-height: 1.3; }
+.paper.third h1 { font-size: 15px; }
+.paper.third h2 { font-size: 13px; margin: 0 0 2px; }
+.paper.third th, .paper.third td { padding-block: 1px; }
+.paper.third table, .paper.third .p-money { margin-block: 3px; }
+.paper.third .p-sign { margin: 6px 0 2px; }
+.paper.third .p-contact { margin-top: 3px; padding-top: 2px; }
 .paper.slip { padding: 3mm 4mm; font-size: 12.5px; }
 .paper.slip h1 { font-size: 16px; }
 .paper.slip h2 { font-size: 13px; margin: 0 0 6px; }

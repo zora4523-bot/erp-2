@@ -351,3 +351,29 @@ class Printing(unittest.TestCase):
             s.put("/print/labels", [dict(name="错", fields=["spec", "spec"])])
         with self.assertRaises(Fail):
             s.put("/settings", dict(headings=[dict(title=" 重复 "), dict(title="重复")]))
+
+    def test_receipt_follows_field_settings(self):
+        """字段设置里关掉的规格、送货地址不印，赠品用改过的名字；这类单据单独设过的优先；写在单上的备注照常印。"""
+        s = self.s
+        self.take()
+        goods = s.product("酱油", spec="500 毫升")
+        buyer = s.party(name="城东食堂", profile={"addresses": [{"address": "城东路 8 号", "default": True}]})
+        lines = [(goods, 2, 10), dict(product=goods, qty=1, price=0, gift=True, note="附赠一瓶")]
+        order = s.doc("sale_order", lines, party=buyer, note="下午送")
+
+        def receipt():
+            return s.post("/print/render", dict(doc=order))["text"]
+
+        for word in ("500 毫升", "城东路 8 号", "(赠品)", "附赠一瓶", "下午送"):
+            self.assertIn(word, receipt())
+        hidden = {k: dict(hidden=True) for k in ("spec", "address", "note")} | {"gift": dict(label="搭赠")}
+        s.put("/settings", dict(fields=hidden))
+        text = receipt()
+        for word in ("500 毫升", "城东路 8 号", "赠品"):
+            self.assertNotIn(word, text)
+        for word in ("酱油  2瓶", "(搭赠)", "附赠一瓶", "下午送", "合计 20.00"):
+            self.assertIn(word, text)
+        s.put("/settings", dict(fields=hidden | {"sale_order.spec": dict(label="包装"), "sale.address": {}}))
+        text = receipt()
+        self.assertIn("500 毫升", text)
+        self.assertNotIn("城东路 8 号", text)

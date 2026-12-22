@@ -74,13 +74,19 @@ def escpos(lines, width, font):
 
 async def receipt(w, b):
     d = await detail(w, b.doc)
+    rules = w.settings.get("fields") or {}
+
+    def field(key):
+        """字段设置：这类单据单独设过的用它，没设过用通用的。和网页 fields.ts 一致。"""
+        return rules.get(f"{d['type']}.{key}", rules.get(key)) or {}
+
     title = b.title or w.settings.get("print_title") or w.me["tenant_name"]
     lines = [
         title,
         d["type_name"] + " " + d["no"],
         str(d["date"]),
         d["party_name"] or "",
-        d["address"] or "",
+        "" if field("address").get("hidden") else d["address"] or "",
         "-" * (b.width // b.font),
     ]
     prices = (
@@ -107,9 +113,10 @@ async def receipt(w, b):
     for x in d["lines"]:
         if x.get("bundle"):
             lines.append("套餐：" + x["bundle"])
-        desc = f"{x['name']} {x['spec']}  {show(x['qty'])}{x['unit']}"
+        spec = "" if field("spec").get("hidden") else " " + x["spec"]
+        desc = f"{x['name']}{spec}  {show(x['qty'])}{x['unit']}"
         if x.get("gift"):
-            desc += " (赠品)"
+            desc += f" ({field('gift').get('label') or '赠品'})"
         if prices:
             desc += f"  {yuan(x['amount'])}"
         lines.append(desc)

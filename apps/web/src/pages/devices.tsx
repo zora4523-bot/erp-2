@@ -388,6 +388,8 @@ const PRINTER_TYPES: [string, string][] = [
 export const PAPERS: [string, string][] = [
   ['a4', 'A4 纸'],
   ['triple', '三联单 241×140'],
+  ['third', '三等分 241×93'],
+  ['narrow', '针打纸 190×130'],
   ['r80', '小票 80 毫米'],
   ['r58', '小票 58 毫米'],
 ]
